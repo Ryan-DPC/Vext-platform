@@ -9,6 +9,7 @@ import unzipper from 'unzipper';
 
 import { redisService } from '../../services/redis.service';
 import { GameInstallationModel } from '@vext/database';
+import { readHostedMeta } from './game-files.routes';
 
 // Using redisService instead of mock
 const logger = console;
@@ -160,6 +161,23 @@ export class GamesService {
         const game = await this.getGameByName(id);
         if (!game) {
             throw new Error('Game not found');
+        }
+
+        // Build hébergé sur le VPS : prioritaire sur GitHub (fonctionne aussi avec un dépôt privé)
+        const hosted = readHostedMeta(game.folder_name || id);
+        if (hosted) {
+            const base = (process.env.BACKEND_URL || '').replace(/\/$/, '');
+            const url = `${base}/api/games/files/${encodeURIComponent(game.folder_name || id)}/${encodeURIComponent(hosted.file)}`;
+            return {
+                gameName: game.game_name || game.name,
+                version: hosted.version,
+                description: game.description,
+                platform: 'windows',
+                entryPoint: hosted.entryPoint || game.entryPoint || 'Game.exe',
+                downloadUrl: url,
+                zipUrl: url,
+                publishedAt: hosted.publishedAt
+            };
         }
 
         if (!game.github_url) {

@@ -24,6 +24,7 @@ import { adminRoutes } from './features/admin/admin.routes';
 import { groupsRoutes } from './features/groups/groups.routes';
 import { steamRoutes } from './features/steam/steam.routes';
 import { updatesRoutes } from './features/updates/updates.routes';
+import { gameFilesRoutes } from './features/games/game-files.routes';
 import { steamCatalogRoutes } from './features/steam-catalog/steam-catalog.routes';
 import { setWebSocketServer } from './services/websocket.service';
 import { logger } from './utils/logger';
@@ -105,6 +106,7 @@ const app = new Elysia()
     .use(groupsRoutes)
     .use(steamRoutes)
     .use(updatesRoutes)
+    .use(gameFilesRoutes)
     .use(steamCatalogRoutes)
     .listen(process.env.PORT || 3000);
 
