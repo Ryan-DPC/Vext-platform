@@ -280,8 +280,15 @@ const installGame = async (game: any) => {
     }
 
     const gameId = game._id || game.folder_name
+    // Adresse de téléchargement à jour (build hébergé sur le VPS), sinon celle de la fiche
+    let downloadUrl = game.zipUrl
+    try {
+      const m = await axios.get(`/games/${game.folder_name || gameId}/manifest`)
+      downloadUrl = m.data.downloadUrl || m.data.zipUrl || downloadUrl
+    } catch { /* on garde l'adresse de la fiche */ }
+    if (!downloadUrl) throw new Error('Aucun fichier de téléchargement disponible pour ce jeu')
     const result = await tauriAPI.installGame(
-      game.zipUrl,
+      downloadUrl,
       installPath,
       game.folder_name || gameId,
       gameId,

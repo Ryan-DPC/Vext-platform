@@ -56,3 +56,16 @@ Si ton IP change, mets-la à jour dans ce fichier puis `systemctl restart vext-d
 Changer `JWT_SECRET` (identique pour `vext-backend` et `vext-ws`) déconnecte tous les utilisateurs, qui doivent se
 reconnecter. Un secret qui a été commité doit être considéré comme compromis : quiconque le connaît peut fabriquer un
 jeton administrateur valide.
+
+## Hébergement des jeux (zips) sur le VPS
+
+Les builds de jeux sont servis par le backend (`/api/games/files/<slug>/<fichier>`), plus par GitHub : ça marche avec un dépôt privé.
+Publier une version (même token que les mises à jour) :
+
+```bash
+curl -X POST https://hoopslive.ch/vext/api/games/files/<slug> \
+  -H "x-update-token: $UPDATE_PUBLISH_TOKEN" \
+  -F version=v1.0.0 -F entryPoint=Jeu.exe -F "file=@Jeu.zip"
+```
+
+Le manifeste du jeu (`/api/games/<slug>/manifest`) pointe alors vers le VPS ; sans build hébergé, il retombe sur GitHub.
