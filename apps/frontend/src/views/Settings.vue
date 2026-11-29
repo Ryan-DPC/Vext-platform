@@ -7,8 +7,13 @@ import { useUpdaterStore } from '../stores/updaterStore'
 import axios from 'axios'
 import tauriAPI from '../tauri-adapter'
 import logoImage from '@/assets/images/Logo.svg'
+import { getVersion } from '@tauri-apps/api/app'
+import pkg from '../../package.json'
 
 const logo = logoImage
+// Version réelle de l'application (Tauri), sinon celle du build : jamais écrite en dur
+const appVersion = ref(pkg.version)
+getVersion().then(v => { appVersion.value = v }).catch(() => {})
 const userStore = useUserStore()
 const themeStore = useThemeStore()
 const updaterStore = useUpdaterStore()
@@ -456,7 +461,7 @@ const unlinkSteamAccount = async () => {
                     <img :src="logo" alt="VEXT" class="app-logo-small" />
                     <div>
                         <h3 class="app-name">{{ t('settings.updates.client_name') }}</h3>
-                        <div class="app-version-badge">Version v0.1.9 &bull; {{ t('settings.updates.channel') }}</div>
+                        <div class="app-version-badge">Version v{{ appVersion }} &bull; {{ t('settings.updates.channel') }}</div>
                     </div>
                 </div>
 

@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import mongoose from 'mongoose';
+import { beginTx } from '../../utils/mongoTx';
 
 import { Blockchain, Transaction } from '../../services/blockchain.service';
 import { generateGameKey, isValidKeyFormat } from '../../utils/gameKeys';
@@ -78,14 +79,7 @@ export class LibraryService {
     async purchaseGame(userId: string, gameId: string | any) {
         // Need to be careful with transactions in Mongoose, ensuring replica set/sessions work or fallback
         // For simplicity, we keep the session logic but wrap in try/catch to warn if transactions aren't supported (e.g. standalone mongo)
-        let session: mongoose.ClientSession | null = null;
-        try {
-            session = await mongoose.startSession();
-            session.startTransaction();
-        } catch (e) {
-            console.warn('Transactions not supported (standalone Mongo?), continuing without transaction safety.');
-            session = null;
-        }
+        const session: mongoose.ClientSession | null = await beginTx();
 
         try {
             let gameIdStr = String(gameId).trim();

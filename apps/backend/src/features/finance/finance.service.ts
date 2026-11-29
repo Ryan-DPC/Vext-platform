@@ -3,6 +3,7 @@ import { TransactionModel } from './transaction.model';
 import { InvoiceModel } from './invoice.model';
 import { Users } from '@vext/database';
 import mongoose from 'mongoose';
+import { beginTx } from '../../utils/mongoTx';
 import { v4 as uuidv4 } from 'uuid';
 import crypto from 'crypto';
 
@@ -30,8 +31,7 @@ export class FinanceService {
     }
 
     static async deposit(userId: string, amount: number, currency: any, method: string = 'CREDIT_CARD') {
-        const session = await mongoose.startSession();
-        session.startTransaction();
+        const session = await beginTx();
 
         try {
             // 1. Create Transaction (Mongoose)
@@ -73,8 +73,7 @@ export class FinanceService {
     }
 
     static async withdraw(userId: string, amount: number, currency: any, method: string = 'BANK_TRANSFER') {
-        const session = await mongoose.startSession();
-        session.startTransaction();
+        const session = await beginTx();
 
         try {
             // 1. Check and atomic deduct
@@ -124,8 +123,7 @@ export class FinanceService {
             throw new Error('ownershipToken and sellerId are required');
         }
 
-        const session = await mongoose.startSession();
-        session.startTransaction();
+        const session = await beginTx();
 
         try {
             // Find the listing

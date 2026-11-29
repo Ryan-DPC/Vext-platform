@@ -49,7 +49,7 @@ const messages = {
             },
             updates: {
                 client_name: 'VEXT Gaming Client',
-                channel: 'Stable Channel (GitHub)',
+                channel: 'Stable Channel (VEXT)',
                 checking: 'Checking for updates...',
                 available: 'New version {version} available!',
                 downloading: 'Downloading update ({progress}%)...',
@@ -111,7 +111,7 @@ const messages = {
             },
             updates: {
                 client_name: 'Client Gaming VEXT',
-                channel: 'Canal Stable (GitHub)',
+                channel: 'Canal Stable (VEXT)',
                 checking: 'Recherche de mises à jour en cours...',
                 available: 'Nouvelle version {version} disponible !',
                 downloading: 'Téléchargement en cours ({progress}%)...',
@@ -173,7 +173,7 @@ const messages = {
             },
             updates: {
                 client_name: 'Cliente Gaming VEXT',
-                channel: 'Canal Estable (GitHub)',
+                channel: 'Canal Estable (VEXT)',
                 checking: 'Buscando actualizaciones...',
                 available: '¡Nueva versión {version} disponible!',
                 downloading: 'Descargando actualización ({progress}%)...',
