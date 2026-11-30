@@ -180,7 +180,7 @@ async function onImgError(e: Event, c: Card) {
 
     <div class="dg-grid">
       <div v-for="c in cards" :key="c.key" class="dg-card" :class="{ clickable: c.source === 'vext' }" @click="open(c)">
-        <div class="dg-img">
+        <div class="dg-img" :class="{ 'is-art': c.source === 'vext' }" :style="c.source === 'vext' ? { '--art': `url(${c.image})` } : undefined">
           <img :src="c.image" :alt="c.title" loading="lazy" @error="(e: Event) => onImgError(e, c)" />
           <span v-if="c.source === 'vext'" class="dg-badge">VEXT</span>
           <span v-if="c.discount && c.discount > 0" class="dg-discount">-{{ c.discount }}%</span>
@@ -224,6 +224,10 @@ async function onImgError(e: Event, c: Card) {
 .dg-card.clickable { cursor: pointer; }
 .dg-img { position: relative; aspect-ratio: 460 / 215; background: #100b17; }
 .dg-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* Visuels carrés/portrait des jeux Vext : même cadre paysage que Steam, image entière sur fond flouté */
+.dg-img.is-art { background: #100b17; overflow: hidden; }
+.dg-img.is-art::before { content: ''; position: absolute; inset: -20px; background: var(--art) center / cover; filter: blur(18px) brightness(0.55); }
+.dg-img.is-art img { position: relative; object-fit: contain; }
 .dg-badge { position: absolute; top: 8px; left: 8px; background: linear-gradient(135deg, #ff7eb3, #b44cff); color: #fff; font-weight: 800; font-size: 0.7rem; letter-spacing: 1px; padding: 2px 8px; border-radius: 6px; }
 .dg-discount { position: absolute; top: 8px; right: 8px; background: #4c6b22; color: #a4d007; font-weight: 700; padding: 2px 8px; border-radius: 6px; font-size: 0.85rem; }
 .dg-info { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 6px; }
