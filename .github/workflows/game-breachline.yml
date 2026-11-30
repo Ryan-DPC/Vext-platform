@@ -1,15 +1,8 @@
 name: Breachline Overclock CI
 
 on:
-  push:
-    branches: [ main ]
-    paths:
-      - 'games/breachline-overclock/**'
-    tags:
-      - 'breachline-v*'
-  pull_request:
-    paths:
-      - 'games/breachline-overclock/**'
+  # Désactivé en automatique : Unity Personal ne peut pas être activé sans connexion interactive.
+  # Réactiver push/tags quand une licence série (UNITY_SERIAL) sera disponible.
   workflow_dispatch:
 
 jobs:
