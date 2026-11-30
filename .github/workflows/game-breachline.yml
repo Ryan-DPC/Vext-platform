@@ -26,14 +26,14 @@ jobs:
         shell: pwsh
         run: |
           $env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path","User")
-          unity test games/breachline-overclock --mode editmode --output "$env:TEMP\editmode.xml"
-          unity test games/breachline-overclock --mode playmode --output "$env:TEMP\playmode.xml"
+          unity test games/breachline-overclock --allow-install --mode editmode --output "$env:TEMP\editmode.xml"
+          unity test games/breachline-overclock --allow-install --mode playmode --output "$env:TEMP\playmode.xml"
 
       - name: Build Windows Player
         shell: pwsh
         run: |
           $env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path","User")
-          unity build games/breachline-overclock --target StandaloneWindows64 --output games/breachline-overclock/Builds/Windows/Breachline.exe
+          unity build games/breachline-overclock --allow-install --target StandaloneWindows64 --output games/breachline-overclock/Builds/Windows/Breachline.exe
 
       - name: Package & Publish to Vext
         if: startsWith(github.ref, 'refs/tags/breachline-v')
