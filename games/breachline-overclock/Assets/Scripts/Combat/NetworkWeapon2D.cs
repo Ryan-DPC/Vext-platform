@@ -1,0 +1,101 @@
+using Breachline.Player;
+using Unity.Netcode;
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+namespace Breachline.Combat
+{
+    [RequireComponent(typeof(NetworkPlayerController2D))]
+    public class NetworkWeapon2D : NetworkBehaviour
+    {
+        [Header("Weapon Settings")]
+        [SerializeField] private NetworkProjectile2D projectilePrefab;
+        [SerializeField] private Transform muzzlePoint;
+
+        public readonly NetworkVariable<int> WeaponIndex = new NetworkVariable<int>(
+            0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        private NetworkPlayerController2D _player;
+        private float _nextFireTime;
+        private static ProjectilePool _sharedPool;
+
+        public WeaponStats CurrentWeapon => WeaponCatalog.GetByIndex(WeaponIndex.Value);
+
+        private void Awake()
+        {
+            _player = GetComponent<NetworkPlayerController2D>();
+        }
+
+        public override void OnNetworkSpawn()
+        {
+            if (projectilePrefab != null && _sharedPool == null)
+            {
+                var poolGo = new GameObject("ProjectilePool");
+                _sharedPool = poolGo.AddComponent<ProjectilePool>();
+                _sharedPool.Initialize(projectilePrefab.gameObject);
+            }
+
+            if (IsOwner)
+            {
+                int savedWeapon = PlayerPrefs.GetInt("vext_weapon_idx", 0);
+                SelectWeaponServerRpc(savedWeapon);
+            }
+        }
+
+        [ServerRpc]
+        public void SelectWeaponServerRpc(int weaponIndex)
+        {
+            WeaponIndex.Value = Mathf.Clamp(weaponIndex, 0, WeaponCatalog.All.Count - 1);
+        }
+
+        private void Update()
+        {
+            if (!IsOwner || !_player.IsAlive.Value) return;
+
+            var mouse = Mouse.current;
+            if (mouse == null || !mouse.leftButton.isPressed) return;
+
+            var weapon = CurrentWeapon;
+            float interval = 1f / Mathf.Max(0.5f, weapon.FireRate * _player.Modifiers.FireRateMultiplier);
+            if (Time.time < _nextFireTime) return;
+
+            _nextFireTime = Time.time + interval;
+            Vector2 origin = muzzlePoint != null ? (Vector2)muzzlePoint.position : (Vector2)transform.position + (Vector2)transform.up * 0.65f;
+            FireServerRpc(origin, transform.up);
+        }
+
+        [ServerRpc]
+        private void FireServerRpc(Vector2 origin, Vector2 direction)
+        {
+            if (!_player.IsAlive.Value || projectilePrefab == null) return;
+            if (direction.sqrMagnitude < 0.001f) return;
+
+            var weapon = CurrentWeapon;
+            Vector2 baseDir = direction.normalized;
+            int dmg = Mathf.RoundToInt(weapon.DamagePerPellet * _player.Modifiers.DamageMultiplier);
+            int bounces = _player.Modifiers.ExtraRicochets + weapon.BonusRicochets;
+
+            for (int i = 0; i < weapon.Pellets; i++)
+            {
+                float spread = weapon.SpreadDegrees > 0f
+                    ? Random.Range(-weapon.SpreadDegrees * 0.5f, weapon.SpreadDegrees * 0.5f)
+                    : 0f;
+                Vector2 pelletDir = Quaternion.Euler(0f, 0f, spread) * baseDir;
+
+                var netObj = _sharedPool != null
+                    ? _sharedPool.GetFromPool(origin, Quaternion.identity)
+                    : Instantiate(projectilePrefab, origin, Quaternion.identity).NetworkObject;
+                netObj.Spawn(true);
+                netObj.GetComponent<NetworkProjectile2D>().InitializeServer(pelletDir, dmg, _player.TeamId.Value, bounces, weapon.ProjectileSpeed);
+            }
+
+            MuzzleFlashClientRpc(origin, baseDir);
+        }
+
+        [ClientRpc]
+        private void MuzzleFlashClientRpc(Vector2 origin, Vector2 direction)
+        {
+            BulletImpactVFX.SpawnMuzzleFlash(origin, direction);
+        }
+    }
+}

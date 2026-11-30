@@ -18,7 +18,9 @@ export const handleFriendsMessage = async (ws: any, type: string, payload: any) 
                 friends.forEach((friend: any) => {
                     WebSocketService.publish(`user:${friend.id}`, 'friend:status-changed', {
                         userId: userId,
-                        status: status
+                        status: status,
+                        lobbyId: payload?.lobbyId,
+                        gameName: payload?.gameName
                     });
                 });
             } catch (err) {

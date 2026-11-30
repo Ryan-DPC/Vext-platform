@@ -12,6 +12,8 @@ import { useAlertStore } from '@/stores/alertStore';
 const userStore = useUserStore();
 const alertStore = useAlertStore();
 import tauriAPI from '../tauri-adapter';
+import InstallPathSelector from '../components/InstallPathSelector.vue';
+const pathSelector = ref<InstanceType<typeof InstallPathSelector> | null>(null)
 const route = useRoute()
 const gameId = route.params.id as string
 const game = ref<any>(null)
@@ -196,14 +198,10 @@ const installGame = async () => {
         // 1. Get Install Path
         let installPath = localStorage.getItem('vextInstallPath') || localStorage.getItem('etherInstallPath')
         if (!installPath) {
-            // Show path selector (we need to add the component to template)
-            // For now, alert if not set
-            alertStore.showAlert({
-                title: 'Configuration requise',
-                message: 'Veuillez d\'abord définir un dossier d\'installation dans la bibliothèque',
-                type: 'info'
-            })
-            return
+            const selectedPath = await pathSelector.value?.show()
+            installPath = selectedPath || null
+            if (!installPath) return
+            localStorage.setItem('vextInstallPath', installPath)
         }
 
         isInstalling.value = true
@@ -251,7 +249,10 @@ const launchGame = async () => {
 
     try {
         await statsService.startSession(game.value.slug);
-        await tauriAPI.launchGame(installPath, game.value.slug, {})
+        await tauriAPI.launchGame(installPath, game.value.slug, {
+            user: userStore.user,
+            token: localStorage.getItem('token')
+        })
     } catch (err: any) {
         alertStore.showAlert({
             title: 'Erreur de lancement',
@@ -601,6 +602,7 @@ const submitReview = async () => {
                 </div>
             </div>
         </div>
+        <InstallPathSelector ref="pathSelector" />
     </div>
 </template>
 

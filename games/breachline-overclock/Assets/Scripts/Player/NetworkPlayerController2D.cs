@@ -1,0 +1,247 @@
+using Breachline.Cards;
+using Breachline.Vext;
+using Breachline.Vision;
+using Unity.Collections;
+using Unity.Netcode;
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+namespace Breachline.Player
+{
+    [RequireComponent(typeof(Rigidbody2D), typeof(Collider2D))]
+    public class NetworkPlayerController2D : NetworkBehaviour
+    {
+        [Header("Movement")]
+        [SerializeField] private float baseMoveSpeed = 6.5f;
+        [SerializeField] private float dashSpeed = 18f;
+        [SerializeField] private float dashDuration = 0.14f;
+        [SerializeField] private float baseDashCooldown = 2.2f;
+        [SerializeField] private int baseMaxHealth = 100;
+
+        [Header("References")]
+        [SerializeField] private FieldOfView2D visionCone;
+
+        public readonly NetworkVariable<int> TeamId = new NetworkVariable<int>(
+            0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        public readonly NetworkVariable<int> Health = new NetworkVariable<int>(
+            100, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        public readonly NetworkVariable<bool> IsAlive = new NetworkVariable<bool>(
+            true, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        public readonly NetworkVariable<int> SkinIndex = new NetworkVariable<int>(
+            0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        public readonly NetworkVariable<FixedString64Bytes> PlayerName = new NetworkVariable<FixedString64Bytes>(
+            "Operator", NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        private Rigidbody2D _rb;
+        private SpriteRenderer _spriteRenderer;
+        private Camera _mainCam;
+        private PlayerModifiers _modifiers = PlayerModifiers.Default;
+
+        private Vector2 _moveInput;
+        private float _dashTimer;
+        private float _dashCooldownTimer;
+        private Vector2 _dashDir;
+
+        public PlayerModifiers Modifiers => _modifiers;
+
+        private static readonly System.Collections.Generic.List<NetworkPlayerController2D> AllPlayers =
+            new System.Collections.Generic.List<NetworkPlayerController2D>();
+
+        private void Awake()
+        {
+            _rb = GetComponent<Rigidbody2D>();
+            _spriteRenderer = GetComponent<SpriteRenderer>();
+            _rb.gravityScale = 0f;
+            _rb.freezeRotation = true;
+        }
+
+        public override void OnNetworkSpawn()
+        {
+            if (!AllPlayers.Contains(this)) AllPlayers.Add(this);
+            TeamId.OnValueChanged += OnTeamChanged;
+            SkinIndex.OnValueChanged += OnSkinChanged;
+            ApplyTeamColor(TeamId.Value);
+
+            if (IsOwner)
+            {
+                _mainCam = Camera.main;
+                if (visionCone != null) visionCone.gameObject.SetActive(true);
+                int savedSkin = PlayerPrefs.GetInt("vext_skin_idx", 0);
+                SelectSkinServerRpc(savedSkin);
+
+                string vextName = !string.IsNullOrEmpty(VextBridge.Config.Username)
+                    ? VextBridge.Config.Username
+                    : $"Player_{OwnerClientId}";
+                SetPlayerNameServerRpc(vextName);
+            }
+            else if (visionCone != null)
+            {
+                visionCone.gameObject.SetActive(false);
+            }
+        }
+
+        public override void OnNetworkDespawn()
+        {
+            AllPlayers.Remove(this);
+            TeamId.OnValueChanged -= OnTeamChanged;
+            SkinIndex.OnValueChanged -= OnSkinChanged;
+        }
+
+        private void OnTeamChanged(int _, int newTeam)
+        {
+            ApplyTeamColor(newTeam);
+        }
+
+        private void OnSkinChanged(int _, int newSkin)
+        {
+            ApplyTeamColor(TeamId.Value);
+        }
+
+        [ServerRpc]
+        public void SelectSkinServerRpc(int skinIndex)
+        {
+            SkinIndex.Value = Mathf.Clamp(skinIndex, 0, OperatorSkins.All.Count - 1);
+        }
+
+        [ServerRpc]
+        public void SetPlayerNameServerRpc(string playerName)
+        {
+            string safe = string.IsNullOrWhiteSpace(playerName) ? $"Player_{OwnerClientId}" : playerName.Trim();
+            if (safe.Length > 48) safe = safe.Substring(0, 48);
+            PlayerName.Value = safe;
+        }
+
+        private void ApplyTeamColor(int teamId)
+        {
+            if (_spriteRenderer == null) return;
+            _spriteRenderer.color = OperatorSkins.ResolveColor(SkinIndex.Value, teamId);
+        }
+
+        public void ApplyModifiersServer(PlayerModifiers mods)
+        {
+            if (!IsServer) return;
+            _modifiers = mods;
+            ApplyModifiersClientRpc(mods.MoveSpeedMultiplier, mods.DamageMultiplier, mods.FireRateMultiplier,
+                mods.MaxHealthBonus, mods.ExtraRicochets, mods.DashCooldownMultiplier, mods.VisionAngleBonus);
+        }
+
+        [ClientRpc]
+        private void ApplyModifiersClientRpc(
+            float moveMult, float dmgMult, float fireMult,
+            int hpBonus, int ricochets, float dashScale, float visionBonus)
+        {
+            _modifiers = new PlayerModifiers
+            {
+                MoveSpeedMultiplier = moveMult,
+                DamageMultiplier = dmgMult,
+                FireRateMultiplier = fireMult,
+                MaxHealthBonus = hpBonus,
+                ExtraRicochets = ricochets,
+                DashCooldownMultiplier = dashScale,
+                VisionAngleBonus = visionBonus
+            };
+            if (visionCone != null)
+            {
+                visionCone.SetBonusAngle(visionBonus);
+            }
+        }
+
+        public void ResetForRoundServer(Vector2 spawnPos)
+        {
+            if (!IsServer) return;
+            int maxHp = Mathf.Max(25, baseMaxHealth + _modifiers.MaxHealthBonus);
+            Health.Value = maxHp;
+            IsAlive.Value = true;
+            TeleportClientRpc(spawnPos);
+        }
+
+        [ClientRpc]
+        private void TeleportClientRpc(Vector2 spawnPos)
+        {
+            transform.position = spawnPos;
+            if (_rb != null) _rb.linearVelocity = Vector2.zero;
+        }
+
+        public void TakeDamageServer(int rawDamage)
+        {
+            if (!IsServer || !IsAlive.Value) return;
+            int next = Mathf.Max(0, Health.Value - rawDamage);
+            Health.Value = next;
+            if (next <= 0)
+            {
+                IsAlive.Value = false;
+            }
+        }
+
+        private void Update()
+        {
+            if (!IsOwner || !IsAlive.Value) return;
+
+            var kb = Keyboard.current;
+            var mouse = Mouse.current;
+            if (kb == null) return;
+
+            float x = (kb.dKey.isPressed ? 1f : 0f) - (kb.aKey.isPressed ? 1f : 0f);
+            float y = (kb.wKey.isPressed ? 1f : 0f) - (kb.sKey.isPressed ? 1f : 0f);
+            _moveInput = new Vector2(x, y).normalized;
+
+            if (_dashCooldownTimer > 0f) _dashCooldownTimer -= Time.deltaTime;
+            if (_dashTimer > 0f) _dashTimer -= Time.deltaTime;
+
+            if (kb.spaceKey.wasPressedThisFrame && _dashCooldownTimer <= 0f && _moveInput.sqrMagnitude > 0.01f)
+            {
+                _dashDir = _moveInput;
+                _dashTimer = dashDuration;
+                _dashCooldownTimer = baseDashCooldown * _modifiers.DashCooldownMultiplier;
+            }
+
+            if (mouse != null && _mainCam != null)
+            {
+                Vector3 mouseWorld = _mainCam.ScreenToWorldPoint(mouse.position.ReadValue());
+                Vector2 aimDir = (Vector2)mouseWorld - (Vector2)transform.position;
+                if (aimDir.sqrMagnitude > 0.001f)
+                {
+                    float angle = Mathf.Atan2(aimDir.y, aimDir.x) * Mathf.Rad2Deg - 90f;
+                    transform.rotation = Quaternion.Euler(0f, 0f, angle);
+                }
+            }
+        }
+
+        private void FixedUpdate()
+        {
+            if (!IsOwner || !IsAlive.Value)
+            {
+                if (IsOwner) _rb.linearVelocity = Vector2.zero;
+                return;
+            }
+
+            if (_dashTimer > 0f)
+            {
+                _rb.linearVelocity = _dashDir * dashSpeed;
+            }
+            else
+            {
+                _rb.linearVelocity = _moveInput * (baseMoveSpeed * _modifiers.MoveSpeedMultiplier);
+            }
+        }
+
+        private void LateUpdate()
+        {
+            if (!IsOwner || visionCone == null) return;
+
+            for (int i = 0; i < AllPlayers.Count; i++)
+            {
+                var other = AllPlayers[i];
+                if (other == null || other == this || other._spriteRenderer == null) continue;
+
+                bool sameTeam = other.TeamId.Value == TeamId.Value;
+                bool visible = sameTeam || (other.IsAlive.Value && visionCone.CanSeePoint(other.transform.position));
+                other._spriteRenderer.enabled = visible;
+            }
+        }
+    }
+}

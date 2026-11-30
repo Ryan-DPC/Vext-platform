@@ -5,6 +5,23 @@ import { handleChatMessage } from './handlers/chat';
 import { handleTransactionMessage } from './handlers/transaction';
 import { handleStickArenaMessage, handleStickArenaDisconnect } from './features/stick-arena/stick-arena.socket';
 import { handleGroupMessage } from './handlers/groups';
+import { allowWsEvent } from './utils/rateLimit';
+
+const WS_RATE_WINDOW_MS = 10_000;
+
+export function checkWsRateLimit(ws: any, type: string): boolean {
+    const actorId = ws?.data?.userId || ws?.id || 'anonymous';
+
+    if (type === 'chat:global' || type === 'chat:broadcast') {
+        return allowWsEvent(`ws:${actorId}:global_chat`, 5, WS_RATE_WINDOW_MS);
+    }
+
+    if (type.startsWith('stick-arena:')) {
+        return allowWsEvent(`ws:${actorId}:stick_arena`, 300, WS_RATE_WINDOW_MS);
+    }
+
+    return allowWsEvent(`ws:${actorId}:general`, 30, WS_RATE_WINDOW_MS);
+}
 
 export const handleWsMessage = async (ws: any, message: any) => {
     let type: string;
@@ -33,6 +50,16 @@ export const handleWsMessage = async (ws: any, message: any) => {
 
     if (!type) {
         // Handle Socket.IO heartbeat or raw strings if needed, but for now ignore
+        return;
+    }
+
+    if (!checkWsRateLimit(ws, type)) {
+        const actorId = ws?.data?.userId || ws?.id || 'anonymous';
+        console.warn(`⚠️ WS Rate limit exceeded for ${actorId} on event ${type}`);
+        ws.send(JSON.stringify({
+            type: 'error',
+            data: { code: 'ERR_RATE_LIMIT', message: 'Rate limit exceeded. Please slow down.' }
+        }));
         return;
     }
 

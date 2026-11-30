@@ -14,6 +14,66 @@ import { readHostedMeta } from './game-files.routes';
 // Using redisService instead of mock
 const logger = console;
 
+export interface GameSearchFilters {
+    q?: string;
+    genre?: string;
+    minPrice?: number;
+    maxPrice?: number;
+    minRating?: number;
+    sort?: 'price_asc' | 'price_desc' | 'rating_desc' | 'name_asc';
+}
+
+export function filterGames(games: any[], filters: GameSearchFilters = {}): any[] {
+    let result = games.filter((game) => {
+        if (filters.q) {
+            const needle = filters.q.trim().toLowerCase();
+            const name = String(game.game_name || '').toLowerCase();
+            const desc = String(game.description || '').toLowerCase();
+            const dev = String(game.developer || '').toLowerCase();
+            if (!name.includes(needle) && !desc.includes(needle) && !dev.includes(needle)) {
+                return false;
+            }
+        }
+
+        if (filters.genre) {
+            const targetGenre = filters.genre.trim().toLowerCase();
+            const gameGenre = String(game.genre || '').toLowerCase();
+            if (!gameGenre.includes(targetGenre)) {
+                return false;
+            }
+        }
+
+        const price = Number(game.price ?? 0);
+        if (filters.minPrice !== undefined && !Number.isNaN(filters.minPrice) && price < filters.minPrice) {
+            return false;
+        }
+        if (filters.maxPrice !== undefined && !Number.isNaN(filters.maxPrice) && price > filters.maxPrice) {
+            return false;
+        }
+
+        if (filters.minRating !== undefined && !Number.isNaN(filters.minRating)) {
+            const rating = Number(game.rating ?? game.averageRating ?? 0);
+            if (rating < filters.minRating) {
+                return false;
+            }
+        }
+
+        return true;
+    });
+
+    if (filters.sort === 'price_asc') {
+        result = [...result].sort((a, b) => Number(a.price ?? 0) - Number(b.price ?? 0));
+    } else if (filters.sort === 'price_desc') {
+        result = [...result].sort((a, b) => Number(b.price ?? 0) - Number(a.price ?? 0));
+    } else if (filters.sort === 'rating_desc') {
+        result = [...result].sort((a, b) => Number(b.rating ?? b.averageRating ?? 0) - Number(a.rating ?? a.averageRating ?? 0));
+    } else if (filters.sort === 'name_asc') {
+        result = [...result].sort((a, b) => String(a.game_name || '').localeCompare(String(b.game_name || '')));
+    }
+
+    return result;
+}
+
 export class GamesService {
     static async getAllGames() {
         const cacheKey = 'games:all';
@@ -59,6 +119,11 @@ export class GamesService {
         } catch (e) { }
 
         return formattedGames;
+    }
+
+    static async searchGames(filters: GameSearchFilters = {}) {
+        const allGames = await this.getAllGames();
+        return filterGames(allGames, filters);
     }
 
     static async getGameDetails(folderName: string, userId: string | null = null) {

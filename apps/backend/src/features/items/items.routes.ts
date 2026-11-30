@@ -38,31 +38,37 @@ export const itemsRoutes = new Elysia({ prefix: '/api/items' })
             }
         })
         .post('/purchase', async ({ body, user, set }) => {
-            const { itemId } = body as any;
+            const { itemId } = body;
             try {
                 return await itemsService.purchaseItem((user as any).id, itemId);
             } catch (err: any) {
                 set.status = 400;
                 return { message: err.message };
             }
+        }, {
+            body: t.Object({ itemId: t.String({ minLength: 1 }) })
         })
         .post('/equip', async ({ body, user, set }) => {
-            const { itemId } = body as any;
+            const { itemId } = body;
             try {
                 return await itemsService.equip((user as any).id, itemId);
             } catch (err: any) {
                 set.status = 400;
                 return { message: err.message };
             }
+        }, {
+            body: t.Object({ itemId: t.String({ minLength: 1 }) })
         })
         .post('/unequip', async ({ body, user, set }) => {
-            const { itemId } = body as any;
+            const { itemId } = body;
             try {
                 return await itemsService.unequip((user as any).id, itemId);
             } catch (err: any) {
                 set.status = 400;
                 return { message: err.message };
             }
+        }, {
+            body: t.Object({ itemId: t.String({ minLength: 1 }) })
         })
         .get('/my-items', async ({ user }) => {
             return await itemsService.getUserItems((user as any).id);

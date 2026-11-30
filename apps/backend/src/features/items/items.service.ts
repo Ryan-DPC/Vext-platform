@@ -341,8 +341,12 @@ export class ItemsService {
             logger.error('Erreur lors de l\'achat de l\'item :', error);
             throw error;
         } finally {
-            // Invalidate cache to reflect stock changes if any (optional, but good practice)
-            // await redisService.deletePattern('items:all:*'); 
+            // Invalidate cache to reflect stock/purchase changes
+            try {
+                await redisService.deletePattern('items:all:*');
+            } catch (e) {
+                logger.warn('Failed to invalidate items cache:', e);
+            }
         }
     }
 
@@ -396,6 +400,12 @@ export class ItemsService {
 
             item.is_archived = true;
             await item.save();
+
+            try {
+                await redisService.deletePattern('items:all:*');
+            } catch (e) {
+                logger.warn('Failed to invalidate items cache:', e);
+            }
 
             return { success: true, message: 'Item archivé avec succès. Les propriétaires actuels le conservent.' };
         } catch (error) {

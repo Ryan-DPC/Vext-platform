@@ -33,7 +33,7 @@ export const libraryRoutes = new Elysia({ prefix: '/api/library' })
             }
         })
         .post('/purchase', async ({ body, user, set }) => {
-            const { gameId } = body as any;
+            const { gameId } = body;
             try {
                 const result = await libraryService.purchaseGame((user as any).id, gameId);
 
@@ -53,9 +53,11 @@ export const libraryRoutes = new Elysia({ prefix: '/api/library' })
                 set.status = 400;
                 return { message: err.message };
             }
+        }, {
+            body: t.Object({ gameId: t.String({ minLength: 1 }) })
         })
         .post('/purchase-game', async ({ body, user, set }) => { // Alias
-            const { gameId } = body as any;
+            const { gameId } = body;
             try {
                 // Same logic as purchase
                 const result = await libraryService.purchaseGame((user as any).id, gameId);
@@ -74,18 +76,25 @@ export const libraryRoutes = new Elysia({ prefix: '/api/library' })
                 set.status = 400;
                 return { message: err.message };
             }
+        }, {
+            body: t.Object({ gameId: t.String({ minLength: 1 }) })
         })
         .post('/list-for-sale', async ({ body, user, set }) => {
-            const { gameKey, askingPrice } = body as any;
+            const { gameKey, askingPrice } = body;
             try {
                 return await libraryService.listGameForSale(gameKey, askingPrice, (user as any).id);
             } catch (err: any) {
                 set.status = 400;
                 return { message: err.message };
             }
+        }, {
+            body: t.Object({
+                gameKey: t.String({ minLength: 1 }),
+                askingPrice: t.Number({ minimum: 0 })
+            })
         })
         .post('/purchase-used', async ({ body, user, set }) => {
-            const { gameKey, sellerId } = body as any;
+            const { gameKey, sellerId } = body;
             try {
                 const result = await libraryService.purchaseUsedGame((user as any).id, gameKey, sellerId);
 
@@ -107,6 +116,11 @@ export const libraryRoutes = new Elysia({ prefix: '/api/library' })
                 set.status = 400;
                 return { message: err.message };
             }
+        }, {
+            body: t.Object({
+                gameKey: t.String({ minLength: 1 }),
+                sellerId: t.String({ minLength: 1 })
+            })
         })
         .get('/my-games', async ({ user }) => {
             return await libraryService.getUserOwnedGames((user as any).id);
@@ -118,29 +132,33 @@ export const libraryRoutes = new Elysia({ prefix: '/api/library' })
             return await libraryService.getUserTransactionHistory((user as any).id);
         })
         .post('/cancel-sale', async ({ body, user, set }) => {
-            const { gameKey } = body as any;
+            const { gameKey } = body;
             try {
                 return await libraryService.cancelSale(gameKey, (user as any).id);
             } catch (err: any) {
                 set.status = 400;
                 return { message: err.message };
             }
+        }, {
+            body: t.Object({ gameKey: t.String({ minLength: 1 }) })
         })
         .post('/redeem', async ({ body, user, set }) => {
-            const { key } = body as any;
+            const { key } = body;
             try {
                 return await libraryService.redeemKey((user as any).id, key);
             } catch (err: any) {
                 set.status = 400;
                 return { message: err.message };
             }
+        }, {
+            body: t.Object({ key: t.String({ minLength: 1 }) })
         })
         .post('/keys/generate', async ({ body, user, set }) => {
             if (!(user as any)?.isAdmin) {
                 set.status = 403;
                 return { message: 'Admin access required' };
             }
-            const { gameId, quantity, purpose } = body as any;
+            const { gameId, quantity, purpose } = body;
             const qty = Number(quantity);
             if (!Number.isInteger(qty) || qty < 1 || qty > 1000) {
                 set.status = 400;
@@ -152,6 +170,12 @@ export const libraryRoutes = new Elysia({ prefix: '/api/library' })
                 set.status = 400;
                 return { message: err.message };
             }
+        }, {
+            body: t.Object({
+                gameId: t.String({ minLength: 1 }),
+                quantity: t.Number({ minimum: 1, maximum: 1000 }),
+                purpose: t.Optional(t.String())
+            })
         })
         .get('/keys', async ({ query, user }) => {
             // Need admin check ideally
@@ -159,22 +183,29 @@ export const libraryRoutes = new Elysia({ prefix: '/api/library' })
             return await libraryService.getGeneratedKeys(gameId, (user as any).id, used === 'true' ? true : (used === 'false' ? false : null));
         })
         .post('/install', async ({ body, user, set }) => {
-            const { gameKey } = body as any;
+            const { gameKey } = body;
             try {
                 return await libraryService.installGame((user as any).id, gameKey);
             } catch (err: any) {
                 set.status = 500;
                 return { message: err.message };
             }
+        }, {
+            body: t.Object({ gameKey: t.String({ minLength: 1 }) })
         })
         .post('/add-manual', async ({ body, user, set }) => {
-            const { gameKey, gameData } = body as any;
+            const { gameKey, gameData } = body;
             try {
                 return await libraryService.addManualGame((user as any).id, gameKey, gameData);
             } catch (err: any) {
                 set.status = 400;
                 return { message: err.message };
             }
+        }, {
+            body: t.Object({
+                gameKey: t.String({ minLength: 1 }),
+                gameData: t.Optional(t.Any())
+            })
         })
     )
     // Public loose guard for Marketplace (optional auth)

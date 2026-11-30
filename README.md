@@ -71,7 +71,7 @@ Follow these steps to set up Vext locally for development.
 
 4.  **Start the Application**
     
-    By default, the Frontend connects to the **Render hosted backend**. You don't need to run the server locally.
+    By default, the Frontend connects to the **hosted VPS backend** (`https://hoopslive.ch/vext`). You don't need to run the server locally.
 
     *   **Frontend Only (Recommended)**:
         ```bash
@@ -80,7 +80,7 @@ Follow these steps to set up Vext locally for development.
 
     *   **Full Local Stack (Optional)**:
         If you want to work on the Backend API:
-        1.  Start DB/Redis: `docker-compose -f docker-compose.infra.yml up -d`
+        1.  Start DB/Redis: `docker compose -f infra/docker/docker-compose.infra.yml up -d`
         2.  Run Backend: `cd apps/backend && bun run dev`
         3.  Run WebSocket: `cd apps/server && bun run dev`
 

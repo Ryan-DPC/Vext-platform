@@ -41,7 +41,7 @@ Vext est un monorepo géré avec **Bun Workspaces**.
 4.  **Démarrer le Développement**
     
     *   **Frontend (Par défaut)** :
-        Se connecte au backend distant (Render). Idéal pour travailler sur l'interface.
+        Se connecte au backend distant (VPS `https://hoopslive.ch/vext`). Idéal pour travailler sur l'interface.
         ```bash
         cd apps/frontend && bun run tauri dev
         ```
@@ -50,7 +50,7 @@ Vext est un monorepo géré avec **Bun Workspaces**.
         Nécessaire seulement si vous modifiez l'API ou la base de données.
         ```bash
         # Démarrer l'infrastructure (DB/Redis)
-        docker-compose -f docker-compose.infra.yml up -d
+        docker compose -f infra/docker/docker-compose.infra.yml up -d
         
         # Démarrer les services
         cd apps/backend && bun run dev
@@ -74,6 +74,11 @@ Vext est un monorepo géré avec **Bun Workspaces**.
 - **TypeScript** : Typage strict. Évitez `any`.
 - **Formatage** : Nous utilisons **Prettier**.
 - **Linting** : Nous utilisons **ESLint**.
+- **Tests & Typecheck** : Exécutez les vérifications avant d'ouvrir une PR :
+  ```bash
+  cd apps/backend && bun test
+  cd apps/frontend && bunx vue-tsc --noEmit -p tsconfig.app.json && bunx vitest run
+  ```
 
 ## 🐛 Signaler un Bug
 

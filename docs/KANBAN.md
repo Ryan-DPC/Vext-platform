@@ -3,11 +3,11 @@
 Ce document centralise les tâches, bugs et améliorations pour le projet **Vext**.
 
 ## 📌 Légende
-- 🔴 **Critique** : Bloquant ou essentiel pour la MVP.
+- 🔴 **Critique** : Bloquant ou essentiel pour la MVP / Sécurité.
 - 🟡 **Important** : À faire rapidement.
 - 🟢 **Faible** : Amélioration "Nice to have".
 - 🚀 **Feature** : Nouvelle fonctionnalité.
-- 🐛 **Bug** : Correction de problème.
+- 🐛 **Bug / Sécurité** : Correction de problème ou durcissement.
 - ⚡ **Perf** : Optimisation.
 
 ---
@@ -18,27 +18,21 @@ Ce document centralise les tâches, bugs et améliorations pour le projet **Vext
 
 | Priorité | Titre | Description Technique | Fichiers Affectés |
 | :---: | --- | --- | --- |
-| 🔴 | **Notifications Push Desktop** | Implémenter les notifications système via l'API Tauri `notification` lorsque l'app est en arrière-plan (nouveau message, invitation). | `apps/frontend/src-tauri/*`<br>`apps/frontend/src/services/OneSignal.ts` |
-| 🟡 | **Recherche Avancée Marketplace** | Ajouter des filtres (Genre, Prix min/max, Note) dans l'API (`games.routes.ts`) et le Frontend. Indexer ces champs dans Mongo. | `apps/backend-elysia/src/features/games` <br> `apps/frontend/src/views/Store.vue` |
-| 🟡 | **Système de Badges** | Créer un modèle `Badge` et un système d'attribution automatique (ex: "Early Adopter", "Big Spender") basé sur les stats utilisateur. | `apps/backend-elysia/src/features/users`<br>`packages/database/src/models/Badge.ts` |
-| 🟢 | **Mode Clair / Sombre** | Permettre le basculement du thème via Tailwind (`darkMode: 'class'`) et sauvegarder la préférence dans `localStorage`. | `apps/frontend/tailwind.config.js`<br>`apps/frontend/src/App.vue` |
+| 🟢 | **Mode Clair / Sombre** | Déjà implémenté dans `themeStore.ts` (`darkMode` + `localStorage`). Reste à finaliser les thèmes visuels personnalisés si souhaité. | `apps/frontend/src/stores/themeStore.ts` |
 
-### 🐛 Bugs & Maintenance
+### 🐛 Bugs, Sécurité & Maintenance
 
 | Priorité | Titre | Description Technique | Fichiers Affectés |
 | :---: | --- | --- | --- |
-| 🔴 | **Activer Version Checker** | Le job `version-checker.job.ts` est commenté dans `index.ts`. Il faut l'activer, tester la CRON et vérifier la logique de comparaison de version. | `apps/server/src/jobs/version-checker.job.ts`<br>`apps/server/src/index.ts` |
-| 🟡 | **Validation des Inputs (Zod)** | Ajouter un middleware de validation strict (Elysia `t.Object` / Zod) sur tous les endpoints `POST`/`PUT` pour éviter les données corrompues. | `apps/backend-elysia/src/features/*` |
-| 🟡 | **Standardisation des Erreurs** | S'assurer que TOUTES les routes retournent un format d'erreur constant : `{ success: false, code: 'ERR_TYPE', message: '...' }`. | `apps/backend-elysia/src/utils/error.ts` |
-| 🟢 | **Audit Sécurité WebSocket** | Vérifier que le rate-limiting est actif sur les sockets pour éviter le spam de broadcast `chat:global`. | `apps/server/src/socket.handlers.ts` |
+| 🔴 | **Rotation des Secrets Externes** | `.env.example` a été nettoyé ; effectuer la rotation des anciens identifiants exposés dans l'historique Git (Cloudinary, Mongo, Redis, Postgres, JWT). | `.env.example` |
+| 🟡 | **Validation des Inputs (Elysia)** | Compléter la validation `t.Object` sur les routes secondaires restantes (`chat`, `lobby`, `game-categories`, `game-ownership`, `stick-arena`). | `apps/backend/src/features/*` |
 
 ### ⚡ Performance & DevOps
 
 | Priorité | Titre | Description Technique | Fichiers Affectés |
 | :---: | --- | --- | --- |
-| 🔴 | **Cache Redis (Invalidation)** | Mettre en place une stratégie d'invalidation du cache (supprimer clés `games:*`) lors de la modification d'un jeu admin. | `apps/backend-elysia/src/services/redis.service.ts` |
-| 🟡 | **Lazy Loading Frontend** | Utiliser `defineAsyncComponent` de Vue 3 pour les composants lourds (ex: `GameDetails.vue`, `ChatWidget.vue`) pour accélérer le FCP. | `apps/frontend/src/router/index.ts` |
-| 🟡 | **CI/CD Tests** | Ajouter une étape `npm test` dans le workflow GitHub Actions avant le build Tauri. | `.github/workflows/build.yml` |
+| 🟢 | **Lazy Loading Composants Lourds** | Utiliser `defineAsyncComponent` sur les composants lourds internes aux vues (les routes sont déjà lazy-loadées dans `router/index.ts`). | `apps/frontend/src/views/*` |
+| 🟢 | **Tests dans Build Tauri** | Optionnel : conditionner `build.yml` à la réussite de `ci.yml` ou exécuter `bun test` avant `tauri build`. | `.github/workflows/build.yml` |
 
 ---
 
@@ -47,13 +41,29 @@ Ce document centralise les tâches, bugs et améliorations pour le projet **Vext
 | Type | Titre | Description | Assigné à |
 | :---: | --- | --- | --- |
 | 🚀 | **Prototype Nexus Wars** | ❌ Annulé (Bloqué par permissions Antivirus). | **@Antigravity** |
-| ⚡ | **Refonte Architecture Socket** | Migration du serveur WebSocket vers Elysia (Support natif Bun). Support partiel mais stable. | **@Antigravity** |
-| 📝 | **Documentation Community** | Création des guides de contribution et templates d'issues pour la communauté. | **@Antigravity** |
+| ⚡ | **Refonte Architecture Socket** | Serveur WebSocket migré vers Elysia (`apps/server`, port 3002). Support natif Bun actif. | **@Antigravity** |
+| 📝 | **Documentation Community** | Guides de contribution, déploiement VPS et Kanban maintenus à jour. | **@Antigravity** |
 
 ---
 
 ## ✅ Done (Terminé)
 
+- [x] **Système de Badges** : Modèles `BadgeModel` / `UserBadgeModel` dans `packages/database/src/models/Badge.ts`, service d'évaluation automatique `BadgesService` (`apps/backend/src/features/users/badges.service.ts`) et endpoints `/api/users/me/badges`, `/api/users/me/badges/evaluate` et `/api/users/:userId/badges`.
+
+- [x] **Recherche Avancée Marketplace** : Indexation `genre`/`price` dans `packages/database/src/models/Game.ts`, filtrage/tri (`q`, `genre`, `minPrice`, `maxPrice`, `minRating`, `sort`) dans `games.service.ts` / `games.routes.ts` et filtres recherche/prix dans `Store.vue`.
+
+- [x] **Cache Redis (Invalidation Items)** : Invalidation de `items:all:*` activée lors de l'achat et de l'archivage d'un item (`apps/backend/src/features/items/items.service.ts`).
+
+- [x] **Validation & Durcissement API** : Swagger restreint hors production (`apps/backend/src/index.ts`) et schémas `t.Object` ajoutés sur `items`, `friends`, `groups` et `library`.
+
+- [x] **CORS & Rate-Limiting WebSocket** : Origines CORS de `apps/server/src/index.ts` alignées sur `apps/backend` (`tauri://localhost`, `CORS_ORIGINS`) et rate-limiter ajouté sur `apps/server/src/socket.handlers.ts`.
+- [x] **Notifications Push Desktop** : Service `OneSignalService` (`apps/frontend/src/services/OneSignal.ts`) et plugin Tauri `tauri-plugin-notification` intégrés pour les messages, demandes d'amis et invitations lobby en arrière-plan.
+- [x] **Standardisation des Erreurs** : Middleware global `.onError()` / `.onAfterHandle()` (`apps/backend/src/utils/error.ts` & `apps/backend/src/index.ts`) garantissant le format `{ success: false, code: 'ERR_TYPE', message: '...' }`.
+- [x] **Activer Version Checker** : `VersionCheckerJob` activé et planifié toutes les 3h dans `apps/server/src/index.ts`.
+- [x] **Cache Redis (Invalidation Jeux)** : Invalidation de `games:all` et `game:details:*` implémentée dans `apps/backend/src/features/games/games.service.ts`.
+- [x] **Lazy Loading Routes Frontend** : Toutes les vues sont chargées dynamiquement via `() => import(...)` dans `apps/frontend/src/router/index.ts`.
+- [x] **CI/CD Tests** : Workflow `.github/workflows/ci.yml` exécutant `bun test`, `bun build`, `vue-tsc` et `vitest run` sur `main`.
+- [x] **Hébergement Jeux & Auto-Updater VPS** : Endpoints `/api/games/files/*` et `/api/updates/*` documentés dans `docs/DEPLOY.md` et connectés à `release.yml`.
 - [x] **Chat Global Handler** : Implémentation du broadcast `chat:broadcast` (`apps/server/src/handlers/chat.ts`).
 - [x] **Setup Monorepo Bun** : Structure du projet migrée vers Bun workspaces.
 - [x] **Backend Authentication** : JWT Auth implémenté sur Elysia avec `auth.routes.ts`.

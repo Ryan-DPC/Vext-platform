@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::io::copy;
 use reqwest::Client;
 use zip::ZipArchive;
@@ -16,12 +16,161 @@ struct ProgressPayload {
     status: String,
 }
 
+#[derive(Clone, serde::Serialize)]
+pub struct DriveInfo {
+    pub path: String,
+    pub label: String,
+    pub free_bytes: u64,
+    pub total_bytes: u64,
+    pub drive_type: u32,
+}
+
 /// Refuse les noms de dossier qui sortent du dossier VEXT (.., séparateurs, chemins absolus).
-fn safe_folder_name(name: &str) -> Result<(), String> {
+pub fn safe_folder_name(name: &str) -> Result<(), String> {
     if name.is_empty() || name == "." || name == ".." || name.contains('/') || name.contains('\\') || name.contains(':') {
         return Err(format!("Nom de dossier invalide : {}", name));
     }
     Ok(())
+}
+
+/// Normalise un chemin racine (ex: "D:" -> "D:\\") et retourne le dossier bibliothèque VextLibrary.
+pub fn resolve_library_root(install_path: &str) -> PathBuf {
+    let trimmed = install_path.trim();
+    let normalized = if trimmed.len() == 2 && trimmed.ends_with(':') {
+        format!("{}\\", trimmed)
+    } else {
+        trimmed.to_string()
+    };
+    let base = Path::new(&normalized);
+    let already_library = base
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|n| n.eq_ignore_ascii_case("VextLibrary"))
+        .unwrap_or(false);
+    if already_library {
+        base.to_path_buf()
+    } else {
+        base.join("VextLibrary")
+    }
+}
+
+pub fn resolve_vextapps_dir(install_path: &str) -> PathBuf {
+    resolve_library_root(install_path).join("vextapps")
+}
+
+/// Chemin style Steam : <Disque>/VextLibrary/vextapps/common/<folder_name>
+pub fn resolve_game_dir(install_path: &str, folder_name: &str) -> PathBuf {
+    resolve_vextapps_dir(install_path).join("common").join(folder_name)
+}
+
+/// Dossier de données utilisateur style Steam : <Disque>/VextLibrary/vextapps/userdata/<folder_name>
+pub fn resolve_userdata_dir(install_path: &str, folder_name: &str) -> PathBuf {
+    resolve_vextapps_dir(install_path).join("userdata").join(folder_name)
+}
+
+/// Recherche un jeu installé (nouveau chemin style Steam, avec repli sur l'ancien chemin VEXT/<folder_name>).
+pub fn resolve_existing_game_dir(install_path: &str, folder_name: &str) -> Option<PathBuf> {
+    let steam_style = resolve_game_dir(install_path, folder_name);
+    if steam_style.join("manifest.json").exists() {
+        return Some(steam_style);
+    }
+    let legacy = Path::new(install_path).join("VEXT").join(folder_name);
+    if legacy.join("manifest.json").exists() {
+        return Some(legacy);
+    }
+    None
+}
+
+#[tauri::command]
+pub async fn list_drives() -> Vec<DriveInfo> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+        let script = "@(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3 OR DriveType=2' | Select-Object DeviceID,VolumeName,FreeSpace,Size,DriveType) | ConvertTo-Json -Compress";
+        if let Ok(output) = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        {
+            if output.status.success() {
+                let raw = String::from_utf8_lossy(&output.stdout);
+                if let Ok(items) = serde_json::from_str::<Vec<serde_json::Value>>(raw.trim()) {
+                    let drives: Vec<DriveInfo> = items
+                        .into_iter()
+                        .filter_map(|item| {
+                            let device_id = item.get("DeviceID")?.as_str()?.trim().to_string();
+                            if device_id.is_empty() {
+                                return None;
+                            }
+                            let volume = item
+                                .get("VolumeName")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .trim();
+                            let free_bytes = item.get("FreeSpace").and_then(|v| v.as_u64()).unwrap_or(0);
+                            let total_bytes = item.get("Size").and_then(|v| v.as_u64()).unwrap_or(0);
+                            let drive_type = item.get("DriveType").and_then(|v| v.as_u64()).unwrap_or(3) as u32;
+                            Some(DriveInfo {
+                                path: format!("{}\\", device_id),
+                                label: if volume.is_empty() {
+                                    "Disque local".to_string()
+                                } else {
+                                    volume.to_string()
+                                },
+                                free_bytes,
+                                total_bytes,
+                                drive_type,
+                            })
+                        })
+                        .collect();
+                    if !drives.is_empty() {
+                        return drives;
+                    }
+                }
+            }
+        }
+
+        // Fallback simple si PowerShell échoue
+        let mut fallback = Vec::new();
+        for letter in b'C'..=b'Z' {
+            let root = format!("{}:\\", letter as char);
+            if Path::new(&root).exists() {
+                fallback.push(DriveInfo {
+                    path: root,
+                    label: "Disque local".to_string(),
+                    free_bytes: 0,
+                    total_bytes: 0,
+                    drive_type: 3,
+                });
+            }
+        }
+        return fallback;
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let mut drives = vec![DriveInfo {
+            path: "/".to_string(),
+            label: "Système".to_string(),
+            free_bytes: 0,
+            total_bytes: 0,
+            drive_type: 3,
+        }];
+        if let Ok(home) = std::env::var("HOME") {
+            if Path::new(&home).exists() {
+                drives.push(DriveInfo {
+                    path: home,
+                    label: "Dossier personnel".to_string(),
+                    free_bytes: 0,
+                    total_bytes: 0,
+                    drive_type: 3,
+                });
+            }
+        }
+        drives
+    }
 }
 
 #[tauri::command]
@@ -35,14 +184,33 @@ pub async fn install_game(
 ) -> Result<String, String> {
     safe_folder_name(&folder_name)?;
     let client = Client::new();
-    let game_dir = Path::new(&install_path).join("VEXT").join(&folder_name);
-    
-    // Create directory
+    let vextapps_dir = resolve_vextapps_dir(&install_path);
+    let game_dir = resolve_game_dir(&install_path, &folder_name);
+    let download_dir = vextapps_dir.join("downloading").join(&folder_name);
+    let userdata_dir = resolve_userdata_dir(&install_path, &folder_name);
+
+    // Création de l'arborescence style Steam :
+    // <Disque>/VextLibrary/vextapps/{common,downloading,userdata}/<folder_name>
     fs::create_dir_all(&game_dir).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&download_dir).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&userdata_dir).map_err(|e| e.to_string())?;
+
+    let library_meta = vextapps_dir.join("libraryfolders.json");
+    if !library_meta.exists() {
+        let meta = serde_json::json!({
+            "library": resolve_library_root(&install_path).to_string_lossy(),
+            "format": "vextapps-v1"
+        });
+        let _ = fs::write(&library_meta, serde_json::to_string_pretty(&meta).unwrap_or_default());
+    }
 
     let is_zip = download_url.ends_with(".zip");
     let file_name = if is_zip { "game.zip" } else { "Game.exe" };
-    let file_path = game_dir.join(file_name);
+    let file_path = if is_zip {
+        download_dir.join(file_name)
+    } else {
+        game_dir.join(file_name)
+    };
 
     // 1. Download
     let res = client
@@ -83,6 +251,7 @@ pub async fn install_game(
             });
         }
     }
+    drop(file);
 
     // 2. Extract (Only if Zip)
     if is_zip {
@@ -115,15 +284,12 @@ pub async fn install_game(
                 copy(&mut file, &mut outfile).map_err(|e| e.to_string())?;
             }
         }
-        
-        // Cleanup Zip
-        fs::remove_file(&file_path).map_err(|e| e.to_string())?;
-    } else {
-        // It's an executable, we already saved it as Game.exe
-        // No extraction needed.
+
+        // Cleanup temporary download folder
+        let _ = fs::remove_dir_all(&download_dir);
     }
 
-    // 3. Verify or Create Manifest
+    // 3. Verify or Create Manifest in common/<folder_name>
     let manifest_path = game_dir.join("manifest.json");
     if !manifest_path.exists() {
         // Pas de manifest dans l'archive : on repère l'exécutable (Game.exe, sinon celui qui porte le nom du jeu, sinon le premier .exe)
@@ -150,6 +316,21 @@ pub async fn install_game(
         m_file.write_all(manifest_content.to_string().as_bytes()).map_err(|e| e.to_string())?;
     }
 
+    // 4. Write Steam-style appmanifest_<folder>.json inside vextapps/
+    let appmanifest_path = vextapps_dir.join(format!("appmanifest_{}.json", folder_name));
+    let appmanifest_content = serde_json::json!({
+        "id": game_id,
+        "name": game_name,
+        "installdir": folder_name,
+        "commonPath": game_dir.to_string_lossy(),
+        "userdataPath": userdata_dir.to_string_lossy(),
+        "state": "installed"
+    });
+    let _ = fs::write(
+        &appmanifest_path,
+        serde_json::to_string_pretty(&appmanifest_content).unwrap_or_default(),
+    );
+
     let _ = window.emit("install:complete", ProgressPayload {
         game_id: game_id.clone(),
         game_name: game_name.clone(),
@@ -169,20 +350,37 @@ pub async fn select_folder() -> Option<String> {
 #[tauri::command]
 pub fn uninstall_game(install_path: String, folder_name: String) -> Result<bool, String> {
     safe_folder_name(&folder_name)?;
-    let game_dir = Path::new(&install_path).join("VEXT").join(folder_name);
-    if game_dir.exists() {
-        fs::remove_dir_all(game_dir).map_err(|e| e.to_string())?;
-        Ok(true)
-    } else {
-        Ok(false)
+    let mut removed = false;
+
+    let steam_style_dir = resolve_game_dir(&install_path, &folder_name);
+    if steam_style_dir.exists() {
+        fs::remove_dir_all(&steam_style_dir).map_err(|e| e.to_string())?;
+        removed = true;
     }
+
+    let legacy_dir = Path::new(&install_path).join("VEXT").join(&folder_name);
+    if legacy_dir.exists() {
+        fs::remove_dir_all(&legacy_dir).map_err(|e| e.to_string())?;
+        removed = true;
+    }
+
+    let vextapps_dir = resolve_vextapps_dir(&install_path);
+    let appmanifest_path = vextapps_dir.join(format!("appmanifest_{}.json", folder_name));
+    if appmanifest_path.exists() {
+        let _ = fs::remove_file(&appmanifest_path);
+    }
+    let download_dir = vextapps_dir.join("downloading").join(&folder_name);
+    if download_dir.exists() {
+        let _ = fs::remove_dir_all(&download_dir);
+    }
+
+    Ok(removed)
 }
 
 #[tauri::command]
 pub fn is_game_installed(install_path: String, folder_name: String) -> bool {
-    let manifest_path = Path::new(&install_path)
-        .join("VEXT")
-        .join(folder_name)
-        .join("manifest.json");
-    manifest_path.exists()
+    if safe_folder_name(&folder_name).is_err() {
+        return false;
+    }
+    resolve_existing_game_dir(&install_path, &folder_name).is_some()
 }

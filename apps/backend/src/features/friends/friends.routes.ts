@@ -31,7 +31,7 @@ export const friendsRoutes = new Elysia({ prefix: '/api/friends' })
         return await FriendsService.getFriendRequests((user as any).id);
     })
     .post('/add', async ({ body, user, set }) => {
-        const { friendId } = body as any;
+        const { friendId } = body;
         try {
             const result = await FriendsService.sendFriendRequest((user as any).id, friendId);
             return { success: true, id: result };
@@ -39,9 +39,11 @@ export const friendsRoutes = new Elysia({ prefix: '/api/friends' })
             set.status = 400;
             return { message: err.message };
         }
+    }, {
+        body: t.Object({ friendId: t.String({ minLength: 1 }) })
     })
     .post('/accept', async ({ body, set }) => {
-        const { requestId } = body as any;
+        const { requestId } = body;
         try {
             await FriendsService.acceptFriendRequest(requestId);
             return { success: true };
@@ -49,6 +51,8 @@ export const friendsRoutes = new Elysia({ prefix: '/api/friends' })
             set.status = 400;
             return { message: err.message };
         }
+    }, {
+        body: t.Object({ requestId: t.String({ minLength: 1 }) })
     })
     .post('/reject/:id', async ({ params: { id }, user, set }) => {
         try {

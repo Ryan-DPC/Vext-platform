@@ -28,6 +28,7 @@ import { gameFilesRoutes } from './features/games/game-files.routes';
 import { steamCatalogRoutes } from './features/steam-catalog/steam-catalog.routes';
 import { setWebSocketServer } from './services/websocket.service';
 import { logger } from './utils/logger';
+import { elysiaErrorHandler, errorResponse, statusToErrorCode } from './utils/error';
 
 // Connect Database
 await connectDB();
@@ -55,12 +56,18 @@ const app = new Elysia()
     .use(cors({
         origin: ALLOWED_ORIGINS,
         credentials: true
-    }))
-    .use(swagger())
+    }));
+
+if (process.env.NODE_ENV !== 'production') {
+    app.use(swagger());
+}
+
+app
     .onRequest(({ request, store }) => {
         (store as any).startTime = performance.now();
     })
-    .onAfterHandle(({ request, set, store }) => {
+    .onError(elysiaErrorHandler)
+    .onAfterHandle(({ request, response, set, store }) => {
         const start = (store as any).startTime;
         if (start) {
             const duration = performance.now() - start;
@@ -74,6 +81,17 @@ const app = new Elysia()
                 logger.warn(`Slow Request: ${logMsg}`);
             } else {
                 logger.http(logMsg);
+            }
+        }
+
+        const statusCode = typeof set.status === 'number' ? set.status : 200;
+        if (statusCode >= 400 && response && typeof response === 'object' && !Array.isArray(response)) {
+            const payload = response as Record<string, any>;
+            if (payload.success !== false || typeof payload.code !== 'string') {
+                const msg = typeof payload.message === 'string'
+                    ? payload.message
+                    : (typeof payload.error === 'string' ? payload.error : 'Request failed');
+                return errorResponse(statusToErrorCode(statusCode), msg);
             }
         }
     })

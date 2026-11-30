@@ -2,7 +2,24 @@
 import { Elysia, t } from 'elysia';
 import { jwt } from '@elysiajs/jwt';
 import { JWT_SECRET } from '../../config/jwt';
-import { GamesService } from './games.service';
+import { GamesService, type GameSearchFilters } from './games.service';
+import { errorResponse } from '../../utils/error';
+
+function parseGameFilters(query: Record<string, string | undefined>): GameSearchFilters {
+    const minPrice = query.minPrice !== undefined && query.minPrice !== '' ? Number(query.minPrice) : undefined;
+    const maxPrice = query.maxPrice !== undefined && query.maxPrice !== '' ? Number(query.maxPrice) : undefined;
+    const minRating = query.minRating !== undefined && query.minRating !== '' ? Number(query.minRating) : undefined;
+    const sort = query.sort as GameSearchFilters['sort'] | undefined;
+
+    return {
+        q: query.q || query.search || undefined,
+        genre: query.genre || undefined,
+        minPrice,
+        maxPrice,
+        minRating,
+        sort
+    };
+}
 
 export const gamesRoutes = new Elysia({ prefix: '/api/games' })
     .use(jwt({
@@ -18,20 +35,28 @@ export const gamesRoutes = new Elysia({ prefix: '/api/games' })
         const payload = await jwt.verify(token);
         return { user: payload };
     })
-    .get('/all', async () => {
-        return await GamesService.getAllGames();
+    .get('/all', async ({ query }) => {
+        const filters = parseGameFilters(query as Record<string, string | undefined>);
+        const hasFilters = Object.values(filters).some((v) => v !== undefined);
+        return hasFilters
+            ? await GamesService.searchGames(filters)
+            : await GamesService.getAllGames();
+    })
+    .get('/search', async ({ query }) => {
+        const filters = parseGameFilters(query as Record<string, string | undefined>);
+        return await GamesService.searchGames(filters);
     })
     .get('/:id', async ({ params: { id }, set }) => {
         try {
             const game = await GamesService.getGameByName(id);
             if (!game) {
                 set.status = 404;
-                return { message: 'Game not found' };
+                return errorResponse('ERR_NOT_FOUND', 'Game not found');
             }
             return game;
         } catch (err: any) {
             set.status = 404;
-            return { message: err.message };
+            return errorResponse('ERR_NOT_FOUND', err.message);
         }
     })
     .get('/details/:id', async ({ params: { id }, user, set }) => {
@@ -40,7 +65,7 @@ export const gamesRoutes = new Elysia({ prefix: '/api/games' })
             return await GamesService.getGameDetails(id, userId);
         } catch (err: any) {
             set.status = 404;
-            return { message: err.message };
+            return errorResponse('ERR_NOT_FOUND', err.message);
         }
     })
     .get('/:id/manifest', async ({ params: { id }, set }) => {
@@ -48,7 +73,7 @@ export const gamesRoutes = new Elysia({ prefix: '/api/games' })
             return await GamesService.getManifest(id);
         } catch (err: any) {
             set.status = 404;
-            return { error: err.message };
+            return errorResponse('ERR_NOT_FOUND', err.message);
         }
     })
     .get('/:id/manifest-url', async ({ params: { id }, set }) => {
@@ -57,17 +82,17 @@ export const gamesRoutes = new Elysia({ prefix: '/api/games' })
             return { url };
         } catch (err: any) {
             set.status = 404;
-            return { message: err.message };
+            return errorResponse('ERR_NOT_FOUND', err.message);
         }
     })
     .post('/add', async ({ body, user, set }) => {
         if (!user) {
             set.status = 401;
-            return { message: 'Unauthorized' };
+            return errorResponse('ERR_UNAUTHORIZED', 'Unauthorized');
         }
         if (!(user as any).isAdmin) {
             set.status = 403;
-            return { message: 'Admin access required' };
+            return errorResponse('ERR_FORBIDDEN', 'Admin access required');
         }
         try {
             const gameId = await GamesService.addGame(body);
@@ -75,7 +100,7 @@ export const gamesRoutes = new Elysia({ prefix: '/api/games' })
             return { message: 'Game added successfully.', id: gameId };
         } catch (err: any) {
             set.status = 500;
-            return { message: 'Error adding game.' };
+            return errorResponse('ERR_INTERNAL', 'Error adding game.');
         }
     }, {
         body: t.Object({
@@ -93,12 +118,12 @@ export const gamesRoutes = new Elysia({ prefix: '/api/games' })
     .post('/update', async ({ body, user, set }) => {
         if (!user) {
             set.status = 401;
-            return { message: 'Unauthorized' };
+            return errorResponse('ERR_UNAUTHORIZED', 'Unauthorized');
         }
         // Modifier l'URL de téléchargement d'un jeu = faire exécuter du code aux joueurs : admin uniquement
         if (!(user as any).isAdmin) {
             set.status = 403;
-            return { message: 'Admin access required' };
+            return errorResponse('ERR_FORBIDDEN', 'Admin access required');
         }
         const { gameId, version, manifestUrl, zipUrl, downloadUrl, latestVersion } = body;
         const finalVersion = version || latestVersion;
@@ -106,7 +131,7 @@ export const gamesRoutes = new Elysia({ prefix: '/api/games' })
 
         if (!gameId || !finalVersion) {
             set.status = 400;
-            return { message: 'Missing required fields: gameId, version' };
+            return errorResponse('ERR_BAD_REQUEST', 'Missing required fields: gameId, version');
         }
 
         try {
@@ -114,7 +139,7 @@ export const gamesRoutes = new Elysia({ prefix: '/api/games' })
             return { success: true };
         } catch (err: any) {
             set.status = 500;
-            return { message: err.message };
+            return errorResponse('ERR_INTERNAL', err.message);
         }
     }, {
         body: t.Object({
@@ -132,7 +157,7 @@ export const gamesRoutes = new Elysia({ prefix: '/api/games' })
             return await GamesService.installGame(id, userId);
         } catch (err: any) {
             set.status = 500;
-            return { message: err.message };
+            return errorResponse('ERR_INTERNAL', err.message);
         }
     });
 

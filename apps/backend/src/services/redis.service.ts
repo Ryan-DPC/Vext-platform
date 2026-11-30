@@ -49,9 +49,18 @@ class RedisService {
         return await this.client.del(key);
     }
 
+    private async scanKeys(pattern: string): Promise<string[]> {
+        const matched: string[] = [];
+        for await (const key of this.client.scanIterator({ MATCH: pattern, COUNT: 100 })) {
+            if (Array.isArray(key)) matched.push(...key);
+            else matched.push(key);
+        }
+        return matched;
+    }
+
     async deletePattern(pattern: string) {
         if (!this.isConnected) await this.connect();
-        const keys = await this.client.keys(pattern);
+        const keys = await this.scanKeys(pattern);
         if (keys.length > 0) {
             await this.client.del(keys);
         }
@@ -65,12 +74,12 @@ class RedisService {
         if (!this.isConnected) await this.connect();
 
         try {
-            // Delete all items and games cache keys
+            // Delete all items and games cache keys via non-blocking SCAN
             const patterns = ['items:*', 'games:*'];
             let totalDeleted = 0;
 
             for (const pattern of patterns) {
-                const keys = await this.client.keys(pattern);
+                const keys = await this.scanKeys(pattern);
                 if (keys.length > 0) {
                     await this.client.del(keys);
                     totalDeleted += keys.length;

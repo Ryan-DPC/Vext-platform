@@ -2,11 +2,17 @@
 import { ref, onMounted, computed } from 'vue'
 import { useFriendsStore } from '../stores/friendsStore'
 import { useLobbyStore } from '../stores/lobbyStore'
+import { useUserStore } from '../stores/userStore'
+import { useGameStore } from '../stores/gameStore'
 import { socketService } from '../services/socket'
-import { RouterLink } from 'vue-router'
+import tauriAPI from '../tauri-adapter'
+import { RouterLink, useRouter } from 'vue-router'
 
+const router = useRouter()
 const friendsStore = useFriendsStore()
 const lobbyStore = useLobbyStore()
+const userStore = useUserStore()
+const gameStore = useGameStore()
 
 const activeTab = ref<'friends' | 'requests'>('friends')
 const newFriendUsername = ref('')
@@ -99,9 +105,33 @@ async function removeFriend(friendId: string, friendName: string) {
   }
 }
 
-function joinLobby(lobbyId: string) {
+async function tryLaunchFriendGame(friend: any, lobbyId: string, spectate: boolean) {
+  if (!(window as any).__TAURI_INTERNALS__ || !friend?.currentGame) return
+  const installPath = localStorage.getItem('vextInstallPath') || localStorage.getItem('etherInstallPath')
+  if (!installPath) return
+
+  const matched = gameStore.games.find((g: any) =>
+    friend.currentGame.toLowerCase().includes(String(g.game_name || g.folder_name || '').toLowerCase()) ||
+    String(g.folder_name || '').toLowerCase() === friend.currentGame.toLowerCase()
+  )
+  const folderName = matched?.folder_name
+  if (!folderName) return
+
+  const installed = await tauriAPI.checkGameInstalled(installPath, folderName)
+  if (installed) {
+    await tauriAPI.launchGame(installPath, folderName, {
+      user: userStore.user,
+      token: localStorage.getItem('token'),
+      lobby_id: lobbyId,
+      spectate
+    })
+  }
+}
+
+function joinLobby(lobbyId: string, friend?: any) {
   if (!lobbyId) return
   lobbyStore.joinLobby(lobbyId)
+  if (friend) void tryLaunchFriendGame(friend, lobbyId, false)
 }
 
 function inviteToLobby(friendId: string) {
@@ -119,7 +149,42 @@ function getStatusColor(status: string) {
   }
 }
 
+const contextMenu = ref<{ visible: boolean; x: number; y: number; friend: any | null }>({
+  visible: false,
+  x: 0,
+  y: 0,
+  friend: null
+})
+
+function openContextMenu(event: MouseEvent, friend: any) {
+  contextMenu.value = {
+    visible: true,
+    x: event.clientX,
+    y: event.clientY,
+    friend
+  }
+}
+
+function closeContextMenu() {
+  contextMenu.value.visible = false
+}
+
+function formatFriendStatus(friend: any) {
+  if (friend.status === 'in-game') {
+    return friend.currentGame ? `🎮 En jeu - ${friend.currentGame}` : '🎮 En jeu'
+  }
+  return friend.status === 'online' ? '🟢 En ligne' : '⚫ Hors ligne'
+}
+
+function watchLobby(lobbyId: string, friend?: any) {
+  closeContextMenu()
+  if (!lobbyId) return
+  lobbyStore.joinLobby(lobbyId)
+  if (friend) void tryLaunchFriendGame(friend, lobbyId, true)
+}
+
 function closePopup() {
+  closeContextMenu()
   friendsStore.togglePopup()
 }
 </script>
@@ -218,6 +283,7 @@ function closePopup() {
             v-for="friend in filteredFriends" 
             :key="friend.id" 
             class="friend-item"
+            @contextmenu.prevent="openContextMenu($event, friend)"
           >
             <div class="friend-info">
               <div class="friend-avatar">
@@ -230,7 +296,7 @@ function closePopup() {
               <div class="friend-details">
                 <div class="friend-name">{{ friend.username }}</div>
                 <div class="friend-status">
-                  {{ friend.status === 'in-game' ? '🎮 En jeu' : friend.status === 'online' ? '🟢 En ligne' : '⚫ Hors ligne' }}
+                  {{ formatFriendStatus(friend) }}
                 </div>
               </div>
             </div>
@@ -301,6 +367,47 @@ function closePopup() {
           </div>
         </div>
       </div>
+    </div>
+    <div
+      v-if="contextMenu.visible && contextMenu.friend"
+      class="friend-context-menu"
+      :style="{ top: contextMenu.y + 'px', left: contextMenu.x + 'px' }"
+      @click.stop
+    >
+      <div class="ctx-header">{{ contextMenu.friend.username }}</div>
+      <button
+        v-if="contextMenu.friend.status === 'in-game' && contextMenu.friend.currentLobby"
+        class="ctx-item"
+        @click="joinLobby(contextMenu.friend.currentLobby, contextMenu.friend); closeContextMenu()"
+      >
+        🎮 Rejoindre la partie
+      </button>
+      <button
+        v-if="contextMenu.friend.status === 'in-game' && contextMenu.friend.currentLobby"
+        class="ctx-item"
+        @click="watchLobby(contextMenu.friend.currentLobby, contextMenu.friend)"
+      >
+        👁️ Regarder la partie
+      </button>
+      <button
+        v-if="lobbyStore.isInLobby && contextMenu.friend.status === 'online'"
+        class="ctx-item"
+        @click="inviteToLobby(contextMenu.friend.id); closeContextMenu()"
+      >
+        📨 Inviter au lobby
+      </button>
+      <button
+        class="ctx-item"
+        @click="router.push(`/chat/${contextMenu.friend.id}`); closePopup()"
+      >
+        💬 Envoyer un message
+      </button>
+      <button
+        class="ctx-item"
+        @click="router.push(`/profile/${contextMenu.friend.id}`); closePopup()"
+      >
+        👤 Voir le profil
+      </button>
     </div>
   </div>
 </template>
@@ -653,5 +760,43 @@ function closePopup() {
 
 .reject-btn:hover {
   background: rgba(170, 0, 0, 0.4);
+}
+
+.friend-context-menu {
+  position: fixed;
+  z-index: 9999;
+  min-width: 190px;
+  background: #141923;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+  padding: 6px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ctx-header {
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #94a3b8;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  margin-bottom: 4px;
+}
+
+.ctx-item {
+  background: transparent;
+  border: none;
+  color: #f1f5f9;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.ctx-item:hover {
+  background: rgba(59, 130, 246, 0.22);
 }
 </style>

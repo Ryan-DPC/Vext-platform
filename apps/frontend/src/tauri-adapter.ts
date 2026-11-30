@@ -43,8 +43,17 @@ export interface UpdateInfo {
     date?: string;
 }
 
+export interface DriveInfo {
+    path: string;
+    label: string;
+    free_bytes: number;
+    total_bytes: number;
+    drive_type: number;
+}
+
 // Define the interface match existing usage if possible, or just strict typing
 interface TauriAPI {
+    listDrives: () => Promise<DriveInfo[]>;
     selectFolder: () => Promise<string | null>;
     installGame: (downloadUrl: string, installPath: string, folderName: string, gameId: string, gameName: string, version: string, manifest: any) => Promise<any>;
     checkGameInstalled: (installPath: string, folderName: string) => Promise<boolean>;
@@ -68,6 +77,7 @@ interface TauriAPI {
     onInstallError: (callback: (data: any) => void) => void;
     onGameStatus: (callback: (data: any) => void) => void;
     onGameExited: (callback: (data: any) => void) => void;
+    onGamePresence: (callback: (data: any) => void) => void;
     // Steam Account & OpenID
     getSteamApiKey: () => Promise<string | null>;
     setSteamApiKey: (key: string) => Promise<void>;
@@ -78,6 +88,16 @@ interface TauriAPI {
 }
 
 const tauriAPI: TauriAPI = {
+    listDrives: async () => {
+        if (!(window as any).__TAURI_INTERNALS__) return [];
+        try {
+            return (await invoke('list_drives')) as DriveInfo[];
+        } catch (e) {
+            console.warn('Tauri list_drives failed:', e);
+            return [];
+        }
+    },
+
     // ... existing methods ...
     selectFolder: async () => {
         if (!(window as any).__TAURI_INTERNALS__) return null;
@@ -362,6 +382,12 @@ const tauriAPI: TauriAPI = {
         listen('game:exited', (event: any) => {
             callback(event.payload);
         }).catch(e => console.warn('Failed to listen to game:exited', e));
+    },
+    onGamePresence: (callback: (payload: any) => void) => {
+        if (!(window as any).__TAURI_INTERNALS__) return;
+        listen('game:presence', (event: any) => {
+            callback(event.payload);
+        }).catch(e => console.warn('Failed to listen to game:presence', e));
     },
 
     // ── Steam Account & OpenID ──────────────────────────────────────────────

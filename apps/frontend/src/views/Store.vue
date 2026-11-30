@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useItemStore } from '../stores/itemStore'
 import { useUserStore } from '../stores/userStore'
 import { useAlertStore } from '../stores/alertStore'
@@ -18,6 +18,24 @@ const userStore = useUserStore()
 const alertStore = useAlertStore()
 const typeFilter = ref('')
 const rarityFilter = ref('')
+const searchQuery = ref('')
+const minPriceFilter = ref<number | ''>('')
+const maxPriceFilter = ref<number | ''>('')
+
+const filteredItems = computed(() => {
+  return itemStore.storeItems.filter((item: any) => {
+    if (searchQuery.value.trim()) {
+      const q = searchQuery.value.trim().toLowerCase()
+      const name = String(item.name || '').toLowerCase()
+      const desc = String(item.description || '').toLowerCase()
+      if (!name.includes(q) && !desc.includes(q)) return false
+    }
+    const price = Number(item.price ?? 0)
+    if (minPriceFilter.value !== '' && price < Number(minPriceFilter.value)) return false
+    if (maxPriceFilter.value !== '' && price > Number(maxPriceFilter.value)) return false
+    return true
+  })
+})
 
 onMounted(async () => {
   await itemStore.fetchStoreItems()
@@ -86,7 +104,17 @@ const equipItem = async (itemId: string) => {
         <div class="sidebar-header">
           <h2>Marketplace</h2>
         </div>
-        
+
+        <div class="filter-group">
+          <label>Search</label>
+          <input
+            v-model="searchQuery"
+            type="text"
+            placeholder="Search items..."
+            class="glass-select"
+          />
+        </div>
+
         <div class="filter-group">
           <label>Type</label>
           <select v-model="typeFilter" @change="applyFilters" class="glass-select">
@@ -109,6 +137,26 @@ const equipItem = async (itemId: string) => {
           </select>
         </div>
 
+        <div class="filter-group">
+          <label>Price (VTX)</label>
+          <div style="display: flex; gap: 8px;">
+            <input
+              v-model.number="minPriceFilter"
+              type="number"
+              min="0"
+              placeholder="Min"
+              class="glass-select"
+            />
+            <input
+              v-model.number="maxPriceFilter"
+              type="number"
+              min="0"
+              placeholder="Max"
+              class="glass-select"
+            />
+          </div>
+        </div>
+
         <div class="promo-box">
           <h3>Special Offer</h3>
           <p>Get 50% off on all Epic items this weekend!</p>
@@ -128,7 +176,7 @@ const equipItem = async (itemId: string) => {
         </div>
 
         <div v-else class="items-grid">
-          <GlassCard v-for="item in itemStore.storeItems" :key="item.id" :hover-effect="true">
+          <GlassCard v-for="item in filteredItems" :key="item.id" :hover-effect="true">
             <div class="card-preview">
               <img :src="item.image_url || defaultGameImg" loading="lazy" decoding="async">
               <div class="rarity-tag" :class="item.rarity">{{ item.rarity }}</div>

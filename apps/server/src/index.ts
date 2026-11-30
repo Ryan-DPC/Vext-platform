@@ -23,14 +23,18 @@ if (!JWT_SECRET || JWT_SECRET.length < 32 || JWT_SECRET === 'default_secret') {
 // Connect Database
 await connectDB();
 
+// Origines autorisées : app Tauri, dev local, plus CORS_ORIGINS (liste séparée par des virgules)
+const ALLOWED_ORIGINS: (string | RegExp)[] = [
+    'tauri://localhost',
+    'http://tauri.localhost',
+    'https://tauri.localhost',
+    'http://localhost:5173',
+    ...(process.env.CORS_ORIGINS || '').split(',').map(o => o.trim()).filter(Boolean)
+];
+
 const app = new Elysia()
     .use(cors({
-        origin: [
-            "http://localhost:5173",
-            "https://vext-frontend.onrender.com",
-            "https://vext-backend.onrender.com",
-            /\.onrender\.com$/
-        ],
+        origin: ALLOWED_ORIGINS,
         credentials: true
     }))
     .use(jwt({

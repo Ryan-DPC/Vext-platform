@@ -1,0 +1,7 @@
+node_modules/
+dist/
+build/
+coverage/
+apps/frontend/src-tauri/target/
+apps/backend/storage/
+*.d.ts

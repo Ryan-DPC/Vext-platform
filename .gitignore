@@ -36,10 +36,9 @@ yarn-error.log*
 .env.frontend
 
 # Rust / Game Development
-# Le dossier games/ n'est pas tracké sur main (seulement sur develop)
-games/
-
-# Note: Pour forcer le tracking sur develop, utiliser: git add -f games/
+# Le dossier games/ est ignoré sauf breachline-overclock
+games/*
+!games/breachline-overclock/
 
 # TLS (ne jamais commiter de clé privée)
 ssl/

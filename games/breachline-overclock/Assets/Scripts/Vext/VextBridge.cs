@@ -1,0 +1,365 @@
+using System;
+using System.Collections.Generic;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading.Tasks;
+using UnityEngine;
+using UnityEngine.Networking;
+
+namespace Breachline.Vext
+{
+    [Serializable]
+    public class VextFriendInfo
+    {
+        public string id;
+        public string username;
+        public string profile_pic;
+        public string status;
+    }
+
+    [Serializable]
+    public class VextGroupInfo
+    {
+        public string id;
+        public string name;
+        public string description;
+        public string owner_id;
+        public string[] members;
+    }
+
+    [Serializable]
+    internal class VextFriendArrayWrapper { public VextFriendInfo[] items; }
+
+    [Serializable]
+    internal class VextGroupArrayWrapper { public VextGroupInfo[] items; }
+    public struct VextLaunchConfig
+    {
+        public string ApiBaseUrl;
+        public string AuthToken;
+        public string LobbyId;
+        public string UserId;
+        public string Username;
+        public int Elo;
+        public int Tokens;
+        public int IpcPort;
+        public bool IsSpectator;
+        public bool HasAuth => !string.IsNullOrEmpty(AuthToken);
+    }
+
+    [Serializable]
+    internal class VextUserPayload
+    {
+        public string id;
+        public string _id;
+        public string username;
+        public int elo;
+        public int tokens;
+    }
+
+    [Serializable]
+    internal class VextLoginResponse
+    {
+        public string token;
+        public VextUserPayload user;
+    }
+
+    /// <summary>
+    /// Steamworks-style bridge for VEXT Desktop:
+    /// reads --vext-* CLI arguments and VEXT_* environment variables,
+    /// fetches the live VEXT user profile, and supports in-game VEXT login.
+    /// </summary>
+    public class VextBridge : MonoBehaviour
+    {
+        public static VextLaunchConfig Config { get; private set; }
+        public static List<VextFriendInfo> Friends { get; private set; } = new List<VextFriendInfo>();
+        public static List<VextGroupInfo> Groups { get; private set; } = new List<VextGroupInfo>();
+        public static event Action OnProfileUpdated;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        private static void InitializeFromEnvironment()
+        {
+            Config = ParseLaunchContext(
+                Environment.GetCommandLineArgs(),
+                Environment.GetEnvironmentVariable("VEXT_API_URL"),
+                Environment.GetEnvironmentVariable("VEXT_TOKEN"),
+                Environment.GetEnvironmentVariable("VEXT_USER")
+            );
+
+            if (Config.HasAuth)
+            {
+                _ = InitializeAuthenticatedAsync();
+            }
+        }
+
+        private static async Task InitializeAuthenticatedAsync()
+        {
+            if (string.IsNullOrEmpty(Config.Username))
+            {
+                await FetchProfileAsync();
+            }
+            await FetchSocialAsync();
+        }
+
+        public static VextLaunchConfig ParseArgs(string[] args)
+        {
+            return ParseLaunchContext(args, null, null, null);
+        }
+
+        public static VextLaunchConfig ParseLaunchContext(
+            string[] args,
+            string envApiUrl,
+            string envToken,
+            string envUserJson)
+        {
+            var cfg = new VextLaunchConfig
+            {
+                ApiBaseUrl = string.IsNullOrEmpty(envApiUrl) ? "https://hoopslive.ch/vext" : envApiUrl.TrimEnd('/'),
+                AuthToken = envToken ?? string.Empty,
+                LobbyId = string.Empty,
+                UserId = string.Empty,
+                Username = string.Empty,
+                Elo = 1000,
+                Tokens = 0
+            };
+
+            if (!string.IsNullOrEmpty(envUserJson))
+            {
+                try
+                {
+                    var u = JsonUtility.FromJson<VextUserPayload>(envUserJson);
+                    if (u != null)
+                    {
+                        cfg.UserId = !string.IsNullOrEmpty(u.id) ? u.id : (u._id ?? string.Empty);
+                        cfg.Username = u.username ?? string.Empty;
+                        if (u.elo > 0) cfg.Elo = u.elo;
+                        cfg.Tokens = u.tokens;
+                    }
+                }
+                catch { }
+            }
+
+            if (args != null)
+            {
+                for (int i = 0; i < args.Length; i++)
+                {
+                    if (args[i] == "--vext-spectate")
+                    {
+                        cfg.IsSpectator = true;
+                        continue;
+                    }
+                    if (i >= args.Length - 1) continue;
+                    switch (args[i])
+                    {
+                        case "--vext-api":
+                            cfg.ApiBaseUrl = args[++i].TrimEnd('/');
+                            break;
+                        case "--vext-token":
+                            cfg.AuthToken = args[++i];
+                            break;
+                        case "--vext-lobby":
+                            cfg.LobbyId = args[++i];
+                            break;
+                        case "--vext-user-id":
+                            cfg.UserId = args[++i];
+                            break;
+                        case "--vext-username":
+                            cfg.Username = args[++i];
+                            break;
+                        case "--vext-ipc-port":
+                            if (int.TryParse(args[++i], out int parsedPort)) cfg.IpcPort = parsedPort;
+                            break;
+                    }
+                }
+            }
+
+            if (cfg.IpcPort <= 0 && int.TryParse(Environment.GetEnvironmentVariable("VEXT_IPC_PORT"), out int envPort))
+            {
+                cfg.IpcPort = envPort;
+            }
+
+            return cfg;
+        }
+
+        public static async Task<bool> FetchProfileAsync()
+        {
+            if (!Config.HasAuth) return false;
+
+            string url = $"{Config.ApiBaseUrl}/api/users/me";
+            using var req = UnityWebRequest.Get(url);
+            req.SetRequestHeader("Authorization", $"Bearer {Config.AuthToken}");
+
+            var op = req.SendWebRequest();
+            while (!op.isDone) await Task.Yield();
+
+            if (req.result != UnityWebRequest.Result.Success) return false;
+
+            try
+            {
+                var u = JsonUtility.FromJson<VextUserPayload>(req.downloadHandler.text);
+                if (u != null)
+                {
+                    var updated = Config;
+                    updated.UserId = !string.IsNullOrEmpty(u.id) ? u.id : (u._id ?? updated.UserId);
+                    updated.Username = !string.IsNullOrEmpty(u.username) ? u.username : updated.Username;
+                    if (u.elo > 0) updated.Elo = u.elo;
+                    updated.Tokens = u.tokens;
+                    Config = updated;
+                    OnProfileUpdated?.Invoke();
+                    return true;
+                }
+            }
+            catch { }
+
+            return false;
+        }
+
+        public static async Task<bool> LoginWithVextAsync(string identifier, string password)
+        {
+            if (string.IsNullOrWhiteSpace(identifier) || string.IsNullOrEmpty(password)) return false;
+
+            string url = $"{Config.ApiBaseUrl}/api/auth/login";
+            string escId = identifier.Replace("\\", "\\\\").Replace("\"", "\\\"");
+            string escPw = password.Replace("\\", "\\\\").Replace("\"", "\\\"");
+            string json = $"{{\"email\":\"{escId}\",\"password\":\"{escPw}\"}}";
+
+            using var req = new UnityWebRequest(url, "POST");
+            req.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(json));
+            req.downloadHandler = new DownloadHandlerBuffer();
+            req.SetRequestHeader("Content-Type", "application/json");
+
+            var op = req.SendWebRequest();
+            while (!op.isDone) await Task.Yield();
+
+            if (req.result != UnityWebRequest.Result.Success) return false;
+
+            try
+            {
+                var res = JsonUtility.FromJson<VextLoginResponse>(req.downloadHandler.text);
+                if (res != null && !string.IsNullOrEmpty(res.token))
+                {
+                    var updated = Config;
+                    updated.AuthToken = res.token;
+                    if (res.user != null)
+                    {
+                        updated.UserId = !string.IsNullOrEmpty(res.user.id) ? res.user.id : (res.user._id ?? string.Empty);
+                        updated.Username = res.user.username ?? identifier;
+                        if (res.user.elo > 0) updated.Elo = res.user.elo;
+                        updated.Tokens = res.user.tokens;
+                    }
+                    Config = updated;
+                    if (string.IsNullOrEmpty(Config.Username))
+                    {
+                        await FetchProfileAsync();
+                    }
+                    await FetchSocialAsync();
+                    OnProfileUpdated?.Invoke();
+                    return true;
+                }
+            }
+            catch { }
+
+            return false;
+        }
+
+        public static List<VextFriendInfo> ParseFriendsJson(string json)
+        {
+            if (string.IsNullOrWhiteSpace(json)) return new List<VextFriendInfo>();
+            try
+            {
+                string wrapped = json.TrimStart().StartsWith("[") ? $"{{\"items\":{json}}}" : json;
+                var data = JsonUtility.FromJson<VextFriendArrayWrapper>(wrapped);
+                return data?.items != null ? new List<VextFriendInfo>(data.items) : new List<VextFriendInfo>();
+            }
+            catch
+            {
+                return new List<VextFriendInfo>();
+            }
+        }
+
+        public static List<VextGroupInfo> ParseGroupsJson(string json)
+        {
+            if (string.IsNullOrWhiteSpace(json)) return new List<VextGroupInfo>();
+            try
+            {
+                string wrapped = json.TrimStart().StartsWith("[") ? $"{{\"items\":{json}}}" : json;
+                var data = JsonUtility.FromJson<VextGroupArrayWrapper>(wrapped);
+                return data?.items != null ? new List<VextGroupInfo>(data.items) : new List<VextGroupInfo>();
+            }
+            catch
+            {
+                return new List<VextGroupInfo>();
+            }
+        }
+
+        public static async Task FetchSocialAsync()
+        {
+            if (!Config.HasAuth) return;
+
+            using (var reqF = UnityWebRequest.Get($"{Config.ApiBaseUrl}/api/friends/list"))
+            {
+                reqF.SetRequestHeader("Authorization", $"Bearer {Config.AuthToken}");
+                var opF = reqF.SendWebRequest();
+                while (!opF.isDone) await Task.Yield();
+                if (reqF.result == UnityWebRequest.Result.Success)
+                {
+                    Friends = ParseFriendsJson(reqF.downloadHandler.text);
+                }
+            }
+
+            using (var reqG = UnityWebRequest.Get($"{Config.ApiBaseUrl}/api/groups/my-groups"))
+            {
+                reqG.SetRequestHeader("Authorization", $"Bearer {Config.AuthToken}");
+                var opG = reqG.SendWebRequest();
+                while (!opG.isDone) await Task.Yield();
+                if (reqG.result == UnityWebRequest.Result.Success)
+                {
+                    Groups = ParseGroupsJson(reqG.downloadHandler.text);
+                }
+            }
+
+            OnProfileUpdated?.Invoke();
+        }
+
+        public static void SendRichPresence(string state, string details, int partySize = 1, int partyMax = 4)
+        {
+            if (Config.IpcPort <= 0) return;
+
+            int port = Config.IpcPort;
+            string lobby = Config.LobbyId ?? string.Empty;
+            string escState = (state ?? string.Empty).Replace("\"", "\\\"");
+            string escDetails = (details ?? string.Empty).Replace("\"", "\\\"");
+            string payload = $"{{\"state\":\"{escState}\",\"details\":\"{escDetails}\",\"lobbyId\":\"{lobby}\",\"partySize\":{partySize},\"partyMax\":{partyMax}}}\n";
+
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    using var client = new TcpClient("127.0.0.1", port);
+                    byte[] bytes = Encoding.UTF8.GetBytes(payload);
+                    client.GetStream().Write(bytes, 0, bytes.Length);
+                }
+                catch { }
+            });
+        }
+
+        public static async Task<bool> ReportMatchResultAsync(string winnerTeam, int team0Score, int team1Score)
+        {
+            if (!Config.HasAuth) return false;
+
+            string url = $"{Config.ApiBaseUrl}/api/stats/session/end";
+            string json = $"{{\"lobbyId\":\"{Config.LobbyId}\",\"winner\":\"{winnerTeam}\",\"team0Score\":{team0Score},\"team1Score\":{team1Score}}}";
+
+            using var req = new UnityWebRequest(url, "POST");
+            byte[] bodyRaw = Encoding.UTF8.GetBytes(json);
+            req.uploadHandler = new UploadHandlerRaw(bodyRaw);
+            req.downloadHandler = new DownloadHandlerBuffer();
+            req.SetRequestHeader("Content-Type", "application/json");
+            req.SetRequestHeader("Authorization", $"Bearer {Config.AuthToken}");
+
+            var op = req.SendWebRequest();
+            while (!op.isDone) await Task.Yield();
+
+            return req.result == UnityWebRequest.Result.Success;
+        }
+    }
+}

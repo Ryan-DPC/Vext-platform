@@ -1,0 +1,45 @@
+name: Breachline Overclock CI
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'games/breachline-overclock/**'
+    tags:
+      - 'breachline-v*'
+  pull_request:
+    paths:
+      - 'games/breachline-overclock/**'
+  workflow_dispatch:
+
+jobs:
+  test-and-build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Unity CLI
+        shell: pwsh
+        run: irm https://unity.com/install.ps1 | iex
+
+      - name: Run EditMode & PlayMode Tests
+        shell: pwsh
+        run: |
+          $env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path","User")
+          unity test games/breachline-overclock --mode editmode --output "$env:TEMP\editmode.xml"
+          unity test games/breachline-overclock --mode playmode --output "$env:TEMP\playmode.xml"
+
+      - name: Build Windows Player
+        shell: pwsh
+        run: |
+          $env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path","User")
+          unity build games/breachline-overclock --target StandaloneWindows64 --output games/breachline-overclock/Builds/Windows/Breachline.exe
+
+      - name: Package & Publish to Vext
+        if: startsWith(github.ref, 'refs/tags/breachline-v')
+        shell: pwsh
+        env:
+          UPDATE_PUBLISH_TOKEN: ${{ secrets.VEXT_UPDATE_TOKEN }}
+        run: |
+          $v = "${{ github.ref_name }}".Replace("breachline-", "")
+          ./games/breachline-overclock/scripts/package-and-publish.ps1 -Version $v

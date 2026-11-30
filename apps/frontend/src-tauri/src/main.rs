@@ -8,7 +8,7 @@ mod steam;
 mod updater;
 
 use epic::{scan_epic_games, launch_epic_game, install_epic_game, uninstall_epic_game};
-use installation::{install_game, uninstall_game, is_game_installed, select_folder};
+use installation::{install_game, uninstall_game, is_game_installed, select_folder, list_drives};
 use launcher::launch_game;
 use steam::{
     scan_steam_games, launch_steam_game, install_steam_game, steam_install_progress, uninstall_steam_game,
@@ -35,6 +35,7 @@ fn main() {
         }))
         .plugin(tauri_plugin_log::Builder::default().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             // Afficher et focaliser la fenetre principale une fois WebView2 pret
             if let Some(window) = app.get_webview_window("main") {
@@ -95,6 +96,7 @@ fn main() {
             is_game_installed,
             launch_game,
             select_folder,
+            list_drives,
             scan_steam_games,
             launch_steam_game,
             install_steam_game,

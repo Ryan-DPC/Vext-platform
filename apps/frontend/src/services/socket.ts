@@ -5,6 +5,7 @@ import { useLobbyStore } from '../stores/lobbyStore';
 import { useToastStore } from '../stores/toastStore';
 import { useUserStore } from '../stores/userStore';
 import { useNotificationStore } from '../stores/notificationStore';
+import { OneSignalService } from './OneSignal';
 import router from '../router';
 
 // Get WebSocket URL based on environment
@@ -68,7 +69,7 @@ class SocketService {
         this.socket.on('friend:status-changed', (data: any) => {
             console.log('📡 Friend status changed:', data);
             const friendsStore = useFriendsStore();
-            friendsStore.updateFriendStatus(data.userId, data.status, data.lobbyId);
+            friendsStore.updateFriendStatus(data.userId, data.status, data.lobbyId, data.gameName);
         });
 
         // Friend request notifications
@@ -79,6 +80,10 @@ class SocketService {
 
             const toastStore = useToastStore();
             toastStore.info('New friend request received');
+            void OneSignalService.sendDesktopNotification(
+                'Demande d\'ami',
+                `${data?.fromUsername || 'Un joueur'} vous a envoyé une demande d'ami`
+            );
         });
 
         this.socket.on('friend:request-accepted-notification', (data: any) => {
@@ -111,6 +116,10 @@ class SocketService {
                     }
                 }
             });
+            void OneSignalService.sendDesktopNotification(
+                'Invitation au lobby',
+                `${data.fromUsername || 'Un ami'} vous a invité à rejoindre un lobby`
+            );
         });
 
         this.socket.on('lobby:player-joined', (data: any) => {
@@ -139,6 +148,10 @@ class SocketService {
                 const toastStore = useToastStore();
                 toastStore.info(`New message from ${data.from_username || 'Friend'}`);
             }
+            void OneSignalService.sendDesktopNotification(
+                `Message de ${data.from_username || 'Ami'}`,
+                data.content || data.message || 'Vous avez reçu un nouveau message'
+            );
         });
 
         this.socket.on('chat:typing', (data: any) => {
@@ -237,8 +250,8 @@ class SocketService {
         this.emit('lobby:invite', { friendId, lobbyId });
     }
 
-    updateStatus(status: 'online' | 'offline' | 'in-game', lobbyId?: string) {
-        this.emit('user:status-update', { status, lobbyId });
+    updateStatus(status: 'online' | 'offline' | 'in-game', lobbyId?: string, gameName?: string) {
+        this.emit('user:status-update', { status, lobbyId, gameName });
     }
 
     sendChatMessage(toUserId: string, content: string) {

@@ -1,0 +1,30 @@
+# Breachline: Overclock (Unity 2D)
+
+Shooter tactique **2v2 en vue du dessus** combinant **cônes de vision 2D** et **draft de cartes Overclock** entre les manches (BO5), conçu pour s'intégrer à la plateforme **Vext**.
+
+## Architecture du Projet
+
+* `Packages/manifest.json` : Unity **6000.0** URP 2D + `com.unity.netcode.gameobjects` (`2.1.1`) + `com.unity.inputsystem` + `com.unity.test-framework`.
+* `Assets/Scripts/Cards/OverclockCard.cs` : Catalogue des 8 cartes Overclock (`ricochet_rounds`, `hollow_point`, `thermal_optics`, `adrenaline_rush`, `kevlar_plating`, `rapid_receiver`, `blink_dash`, `glass_cannon`) et cumul des `PlayerModifiers`.
+* `Assets/Scripts/Vision/FieldOfView2D.cs` : Cône de vision 2D temps réel bloqué par les murs (`Physics2D.Raycast` + `Mesh`).
+* `Assets/Scripts/Player/NetworkPlayerController2D.cs` : Déplacement ZQSD, visée souris, dash et PV synchronisés par le serveur.
+* `Assets/Scripts/Combat/NetworkWeapon2D.cs` & `NetworkProjectile2D.cs` : Tir autoritaire serveur + ricochets sur les murs.
+* `Assets/Scripts/Game/MatchManager2v2.cs` : Boucle de manches 2v2 BO5, assignation d'équipes et phase de draft Overclock pour l'équipe perdante.
+* `Assets/Scripts/Vext/VextBridge.cs` : Lecture des arguments `--vext-api`, `--vext-token`, `--vext-lobby` passés par le launcher Vext.
+* `Assets/Tests/EditMode/OverclockCardTests.cs` : Tests unitaires EditMode NUnit.
+
+## Ouvrir & Builder dans Unity
+
+1. Ouvrir **Unity Hub** → *Add* → sélectionner `games/breachline-overclock`.
+2. Installer/ouvrir avec Unity **6000.0.23f1** (ou Unity 6 LTS).
+3. Créer les 2 prefabs réseau et la scène Arena :
+   * **Player Prefab** : `NetworkObject` + `NetworkTransform` + `Rigidbody2D` + `CircleCollider2D` + `NetworkPlayerController2D` + `NetworkWeapon2D` + enfant `FieldOfView2D`.
+   * **Projectile Prefab** : `NetworkObject` + `Rigidbody2D` + `CircleCollider2D` + `NetworkProjectile2D`.
+   * **Scene Arena** : `NetworkManager` (UnityTransport + Player/Projectile prefabs enregistrés), `MatchManager2v2`, murs sur le layer `Obstacle`.
+4. Lancer les tests unitaires : *Window → General → Test Runner → EditMode → Run All*.
+5. Builder pour Windows (`Breachline.exe`), compresser en `Breachline.zip` et publier sur Vext :
+   ```bash
+   curl -X POST https://hoopslive.ch/vext/api/games/files/breachline-overclock \
+     -H "x-update-token: $UPDATE_PUBLISH_TOKEN" \
+     -F version=v0.1.0 -F entryPoint=Breachline.exe -F "file=@Breachline.zip"
+   ```

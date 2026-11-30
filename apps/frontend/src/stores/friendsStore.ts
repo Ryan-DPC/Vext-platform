@@ -8,6 +8,7 @@ export interface Friend {
     elo: number
     status: 'online' | 'offline' | 'in-game'
     currentLobby?: string
+    currentGame?: string
 }
 
 export interface FriendRequest {
@@ -31,7 +32,7 @@ export const useFriendsStore = defineStore('friends', {
             this.loading = true
             try {
                 const response = await axios.get('/friends/list')
-                this.friends = response.data.friends || []
+                this.friends = Array.isArray(response.data) ? response.data : (response.data.friends || [])
             } catch (error) {
                 console.error('Failed to fetch friends:', error)
             } finally {
@@ -42,7 +43,7 @@ export const useFriendsStore = defineStore('friends', {
         async fetchFriendRequests() {
             try {
                 const response = await axios.get('/friends/requests')
-                this.friendRequests = response.data.requests || []
+                this.friendRequests = Array.isArray(response.data) ? response.data : (response.data.requests || [])
             } catch (error) {
                 console.error('Failed to fetch friend requests:', error)
             }
@@ -101,11 +102,12 @@ export const useFriendsStore = defineStore('friends', {
             }
         },
 
-        updateFriendStatus(userId: string, status: 'online' | 'offline' | 'in-game', lobbyId?: string) {
+        updateFriendStatus(userId: string, status: 'online' | 'offline' | 'in-game', lobbyId?: string, gameName?: string) {
             const friend = this.friends.find(f => f.id === userId)
             if (friend) {
                 friend.status = status
-                friend.currentLobby = lobbyId
+                friend.currentLobby = status === 'in-game' ? lobbyId : undefined
+                friend.currentGame = status === 'in-game' ? gameName : undefined
             }
         },
 

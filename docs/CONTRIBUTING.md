@@ -41,7 +41,7 @@ Vext is a monorepo managed with **Bun Workspaces**.
 4.  **Start Development**
     
     *   **Frontend (Default)**:
-        Connects to the remote Render backend. Perfect for UI/UX work.
+        Connects to the remote VPS backend (`https://hoopslive.ch/vext`). Perfect for UI/UX work.
         ```bash
         cd apps/frontend && bun run tauri dev
         ```
@@ -50,7 +50,7 @@ Vext is a monorepo managed with **Bun Workspaces**.
         Required only if you are modifying the API or Database schemas.
         ```bash
         # Start Infrastructure
-        docker-compose -f docker-compose.infra.yml up -d
+        docker compose -f infra/docker/docker-compose.infra.yml up -d
         
         # Start Services
         cd apps/backend && bun run dev
@@ -74,7 +74,12 @@ Vext is a monorepo managed with **Bun Workspaces**.
 
 - **TypeScript**: We use strict typing. Avoid `any` whenever possible.
 - **Formatting**: We use **Prettier**. Please run standard formatting before committing.
-- **Linting**: We use **ESLint**. logic should be clean and readable.
+- **Linting**: We use **ESLint**. Logic should be clean and readable.
+- **Testing & Typecheck**: Run checks before opening a PR:
+  ```bash
+  cd apps/backend && bun test
+  cd apps/frontend && bunx vue-tsc --noEmit -p tsconfig.app.json && bunx vitest run
+  ```
 
 ## 🐛 Reporting Bugs
 

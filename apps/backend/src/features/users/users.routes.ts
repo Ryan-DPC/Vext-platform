@@ -3,6 +3,7 @@ import { Elysia, t } from 'elysia';
 import { jwt } from '@elysiajs/jwt';
 import { JWT_SECRET } from '../../config/jwt';
 import { UsersService } from './users.service';
+import { BadgesService } from './badges.service';
 import fs from 'fs';
 import path from 'path';
 
@@ -204,6 +205,40 @@ export const usersRoutes = new Elysia({ prefix: '/api/users' })
         body: t.Object({
             newElo: t.Number()
         })
+    })
+
+    // Badges
+    .get('/me/badges', async ({ user, set }) => {
+        if (!user) {
+            set.status = 401;
+            return { message: 'Unauthorized' };
+        }
+        try {
+            return { badges: await BadgesService.getUserBadges(user.id as string) };
+        } catch (error: any) {
+            set.status = 500;
+            return { message: error.message };
+        }
+    })
+    .post('/me/badges/evaluate', async ({ user, set }) => {
+        if (!user) {
+            set.status = 401;
+            return { message: 'Unauthorized' };
+        }
+        try {
+            return await BadgesService.evaluateAndAwardForUser(user.id as string);
+        } catch (error: any) {
+            set.status = 500;
+            return { message: error.message };
+        }
+    })
+    .get('/:userId/badges', async ({ params: { userId }, set }) => {
+        try {
+            return { badges: await BadgesService.getUserBadges(userId) };
+        } catch (error: any) {
+            set.status = 500;
+            return { message: error.message };
+        }
     })
 
     // Public Profile

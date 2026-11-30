@@ -45,6 +45,7 @@ services:
       - MONGODB_URI=${MONGODB_URI}
       - REDIS_URL=${REDIS_URL}
       - JWT_SECRET=${JWT_SECRET}
+      - CORS_ORIGINS=${CORS_ORIGINS:-}
     networks:
       - db-network
       - hoopslive-slim_hoopslive-slim

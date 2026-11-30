@@ -27,11 +27,7 @@ export const groupsRoutes = new Elysia({ prefix: '/api/groups' })
     }, (app) => app
         // Create group
         .post('/create', async ({ body, user, set }) => {
-            const { name, description, iconUrl } = body as any;
-            if (!name) {
-                set.status = 400;
-                return { message: 'Group name is required' };
-            }
+            const { name, description, iconUrl } = body;
             try {
                 const group = await GroupsService.createGroup((user as any).id, name, description, iconUrl);
                 return {
@@ -49,6 +45,12 @@ export const groupsRoutes = new Elysia({ prefix: '/api/groups' })
                 set.status = 400;
                 return { message: err.message };
             }
+        }, {
+            body: t.Object({
+                name: t.String({ minLength: 1 }),
+                description: t.Optional(t.String()),
+                iconUrl: t.Optional(t.String())
+            })
         })
 
         // Get my groups
@@ -68,11 +70,7 @@ export const groupsRoutes = new Elysia({ prefix: '/api/groups' })
 
         // Invite member
         .post('/:groupId/invite', async ({ params: { groupId }, body, user, set }) => {
-            const { friendId } = body as any;
-            if (!friendId) {
-                set.status = 400;
-                return { message: 'Friend ID is required' };
-            }
+            const { friendId } = body;
             try {
                 await GroupsService.inviteMember(groupId, (user as any).id, friendId);
                 return { success: true, message: 'Member invited successfully' };
@@ -80,6 +78,8 @@ export const groupsRoutes = new Elysia({ prefix: '/api/groups' })
                 set.status = 400;
                 return { message: err.message };
             }
+        }, {
+            body: t.Object({ friendId: t.String({ minLength: 1 }) })
         })
 
         // Leave group
