@@ -6,7 +6,8 @@
     "scripts": {
         "dev": "bun run --watch src/index.ts",
         "start": "bun run src/index.ts",
-        "build": "bun build src/index.ts --outdir dist --target bun --external @aws-sdk/client-s3"
+        "build": "bun build src/index.ts --outdir dist --target bun --external @aws-sdk/client-s3",
+        "sync:r2": "bun run src/scripts/sync-to-r2.ts"
     },
     "dependencies": {
         "@elysiajs/cors": "^1.4.1",

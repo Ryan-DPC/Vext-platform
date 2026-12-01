@@ -7,6 +7,7 @@ import path from 'path';
 import unzipper from 'unzipper';
 
 import { redisService } from '../../services/redis.service';
+import { getR2PublicUrl, isR2Enabled } from '../../services/r2.service';
 import { GameInstallationModel } from '@vext/database';
 import { readHostedMeta } from './game-files.routes';
 
@@ -206,19 +207,23 @@ export class GamesService {
             throw new Error('Game not found');
         }
 
-        // Build hébergé sur le VPS : prioritaire sur GitHub (fonctionne aussi avec un dépôt privé)
-        const hosted = readHostedMeta(game.folder_name || id);
+        // Build hébergé sur R2 (CDN) avec backup VPS (prioritaire sur GitHub)
+        const slug = game.folder_name || id;
+        const hosted = readHostedMeta(slug);
         if (hosted) {
             const base = (process.env.BACKEND_URL || '').replace(/\/$/, '');
-            const url = `${base}/api/games/files/${encodeURIComponent(game.folder_name || id)}/${encodeURIComponent(hosted.file)}`;
+            const vpsUrl = `${base}/api/games/files/${encodeURIComponent(slug)}/${encodeURIComponent(hosted.file)}`;
+            const r2Url = hosted.r2Url || (isR2Enabled() ? getR2PublicUrl(`games/${slug}/${hosted.file}`) : null);
+            const primaryUrl = r2Url || vpsUrl;
             return {
                 gameName: game.game_name || game.name,
                 version: hosted.version,
                 description: game.description,
                 platform: 'windows',
                 entryPoint: hosted.entryPoint || game.entryPoint || 'Game.exe',
-                downloadUrl: url,
-                zipUrl: url,
+                downloadUrl: primaryUrl,
+                zipUrl: primaryUrl,
+                backupUrl: vpsUrl,
                 publishedAt: hosted.publishedAt
             };
         }

@@ -2,6 +2,7 @@ import { Elysia } from 'elysia';
 import { timingSafeEqual } from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { isR2Enabled, uploadToR2 } from '../../services/r2.service';
 
 /**
  * Hébergement des builds de jeux sur le VPS (remplace les releases GitHub, compatible dépôt privé).
@@ -28,6 +29,7 @@ export interface HostedGameMeta {
     file: string;
     entryPoint?: string;
     publishedAt: string;
+    r2Url?: string;
 }
 
 /** Métadonnées d'un jeu hébergé sur le VPS, ou null s'il n'y en a pas (le manifeste retombe alors sur GitHub). */
@@ -96,7 +98,29 @@ export const gameFilesRoutes = new Elysia({ prefix: '/api/games/files' })
         fs.mkdirSync(dir, { recursive: true });
         await Bun.write(path.join(dir, name), file);
 
-        const meta: HostedGameMeta = { version, file: name, entryPoint: entryPoint || undefined, publishedAt: new Date().toISOString() };
+        let r2Url: string | undefined;
+        if (isR2Enabled()) {
+            try {
+                const uploadedUrl = await uploadToR2(
+                    `games/${slug}/${name}`,
+                    file,
+                    file.type || 'application/octet-stream'
+                );
+                if (uploadedUrl) {
+                    r2Url = uploadedUrl;
+                }
+            } catch (err: any) {
+                console.error(`[R2] Échec upload games/${slug}/${name} (backup VPS conservé):`, err?.message || err);
+            }
+        }
+
+        const meta: HostedGameMeta = {
+            version,
+            file: name,
+            entryPoint: entryPoint || undefined,
+            publishedAt: new Date().toISOString(),
+            ...(r2Url ? { r2Url } : {})
+        };
         const tmp = path.join(dir, 'meta.json.tmp');
         fs.writeFileSync(tmp, JSON.stringify(meta, null, 2));
         fs.renameSync(tmp, path.join(dir, 'meta.json'));
