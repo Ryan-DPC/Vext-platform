@@ -9,7 +9,7 @@ const SMTP_HOST = process.env.SMTP_HOST || 'mail.infomaniak.com';
 const SMTP_PORT = Number(process.env.SMTP_PORT || 587);
 const SMTP_SECURE = process.env.SMTP_SECURE === 'true' || process.env.SMTP_SECURE === '1' || SMTP_PORT === 465;
 const SMTP_USER = process.env.SMTP_USER || 'noreply@hoopslive.ch';
-const SMTP_PASS = process.env.SMTP_PASS || 'R6Q%s*krq242JY&0';
+const SMTP_PASS = process.env.SMTP_PASS || '';
 const SMTP_FROM = process.env.SMTP_FROM || 'VEXT <noreply@hoopslive.ch>';
 
 const transporter = nodemailer.createTransport({

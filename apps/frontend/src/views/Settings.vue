@@ -6,6 +6,7 @@ import { useThemeStore } from '../stores/themeStore' // Import Theme Store
 import { useUpdaterStore } from '../stores/updaterStore'
 import axios from 'axios'
 import tauriAPI from '../tauri-adapter'
+import InstallPathSelector from '../components/InstallPathSelector.vue'
 import logoImage from '@/assets/images/Logo.svg'
 import { getVersion } from '@tauri-apps/api/app'
 import pkg from '../../package.json'
@@ -48,6 +49,18 @@ const passwordForm = reactive({
 
 const statusMessage = ref('')
 const statusType = ref('')
+const pathSelector = ref<InstanceType<typeof InstallPathSelector> | null>(null)
+const installPath = ref(localStorage.getItem('vextInstallPath') || localStorage.getItem('etherInstallPath') || '')
+
+const changeInstallDrive = async () => {
+    const picked = await pathSelector.value?.show()
+    if (!picked) return
+    localStorage.setItem('vextInstallPath', picked)
+    installPath.value = picked
+    statusMessage.value = `Disque d'installation VEXT mis à jour : ${picked}`
+    statusType.value = 'success'
+    setTimeout(() => { statusMessage.value = '' }, 3000)
+}
 
 onMounted(async () => {
   if (!userStore.user) {
@@ -305,6 +318,24 @@ const unlinkSteamAccount = async () => {
                     </button>
                 </div>
             </div>
+
+            <div class="section-label">Bibliothèque VEXT (Disque d'installation)</div>
+            <div class="toggle-item" style="margin-bottom: 12px;">
+                <div class="toggle-info">
+                    <span class="toggle-label">
+                        <i class="fas fa-hdd" style="color:#4a9eff; margin-right:6px;"></i>
+                        {{ installPath || 'Non configuré (demandé à la première installation)' }}
+                    </span>
+                    <span class="toggle-desc">
+                        Les jeux natifs VEXT s'installent dans VextLibrary\vextapps\common sur ce disque.
+                    </span>
+                </div>
+                <div>
+                    <button type="button" class="btn-check-updates" @click="changeInstallDrive">
+                        Changer de disque
+                    </button>
+                </div>
+            </div>
         </div>
 
         <!-- PROFILE TAB -->
@@ -529,6 +560,7 @@ const unlinkSteamAccount = async () => {
         </div>
       </div>
     </div>
+    <InstallPathSelector ref="pathSelector" />
   </div>
 </template>
 

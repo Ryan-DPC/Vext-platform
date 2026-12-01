@@ -432,6 +432,48 @@ const uninstallEpicGame = async (game: any) => {
   }
 }
 
+const uninstallVextGame = async (game: any) => {
+  if (!(window as any).__TAURI__ && !(window as any).__TAURI_INTERNALS__) return
+  const installPath = localStorage.getItem('vextInstallPath') || localStorage.getItem('etherInstallPath')
+  if (!installPath) return
+
+  const name = game.game_name || game.name || game.folder_name
+  if (!await alertStore.showConfirm({
+    title: 'Désinstaller',
+    message: `Désinstaller ${name} ?`,
+    type: 'warning',
+    confirmText: 'Désinstaller',
+    cancelText: 'Annuler'
+  })) return
+
+  const gameId = String(game._id || game.folder_name)
+  const folderName = game.folder_name || gameId
+  installingGameId.value = gameId
+  installProgress.value = { progress: 100, speed: '', downloaded: '', total: '', eta: '', type: 'download' }
+  installStatusText.value = 'Désinstallation…'
+  try {
+    await tauriAPI.uninstallGame(installPath, folderName)
+    game.installed = false
+    game.status = 'owned'
+    try {
+      await axios.post('/installation/status', {
+        gameId: gameId,
+        status: 'uninstalled'
+      })
+    } catch { /* non bloquant */ }
+    await gameStore.fetchMyGames()
+    new Notification('VEXT', { body: `🗑️ ${name} désinstallé` })
+  } catch (error: any) {
+    alertStore.showAlert({
+      title: 'Erreur Désinstallation',
+      message: typeof error === 'string' ? error : (error?.message || 'Erreur lors de la désinstallation'),
+      type: 'error'
+    })
+  } finally {
+    installingGameId.value = null
+  }
+}
+
 const launchGame = async (gameOrFolder: any) => {
   const game = typeof gameOrFolder === 'object' 
     ? gameOrFolder 
@@ -659,6 +701,7 @@ const handleAddFriendFromGroup = async (username: string) => {
                                     <button @click="launchGame(game)" class="btn-grid-play" :title="game.platform === 'steam' ? 'Play on Steam' : game.platform === 'epic' ? 'Play on Epic Games' : 'Play'"><i class="fas fa-play"></i></button>
                                     <button v-if="game.platform === 'steam'" @click.stop="uninstallSteamGame(game)" class="btn-grid-uninstall" title="Désinstaller de Steam"><i class="fas fa-trash-alt"></i></button>
                                     <button v-else-if="game.platform === 'epic'" @click.stop="uninstallEpicGame(game)" class="btn-grid-uninstall" title="Désinstaller d'Epic Games"><i class="fas fa-trash-alt"></i></button>
+                                    <button v-else @click.stop="uninstallVextGame(game)" class="btn-grid-uninstall" title="Désinstaller de VEXT"><i class="fas fa-trash-alt"></i></button>
                                 </template>
                                 <template v-else>
                                     <button v-if="game.platform === 'steam'" @click="installSteamGame(game)" class="btn-grid-install" title="Installer via Steam"><i class="fas fa-download"></i></button>
