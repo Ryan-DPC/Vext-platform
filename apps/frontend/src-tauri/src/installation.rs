@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::io::copy;
 use reqwest::Client;
 use zip::ZipArchive;
@@ -330,12 +330,27 @@ pub async fn install_game(
 
         for i in 0..archive.len() {
             let mut file = archive.by_index(i).map_err(|e| e.to_string())?;
-            let outpath = match file.enclosed_name() {
-                Some(path) => game_dir.join(path),
-                None => continue,
-            };
+            let raw_name = file.name().replace('\\', "/");
+            let is_dir = file.is_dir() || raw_name.ends_with('/');
 
-            if (*file.name()).ends_with('/') {
+            let mut rel_path = PathBuf::new();
+            let mut safe = true;
+            for comp in Path::new(&raw_name).components() {
+                match comp {
+                    Component::Normal(seg) => rel_path.push(seg),
+                    Component::CurDir => {}
+                    _ => {
+                        safe = false;
+                        break;
+                    }
+                }
+            }
+            if !safe || rel_path.as_os_str().is_empty() {
+                continue;
+            }
+            let outpath = game_dir.join(&rel_path);
+
+            if is_dir {
                 fs::create_dir_all(&outpath).map_err(|e| e.to_string())?;
             } else {
                 if let Some(p) = outpath.parent() {

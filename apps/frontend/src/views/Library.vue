@@ -143,21 +143,22 @@ onMounted(async () => {
   })
 
   tauriAPI.onInstallComplete(async (data: any) => {
+      const gid = String(data.gameId ?? data.game_id ?? '')
+      const gname = data.gameName ?? data.game_name ?? 'Game'
+      const localGame = gameStore.myGames.find((g: any) => (String(g._id) === gid || g.folder_name === gid))
+      if (localGame) {
+        localGame.installed = true
+        localGame.status = 'installed'
+      }
+      installingGameId.value = null
       try {
         await axios.post('/installation/status', {
-          gameId: data.gameId,
+          gameId: gid,
           status: 'installed',
           path: data.path
         })
-        
-        const game = gameStore.myGames.find((g: any) => (g._id === data.gameId || g.folder_name === data.gameId))
-        if (game) {
-          game.installed = true
-          game.status = 'installed'
-        }
 
-        new Notification('VEXT', { body: `✅ ${data.gameName} installed successfully!` })
-        installingGameId.value = null
+        new Notification('VEXT', { body: `✅ ${gname} installed successfully!` })
         await gameStore.fetchMyGames()
       } catch (error) {
         console.error('Failed to sync installation status:', error)
@@ -311,7 +312,7 @@ const installGame = async (game: any) => {
     installingGameId.value = null
     alertStore.showAlert({
       title: 'Installation Error',
-      message: error.message || 'Installation error',
+      message: typeof error === 'string' ? error : (error?.message || 'Installation error'),
       type: 'error'
     })
   }
