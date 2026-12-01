@@ -45,16 +45,6 @@
           </button>
         </div>
 
-        <div v-if="customFolderSelected" class="custom-selected">
-          Dossier personnalisé : <code>{{ selectedPath }}</code>
-        </div>
-
-        <div v-if="isDesktop" class="custom-row">
-          <button @click="browseFolder" type="button" class="btn-browse">
-            📁 Choisir un autre dossier...
-          </button>
-        </div>
-
         <div class="form-actions">
           <button @click="confirm" class="btn-primary" :disabled="!selectedPath">
             Installer sur ce disque
@@ -83,13 +73,11 @@ onMounted(() => {
   isDesktop.value = Boolean((window as any).__TAURI__ || (window as any).__TAURI_INTERNALS__)
 })
 
-const customFolderSelected = computed(() => {
-  if (!selectedPath.value) return false
-  return !drives.value.some((d) => d.path === selectedPath.value)
-})
-
 const previewPath = computed(() => {
   const base = (selectedPath.value || 'D:\\').replace(/[\\/]+$/, '')
+  if (base.toUpperCase() === 'C:') {
+    return 'C:\\Program Files\\VEXT\\vextapps\\common\\<jeu>'
+  }
   const sep = base.includes('/') ? '/' : '\\'
   if (base.toLowerCase().endsWith('vextlibrary')) {
     return `${base}${sep}vextapps${sep}common${sep}<jeu>`
@@ -154,15 +142,6 @@ const confirm = () => {
   if (resolveCallback.value) {
     resolveCallback.value(selectedPath.value)
     resolveCallback.value = null
-  }
-}
-
-const browseFolder = async () => {
-  if (!(window as any).__TAURI__ && !(window as any).__TAURI_INTERNALS__) return
-
-  const picked = await tauriAPI.selectFolder()
-  if (picked) {
-    selectedPath.value = picked
   }
 }
 

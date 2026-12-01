@@ -64,19 +64,22 @@ pub fn safe_folder_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Normalise un chemin racine (ex: "D:" -> "D:\\") et retourne le dossier bibliothèque VextLibrary.
+/// Normalise un chemin racine (ex: "C:\\" -> "C:\\Program Files\\VEXT", "D:\\" -> "D:\\VextLibrary").
 pub fn resolve_library_root(install_path: &str) -> PathBuf {
-    let trimmed = install_path.trim();
+    let trimmed = install_path.trim().trim_end_matches(|c| c == '\\' || c == '/');
+    if trimmed.eq_ignore_ascii_case("C:") {
+        return PathBuf::from(r"C:\Program Files\VEXT");
+    }
     let normalized = if trimmed.len() == 2 && trimmed.ends_with(':') {
         format!("{}\\", trimmed)
     } else {
-        trimmed.to_string()
+        install_path.trim().to_string()
     };
     let base = Path::new(&normalized);
     let already_library = base
         .file_name()
         .and_then(|n| n.to_str())
-        .map(|n| n.eq_ignore_ascii_case("VextLibrary"))
+        .map(|n| n.eq_ignore_ascii_case("VextLibrary") || n.eq_ignore_ascii_case("VEXT"))
         .unwrap_or(false);
     if already_library {
         base.to_path_buf()
