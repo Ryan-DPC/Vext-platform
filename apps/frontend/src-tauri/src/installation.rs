@@ -8,12 +8,43 @@ use std::cmp::min;
 use std::io::Write;
 use tauri::{Window, Emitter};
 
+use std::time::{Duration, Instant};
+
 #[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 struct ProgressPayload {
     game_id: String,
     game_name: String,
     progress: u64,
     status: String,
+    #[serde(rename = "type")]
+    kind: String,
+    speed: String,
+    downloaded: String,
+    total: String,
+    eta: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    path: Option<String>,
+}
+
+fn format_bytes_mb(bytes: u64) -> String {
+    if bytes == 0 {
+        return "0 Mo".to_string();
+    }
+    let mb = bytes as f64 / (1024.0 * 1024.0);
+    if mb >= 1024.0 {
+        format!("{:.2} Go", mb / 1024.0)
+    } else {
+        format!("{:.1} Mo", mb)
+    }
+}
+
+fn format_eta(secs: u64) -> String {
+    if secs < 60 {
+        format!("{}s", secs)
+    } else {
+        format!("{}m {:02}s", secs / 60, secs % 60)
+    }
 }
 
 #[derive(Clone, serde::Serialize)]
@@ -225,15 +256,25 @@ pub async fn install_game(
     }
 
     let total_size = res.content_length().unwrap_or(0);
+    let total_str = if total_size > 0 { format_bytes_mb(total_size) } else { "...".to_string() };
     let mut stream = res.bytes_stream();
     let mut file = fs::File::create(&file_path).map_err(|e| e.to_string())?;
     let mut downloaded: u64 = 0;
+    let started_at = Instant::now();
+    let mut last_emit = Instant::now() - Duration::from_millis(100);
+    let throttle = Duration::from_millis(80);
 
     let _ = window.emit("install:progress", ProgressPayload {
         game_id: game_id.clone(),
         game_name: game_name.clone(),
         progress: 0,
         status: "downloading".to_string(),
+        kind: "download".to_string(),
+        speed: "0 Mo/s".to_string(),
+        downloaded: "0 Mo".to_string(),
+        total: total_str.clone(),
+        eta: "...".to_string(),
+        path: None,
     });
 
     while let Some(item) = stream.next().await {
@@ -241,14 +282,28 @@ pub async fn install_game(
         file.write_all(&chunk).map_err(|e| e.to_string())?;
         downloaded += chunk.len() as u64;
 
-        if total_size > 0 {
+        if total_size > 0 && (last_emit.elapsed() >= throttle || downloaded >= total_size) {
             let percent = min(100, (downloaded * 100) / total_size);
+            let elapsed = started_at.elapsed().as_secs_f64().max(0.05);
+            let bytes_per_sec = downloaded as f64 / elapsed;
+            let remaining_secs = if downloaded < total_size && bytes_per_sec > 1.0 {
+                ((total_size - downloaded) as f64 / bytes_per_sec).ceil() as u64
+            } else {
+                0
+            };
             let _ = window.emit("install:progress", ProgressPayload {
                 game_id: game_id.clone(),
                 game_name: game_name.clone(),
                 progress: percent,
                 status: "downloading".to_string(),
+                kind: "download".to_string(),
+                speed: format!("{:.1} Mo/s", bytes_per_sec / (1024.0 * 1024.0)),
+                downloaded: format_bytes_mb(downloaded),
+                total: total_str.clone(),
+                eta: format_eta(remaining_secs),
+                path: None,
             });
+            last_emit = Instant::now();
         }
     }
     drop(file);
@@ -258,12 +313,20 @@ pub async fn install_game(
         let _ = window.emit("install:progress", ProgressPayload {
             game_id: game_id.clone(),
             game_name: game_name.clone(),
-            progress: 100,
+            progress: 0,
             status: "extracting".to_string(),
+            kind: "extract".to_string(),
+            speed: "Extraction...".to_string(),
+            downloaded: total_str.clone(),
+            total: total_str.clone(),
+            eta: "...".to_string(),
+            path: None,
         });
 
         let file = fs::File::open(&file_path).map_err(|e| e.to_string())?;
         let mut archive = ZipArchive::new(file).map_err(|e| e.to_string())?;
+        let total_entries = archive.len().max(1);
+        let mut last_extract_emit = Instant::now() - Duration::from_millis(100);
 
         for i in 0..archive.len() {
             let mut file = archive.by_index(i).map_err(|e| e.to_string())?;
@@ -282,6 +345,23 @@ pub async fn install_game(
                 }
                 let mut outfile = fs::File::create(&outpath).map_err(|e| e.to_string())?;
                 copy(&mut file, &mut outfile).map_err(|e| e.to_string())?;
+            }
+
+            if last_extract_emit.elapsed() >= throttle || i + 1 == total_entries {
+                let pct = min(100, (((i + 1) * 100) / total_entries) as u64);
+                let _ = window.emit("install:progress", ProgressPayload {
+                    game_id: game_id.clone(),
+                    game_name: game_name.clone(),
+                    progress: pct,
+                    status: "extracting".to_string(),
+                    kind: "extract".to_string(),
+                    speed: "Extraction...".to_string(),
+                    downloaded: format!("{}/{}", i + 1, total_entries),
+                    total: total_str.clone(),
+                    eta: if pct >= 100 { "0s".to_string() } else { "...".to_string() },
+                    path: None,
+                });
+                last_extract_emit = Instant::now();
             }
         }
 
@@ -331,14 +411,21 @@ pub async fn install_game(
         serde_json::to_string_pretty(&appmanifest_content).unwrap_or_default(),
     );
 
+    let game_dir_str = game_dir.to_string_lossy().to_string();
     let _ = window.emit("install:complete", ProgressPayload {
         game_id: game_id.clone(),
         game_name: game_name.clone(),
         progress: 100,
         status: "complete".to_string(),
+        kind: "complete".to_string(),
+        speed: "".to_string(),
+        downloaded: "".to_string(),
+        total: "".to_string(),
+        eta: "0s".to_string(),
+        path: Some(game_dir_str.clone()),
     });
 
-    Ok(game_dir.to_string_lossy().to_string())
+    Ok(game_dir_str)
 }
 
 #[tauri::command]

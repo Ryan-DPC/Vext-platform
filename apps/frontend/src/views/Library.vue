@@ -287,7 +287,18 @@ const installGame = async (game: any) => {
       downloadUrl = m.data.downloadUrl || m.data.zipUrl || downloadUrl
     } catch { /* on garde l'adresse de la fiche */ }
     if (!downloadUrl) throw new Error('Aucun fichier de téléchargement disponible pour ce jeu')
-    const result = await tauriAPI.installGame(
+
+    installingGameId.value = String(gameId)
+    installProgress.value = {
+      progress: 0,
+      speed: '0 Mo/s',
+      downloaded: '0 Mo',
+      total: '...',
+      eta: '...',
+      type: 'download'
+    }
+
+    await tauriAPI.installGame(
       downloadUrl,
       installPath,
       game.folder_name || gameId,
@@ -296,19 +307,8 @@ const installGame = async (game: any) => {
       game.version || '1.0.0',
       {}
     )
-
-    if (result.success) {
-      installingGameId.value = gameId
-      installProgress.value = {
-        progress: 0,
-        speed: '0 MB/s',
-        downloaded: '0 MB',
-        total: '...',
-        eta: '...',
-        type: 'download'
-      }
-    }
   } catch (error: any) {
+    installingGameId.value = null
     alertStore.showAlert({
       title: 'Installation Error',
       message: error.message || 'Installation error',
@@ -650,7 +650,8 @@ const handleAddFriendFromGroup = async (username: string) => {
                             <div class="poster-overlay">
                                 <div v-if="installingGameId === String(game._id || game.folder_name)" class="install-status">
                                     <div class="install-bar"><div class="install-bar-fill" :style="{ width: installProgress.progress + '%' }"></div></div>
-                                    <span>{{ installProgress.progress }}% <template v-if="installProgress.total">· {{ installProgress.downloaded }} / {{ installProgress.total }}</template></span>
+                                    <span>{{ installProgress.type === 'extract' ? 'Extraction' : 'Téléchargement' }} · {{ installProgress.progress }}% <template v-if="installProgress.total">· {{ installProgress.downloaded }} / {{ installProgress.total }}</template></span>
+                                    <small v-if="installProgress.speed && game.platform !== 'steam'">{{ installProgress.speed }}</small>
                                     <small v-if="game.platform === 'steam'">{{ installStatusText }}</small>
                                 </div>
                                 <template v-else-if="game.installed">
@@ -1486,5 +1487,5 @@ const handleAddFriendFromGroup = async (username: string) => {
 
 .install-status { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 80%; color: #fff; font-weight: 600; text-align: center; }
 .install-bar { width: 100%; height: 8px; background: rgba(255,255,255,0.2); border-radius: 4px; overflow: hidden; }
-.install-bar-fill { height: 100%; background: linear-gradient(90deg, #ff7eb3, #b44cff); transition: width 0.6s; }
+.install-bar-fill { height: 100%; background: linear-gradient(90deg, #ff7eb3, #b44cff); transition: width 120ms linear; }
 </style>

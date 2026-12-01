@@ -64,7 +64,7 @@ onMounted(async () => {
                     price: rawGame.price,
                     version: rawGame.latestVersion || rawGame.manifestVersion,
                     genre: rawGame.genre,
-                    enabled: rawGame.status === 'disponible' || rawGame.enabled
+                    enabled: rawGame.status === 'disponible' || rawGame.status === 'available' || rawGame.enabled
                 }
             }
         } catch (err: any) {
@@ -122,8 +122,9 @@ const checkInstallationStatus = async () => {
 
 const setupInstallListeners = () => {
     tauriAPI.onInstallProgress((data: any) => {
-        if (data.gameId === game.value.slug) {
-            installingGameId.value = data.gameId
+        const targetId = data.gameId ?? data.game_id
+        if (targetId === game.value?.slug) {
+            installingGameId.value = targetId
             isInstalling.value = true
             installProgress.value = {
                 progress: data.progress,
@@ -137,21 +138,23 @@ const setupInstallListeners = () => {
     })
 
     tauriAPI.onInstallComplete((data: any) => {
-        if (data.gameId === game.value.slug) {
+        const targetId = data.gameId ?? data.game_id
+        if (targetId === game.value?.slug) {
             isInstalling.value = false
             installingGameId.value = null
             isInstalled.value = true
             hasUpdate.value = false
             
             new Notification('VEXT', {
-                body: `✅ ${data.gameName} installé avec succès!`,
+                body: `✅ ${data.gameName ?? data.game_name ?? game.value?.gameName} installé avec succès!`,
                 silent: false
             })
         }
     })
 
     tauriAPI.onInstallError((data: any) => {
-        if (data.gameId === game.value.slug) {
+        const targetId = data.gameId ?? data.game_id
+        if (targetId === game.value?.slug) {
             isInstalling.value = false
             installingGameId.value = null
             installingGameId.value = null
@@ -865,7 +868,7 @@ const submitReview = async () => {
 .progress-fill {
     height: 100%;
     background: #00dc82;
-    transition: width 0.3s ease;
+    transition: width 120ms linear;
 }
 
 .progress-meta {
