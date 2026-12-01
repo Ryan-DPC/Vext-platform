@@ -192,7 +192,7 @@ const categories = [
               <input
                 v-model="searchQuery"
                 type="text"
-                placeholder="Search games (Vext, Steam...)"
+                placeholder="Search games..."
               >
             </div>
 
