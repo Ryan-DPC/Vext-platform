@@ -31,7 +31,7 @@ services:
       - R2_PUBLIC_URL=${R2_PUBLIC_URL:-}
       - R2_ALLOW_OVERAGE=${R2_ALLOW_OVERAGE:-false}
       - R2_MAX_STORAGE_BYTES=${R2_MAX_STORAGE_BYTES:-}
-      - ADMIN_ALERT_EMAIL=${ADMIN_ALERT_EMAIL:-}
+      - ADMIN_ALERT_EMAIL=${ADMIN_ALERT_EMAIL:-ryandepina@icloud.com}
       - R2_ALERT_WEBHOOK_URL=${R2_ALERT_WEBHOOK_URL:-}
     volumes:
       - /opt/vext/storage:/app/storage
