@@ -8,7 +8,6 @@ import SakuraBackground from './components/SakuraBackground.vue'
 import TitleBar from '@/components/TitleBar.vue' // Import TitleBar
 const UpdateModal = defineAsyncComponent(() => import('./components/UpdateModal.vue'))
 const ChatPopup = defineAsyncComponent(() => import('@/components/ChatPopup.vue'))
-import DownloadBar from './components/DownloadBar.vue'
 import { useDownloadStore } from '@/stores/downloadStore'
 import { useUserStore } from '@/stores/userStore'
 import { useChatStore } from '@/stores/chatStore'
@@ -73,7 +72,6 @@ onMounted(async () => {
   <ToastNotification />
   <AlertModal />
   <UpdateModal />
-  <DownloadBar />
   
   <Transition name="chat-pop">
     <ChatPopup 

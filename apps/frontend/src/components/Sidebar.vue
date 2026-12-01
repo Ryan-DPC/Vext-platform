@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { RouterLink, useRoute } from 'vue-router'
 import { computed, ref } from 'vue'
+import DownloadBar from './DownloadBar.vue'
 
 const route = useRoute()
 
@@ -16,10 +17,11 @@ const navItems = [
 ]
 
 const hoveredIndex = ref<number | null>(null)
+const isExpanded = ref(false)
 </script>
 
 <template>
-  <aside class="sidebar" @mouseleave="hoveredIndex = null">
+  <aside class="sidebar" @mouseenter="isExpanded = true" @mouseleave="hoveredIndex = null; isExpanded = false">
     <div class="logo-area">
       <img src="@/assets/images/logo.png" alt="VEXT" class="logo" />
     </div>
@@ -64,7 +66,7 @@ const hoveredIndex = ref<number | null>(null)
     </div>
     
     <div class="sidebar-footer">
-      <!-- Optional footer content -->
+      <DownloadBar :expanded="isExpanded" />
     </div>
   </aside>
 </template>
@@ -196,5 +198,12 @@ const hoveredIndex = ref<number | null>(null)
 .label-item.active {
   background: linear-gradient(90deg, transparent 0%, rgba(255, 126, 179, 0.1) 100%); /* Or continue the gradient */
   background: rgba(255, 126, 179, 0.05); /* Simplified for split layout */
+}
+
+.sidebar-footer {
+  width: 100%;
+  margin-top: auto;
+  padding-bottom: 16px;
+  flex-shrink: 0;
 }
 </style>
