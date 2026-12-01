@@ -693,9 +693,9 @@ const handleAddFriendFromGroup = async (username: string) => {
                             <div class="poster-overlay">
                                 <div v-if="installingGameId === String(game._id || game.folder_name)" class="install-status">
                                     <div class="install-bar"><div class="install-bar-fill" :style="{ width: installProgress.progress + '%' }"></div></div>
-                                    <span>{{ installProgress.type === 'extract' ? 'Extraction' : 'Téléchargement' }} · {{ installProgress.progress }}% <template v-if="installProgress.total">· {{ installProgress.downloaded }} / {{ installProgress.total }}</template></span>
-                                    <small v-if="installProgress.speed && game.platform !== 'steam'">{{ installProgress.speed }}</small>
+                                    <span>{{ installProgress.progress }}%<template v-if="installProgress.total"> · {{ installProgress.downloaded }} / {{ installProgress.total }}</template></span>
                                     <small v-if="game.platform === 'steam'">{{ installStatusText }}</small>
+                                    <small v-else>{{ installProgress.type === 'extract' ? 'Extraction…' : (installProgress.speed || 'Téléchargement…') }}</small>
                                 </div>
                                 <template v-else-if="game.installed">
                                     <button @click="launchGame(game)" class="btn-grid-play" :title="game.platform === 'steam' ? 'Play on Steam' : game.platform === 'epic' ? 'Play on Epic Games' : 'Play'"><i class="fas fa-play"></i></button>
@@ -1529,7 +1529,7 @@ const handleAddFriendFromGroup = async (username: string) => {
   animation: slideDown 0.25s ease-in reverse; 
 }
 
-.install-status { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 80%; color: #fff; font-weight: 600; text-align: center; }
+.install-status { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 84%; color: #fff; font-weight: 600; font-size: 0.85rem; line-height: 1.3; text-align: center; }
 .install-bar { width: 100%; height: 8px; background: rgba(255,255,255,0.2); border-radius: 4px; overflow: hidden; }
 .install-bar-fill { height: 100%; background: linear-gradient(90deg, #ff7eb3, #b44cff); transition: width 120ms linear; }
 </style>

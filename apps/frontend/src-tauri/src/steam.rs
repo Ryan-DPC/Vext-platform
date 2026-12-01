@@ -426,6 +426,55 @@ pub async fn install_steam_game(app_id: String, name: Option<String>) -> Result<
 }
 
 #[cfg(target_os = "windows")]
+fn pick_best_steam_library(libraries: &[PathBuf], fallback: &Path) -> PathBuf {
+    use std::collections::HashMap;
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+    if libraries.len() <= 1 {
+        return libraries.first().cloned().unwrap_or_else(|| fallback.to_path_buf());
+    }
+
+    let mut free_by_drive: HashMap<String, u64> = HashMap::new();
+    let script = "@(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3 OR DriveType=2' | Select-Object DeviceID,FreeSpace) | ConvertTo-Json -Compress";
+    if let Ok(out) = Command::new("powershell")
+        .args(["-NoProfile", "-Command", script])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    {
+        if out.status.success() {
+            let raw = String::from_utf8_lossy(&out.stdout);
+            if let Ok(items) = serde_json::from_str::<Vec<serde_json::Value>>(raw.trim()) {
+                for item in items {
+                    if let (Some(id), Some(free)) = (
+                        item.get("DeviceID").and_then(|v| v.as_str()),
+                        item.get("FreeSpace").and_then(|v| v.as_u64()),
+                    ) {
+                        free_by_drive.insert(id.trim().to_uppercase(), free);
+                    }
+                }
+            }
+        }
+    }
+
+    if free_by_drive.is_empty() {
+        return fallback.to_path_buf();
+    }
+
+    libraries
+        .iter()
+        .filter(|lib| lib.exists())
+        .max_by_key(|lib| {
+            let s = lib.to_string_lossy();
+            let drive_key = s.get(0..2).unwrap_or("").to_uppercase();
+            *free_by_drive.get(&drive_key).unwrap_or(&0)
+        })
+        .cloned()
+        .unwrap_or_else(|| fallback.to_path_buf())
+}
+
+#[cfg(target_os = "windows")]
 fn silent_install(app_id: &str, name: Option<String>) -> Result<String, String> {
     use std::process::Command;
     use std::os::windows::process::CommandExt;
@@ -472,8 +521,9 @@ fn silent_install(app_id: &str, name: Option<String>) -> Result<String, String> 
         if is_running() { return Err("Steam ne s'est pas fermé à temps".to_string()); }
     }
 
-    // 2. Écriture du manifest dans la bibliothèque principale
-    let apps_dir = root.join("steamapps");
+    // 2. Écriture du manifest dans la bibliothèque Steam avec le plus d'espace libre (ex: D:\SteamLibrary)
+    let target_lib = pick_best_steam_library(&libraries, &root);
+    let apps_dir = target_lib.join("steamapps");
     fs::create_dir_all(&apps_dir).map_err(|e| e.to_string())?;
     fs::write(apps_dir.join(format!("appmanifest_{}.acf", app_id)), acf).map_err(|e| e.to_string())?;
 
@@ -521,8 +571,18 @@ pub fn steam_install_progress(app_id: String) -> Result<SteamInstallProgress, St
     if flags == 4 {
         return Ok(SteamInstallProgress { state: "installed".into(), progress: 100, downloaded: 0, total: 0 });
     }
-    let total = read("BytesToDownload") + read("BytesToStage");
-    let done = read("BytesDownloaded") + read("BytesStaged");
+    let bytes_to_dl = read("BytesToDownload");
+    let bytes_dl = read("BytesDownloaded");
+    let bytes_to_stage = read("BytesToStage");
+    let bytes_staged = read("BytesStaged");
+
+    let (done, total) = if bytes_to_dl > 0 && bytes_dl < bytes_to_dl {
+        (bytes_dl, bytes_to_dl)
+    } else if bytes_to_stage > 0 {
+        (bytes_staged, bytes_to_stage)
+    } else {
+        (0, 0)
+    };
     let progress = if total > 0 { (done * 100 / total).min(99) } else { 0 };
     Ok(SteamInstallProgress { state: "downloading".into(), progress, downloaded: done, total })
 }
