@@ -693,7 +693,7 @@ const handleAddFriendFromGroup = async (username: string) => {
                                 <span v-else-if="game.platform === 'epic'" class="badge-epic"><i class="fas fa-bolt"></i> EPIC</span>
                                 <span v-if="game.installed" class="badge-installed">INSTALLED</span>
                                 <span v-else class="badge-not-installed">NOT INSTALLED</span>
-                                <span class="badge-genre">{{ game.genre || 'Game' }}</span>
+                                <span v-if="game.genre && game.genre !== 'Steam Game' && game.genre !== 'Epic Game'" class="badge-genre">{{ game.genre }}</span>
                             </div>
                         </div>
                     </div>
