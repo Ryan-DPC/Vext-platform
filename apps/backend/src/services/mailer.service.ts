@@ -228,3 +228,25 @@ export async function verifySubmittedCode(email: string, code: string, purpose: 
 
     return { success: true, userId: pending.userId };
 }
+
+export async function sendAdminAlertEmail(to: string, subject: string, bodyText: string): Promise<void> {
+    const cleanTo = String(to || '').trim();
+    if (!cleanTo) return;
+
+    const escaped = bodyText
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/\n/g, '<br>');
+
+    await transporter.sendMail({
+        from: SMTP_FROM,
+        to: cleanTo,
+        subject: `[VEXT Alerte] ${subject}`,
+        text: bodyText,
+        html: `<div style="font-family:sans-serif;background:#140d1f;color:#fff;padding:24px;border-radius:12px;border:1px solid #ff758f;">
+            <h2 style="color:#ff758f;margin-top:0;">${subject}</h2>
+            <p style="line-height:1.5;color:#e5e7eb;">${escaped}</p>
+        </div>`
+    });
+}

@@ -1,7 +1,8 @@
-import { Elysia } from 'elysia';
+import { Elysia, t } from 'elysia';
 import { jwt } from '@elysiajs/jwt';
 import { JWT_SECRET } from '../../config/jwt';
 import { redisService } from '../../services/redis.service';
+import { getR2QuotaStatus, setR2AllowOverage } from '../../services/r2.service';
 import { GameModel } from '../games/game.model';
 
 export const adminRoutes = new Elysia({ prefix: '/api/admin' })
@@ -64,4 +65,21 @@ export const adminRoutes = new Elysia({ prefix: '/api/admin' })
     })
     .post('/sync-db', async () => {
         return { success: true, message: 'DB sync not implemented yet' };
+    })
+    .get('/r2-quota', () => {
+        return {
+            success: true,
+            quota: getR2QuotaStatus()
+        };
+    })
+    .post('/r2-quota/overage', ({ body }) => {
+        const quota = setR2AllowOverage(body.allowOverage);
+        return {
+            success: true,
+            quota
+        };
+    }, {
+        body: t.Object({
+            allowOverage: t.Boolean()
+        })
     });

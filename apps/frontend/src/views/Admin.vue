@@ -11,6 +11,8 @@ const syncStatus = ref<any>(null)
 const isLoading = ref(false)
 const isSyncing = ref(false)
 const lastSyncResults = ref<any>(null)
+const r2Quota = ref<any>(null)
+const isUpdatingR2 = ref(false)
 
 onMounted(async () => {
   // Check if user is admin
@@ -18,8 +20,45 @@ onMounted(async () => {
     router.push('/home')
     return
   }
-  await fetchSyncStatus()
+  await Promise.all([fetchSyncStatus(), fetchR2Quota()])
 })
+
+const fetchR2Quota = async () => {
+  try {
+    const response = await axios.get('/admin/r2-quota')
+    r2Quota.value = response.data?.quota || null
+  } catch (error) {
+    console.error('Failed to fetch R2 quota:', error)
+  }
+}
+
+const toggleR2Overage = async () => {
+  if (!r2Quota.value) return
+  const nextValue = !r2Quota.value.allowOverage
+  const msg = nextValue
+    ? 'Autoriser le dépassement payant du palier gratuit Cloudflare R2 ?'
+    : 'Rebloquer automatiquement R2 si le palier gratuit est atteint (repli sur le VPS) ?'
+  if (!confirm(msg)) return
+
+  isUpdatingR2.value = true
+  try {
+    const response = await axios.post('/admin/r2-quota/overage', { allowOverage: nextValue })
+    if (response.data?.quota) {
+      r2Quota.value = response.data.quota
+    }
+  } catch (error) {
+    console.error('Failed to toggle R2 overage:', error)
+    alert('Erreur lors de la mise à jour du quota R2')
+  } finally {
+    isUpdatingR2.value = false
+  }
+}
+
+const formatBytes = (bytes: number) => {
+  if (!bytes) return '0 Mo'
+  const gb = bytes / (1024 ** 3)
+  return gb >= 0.1 ? `${gb.toFixed(2)} Go` : `${(bytes / (1024 ** 2)).toFixed(1)} Mo`
+}
 
 const fetchSyncStatus = async () => {
   isLoading.value = true
@@ -200,6 +239,79 @@ const formatDate = (dateString: string | null) => {
               </div>
             </div>
             <div v-else class="result-error">{{ result.error }}</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- R2 Quota Guard Section -->
+      <div v-if="r2Quota" class="r2-section">
+        <div class="r2-header">
+          <div>
+            <h2>☁️ Quota Cloudflare R2 (Sécurité Palier Gratuit)</h2>
+            <p class="r2-sub">Mois en cours : {{ r2Quota.month }} — Backup VPS toujours actif</p>
+          </div>
+          <div class="r2-actions">
+            <span
+              :class="[
+                'r2-badge',
+                !r2Quota.enabled
+                  ? 'badge-muted'
+                  : r2Quota.blocked
+                    ? 'badge-danger'
+                    : r2Quota.allowOverage
+                      ? 'badge-warn'
+                      : 'badge-ok'
+              ]"
+            >
+              {{
+                !r2Quota.enabled
+                  ? 'Non configuré (VPS actif)'
+                  : r2Quota.blocked
+                    ? 'Bloqué → Basculé sur VPS'
+                    : r2Quota.allowOverage
+                      ? 'Dépassement autorisé'
+                      : 'Actif (Palier gratuit)'
+              }}
+            </span>
+            <button
+              @click="toggleR2Overage"
+              :disabled="isUpdatingR2"
+              :class="['btn', r2Quota.allowOverage ? 'btn-warning' : 'btn-primary']"
+            >
+              {{
+                r2Quota.allowOverage
+                  ? 'Bloquer au palier gratuit'
+                  : 'Autoriser le dépassement payant'
+              }}
+            </button>
+          </div>
+        </div>
+
+        <div v-if="r2Quota.blocked && r2Quota.blockedReason" class="r2-alert">
+          ⚠️ {{ r2Quota.blockedReason }}
+        </div>
+
+        <div class="r2-meters">
+          <div class="r2-meter">
+            <div class="r2-meter-top">
+              <span>Stockage</span>
+              <span>{{ formatBytes(r2Quota.storageBytes) }} / {{ formatBytes(r2Quota.maxStorageBytes) }} ({{ r2Quota.percentStorage }}%)</span>
+            </div>
+            <div class="r2-bar"><div class="r2-fill" :style="{ width: r2Quota.percentStorage + '%' }"></div></div>
+          </div>
+          <div class="r2-meter">
+            <div class="r2-meter-top">
+              <span>Écritures (Class A / mois)</span>
+              <span>{{ r2Quota.classAOps.toLocaleString('fr-FR') }} / {{ r2Quota.maxClassAOps.toLocaleString('fr-FR') }} ({{ r2Quota.percentClassA }}%)</span>
+            </div>
+            <div class="r2-bar"><div class="r2-fill" :style="{ width: r2Quota.percentClassA + '%' }"></div></div>
+          </div>
+          <div class="r2-meter">
+            <div class="r2-meter-top">
+              <span>Lectures (Class B / mois)</span>
+              <span>{{ r2Quota.classBOps.toLocaleString('fr-FR') }} / {{ r2Quota.maxClassBOps.toLocaleString('fr-FR') }} ({{ r2Quota.percentClassB }}%)</span>
+            </div>
+            <div class="r2-bar"><div class="r2-fill" :style="{ width: r2Quota.percentClassB + '%' }"></div></div>
           </div>
         </div>
       </div>
@@ -483,5 +595,88 @@ const formatDate = (dateString: string | null) => {
   text-align: center;
   padding: 40px;
   color: #888;
+}
+
+.r2-section {
+  background: #222;
+  border: 1px solid #383838;
+  border-radius: 10px;
+  padding: 20px;
+  margin-bottom: 24px;
+}
+
+.r2-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.r2-header h2 {
+  margin: 0 0 4px 0;
+}
+
+.r2-sub {
+  margin: 0;
+  font-size: 0.85rem;
+  color: #9aa4b2;
+}
+
+.r2-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.r2-badge {
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.badge-ok { background: rgba(34, 197, 94, 0.18); color: #4ade80; }
+.badge-warn { background: rgba(245, 158, 11, 0.2); color: #fbbf24; }
+.badge-danger { background: rgba(239, 68, 68, 0.22); color: #f87171; }
+.badge-muted { background: #333; color: #aaa; }
+
+.r2-alert {
+  background: rgba(239, 68, 68, 0.16);
+  border: 1px solid rgba(239, 68, 68, 0.5);
+  color: #fca5a5;
+  padding: 10px 14px;
+  border-radius: 8px;
+  margin-bottom: 16px;
+  font-size: 0.9rem;
+}
+
+.r2-meters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+}
+
+.r2-meter-top {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.85rem;
+  color: #ccc;
+  margin-bottom: 6px;
+}
+
+.r2-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: #333;
+  overflow: hidden;
+}
+
+.r2-fill {
+  height: 100%;
+  background: #4a9eff;
+  border-radius: 999px;
 }
 </style>

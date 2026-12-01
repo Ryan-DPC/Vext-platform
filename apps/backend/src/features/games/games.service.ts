@@ -7,7 +7,7 @@ import path from 'path';
 import unzipper from 'unzipper';
 
 import { redisService } from '../../services/redis.service';
-import { getR2PublicUrl, isR2Enabled } from '../../services/r2.service';
+import { canServeFromR2, getR2PublicUrl, isR2Enabled } from '../../services/r2.service';
 import { GameInstallationModel } from '@vext/database';
 import { readHostedMeta } from './game-files.routes';
 
@@ -213,7 +213,8 @@ export class GamesService {
         if (hosted) {
             const base = (process.env.BACKEND_URL || '').replace(/\/$/, '');
             const vpsUrl = `${base}/api/games/files/${encodeURIComponent(slug)}/${encodeURIComponent(hosted.file)}`;
-            const r2Url = hosted.r2Url || (isR2Enabled() ? getR2PublicUrl(`games/${slug}/${hosted.file}`) : null);
+            const allowR2 = canServeFromR2();
+            const r2Url = allowR2 ? (hosted.r2Url || (isR2Enabled() ? getR2PublicUrl(`games/${slug}/${hosted.file}`) : null)) : null;
             const primaryUrl = r2Url || vpsUrl;
             return {
                 gameName: game.game_name || game.name,

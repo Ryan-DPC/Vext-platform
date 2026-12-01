@@ -29,6 +29,10 @@ services:
       - R2_SECRET_ACCESS_KEY=${R2_SECRET_ACCESS_KEY:-}
       - R2_BUCKET=${R2_BUCKET:-}
       - R2_PUBLIC_URL=${R2_PUBLIC_URL:-}
+      - R2_ALLOW_OVERAGE=${R2_ALLOW_OVERAGE:-false}
+      - R2_MAX_STORAGE_BYTES=${R2_MAX_STORAGE_BYTES:-}
+      - ADMIN_ALERT_EMAIL=${ADMIN_ALERT_EMAIL:-}
+      - R2_ALERT_WEBHOOK_URL=${R2_ALERT_WEBHOOK_URL:-}
     volumes:
       - /opt/vext/storage:/app/storage
     networks:
