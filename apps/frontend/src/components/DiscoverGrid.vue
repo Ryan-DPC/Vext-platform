@@ -35,9 +35,11 @@ const defaultImg = `${getApiUrl()}/public/default-game.svg`
 const steamItems = ref<Card[]>([])
 const searchItems = ref<Card[]>([])
 const page = ref(1)
+const totalPages = ref(1)
 const hasMore = ref(false)
 const loading = ref(false)
 const error = ref('')
+const gridRef = ref<HTMLElement | null>(null)
 
 const isSearching = computed(() => props.query.trim().length >= 2)
 const ownedIds = computed(() => new Set(gameStore.steamGames.map((g: any) => String(g.app_id))))
@@ -99,7 +101,24 @@ const vextMatches = computed<Card[]>(() => {
 
 const cards = computed<Card[]>(() => {
   if (isSearching.value) return dedupe([...vextMatches.value, ...searchItems.value])
-  return dedupe([...vextForCategory.value, ...steamItems.value])
+  const vext = page.value === 1 ? vextForCategory.value : []
+  return dedupe([...vext, ...steamItems.value])
+})
+
+const visiblePages = computed<(number | 'ellipsis')[]>(() => {
+  const total = totalPages.value
+  const current = page.value
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1)
+
+  const pages: (number | 'ellipsis')[] = [1]
+  const start = Math.max(2, current <= 3 ? 2 : current - 1)
+  const end = Math.min(total - 1, current >= total - 2 ? total - 1 : current + 1)
+
+  if (start > 2) pages.push('ellipsis')
+  for (let i = start; i <= end; i++) pages.push(i)
+  if (end < total - 1) pages.push('ellipsis')
+  pages.push(total)
+  return pages
 })
 
 function dedupe(list: Card[]): Card[] {
@@ -108,25 +127,31 @@ function dedupe(list: Card[]): Card[] {
 }
 
 // --- Chargement ------------------------------------------------------------------------------------
-async function load(reset = false) {
+async function loadPage(targetPage = 1) {
   if (loading.value || isSearching.value) return
   loading.value = true
   error.value = ''
   try {
-    if (reset) {
-      page.value = 1
-      steamItems.value = []
-    }
-    const res = await axios.get('/steam-catalog/browse', { params: { sort: props.category, genre: props.genre || undefined, page: page.value, limit: 48 } })
-    steamItems.value = [...steamItems.value, ...(res.data.items || []).map(fromSteam)]
+    const res = await axios.get('/steam-catalog/browse', {
+      params: { sort: props.category, genre: props.genre || undefined, page: targetPage, limit: 48 }
+    })
+    steamItems.value = (res.data.items || []).map(fromSteam)
+    page.value = targetPage
     hasMore.value = !!res.data.hasMore
-    page.value += 1
+    totalPages.value = Number(res.data.totalPages) || (hasMore.value ? Math.max(targetPage + 1, totalPages.value) : targetPage)
   } catch (e: any) {
     hasMore.value = false
     error.value = e.response?.status === 401 ? '' : 'Catalogue indisponible pour le moment.'
   } finally {
     loading.value = false
   }
+}
+
+function goToPage(target: number) {
+  const clamped = Math.min(Math.max(1, target), totalPages.value)
+  if (clamped === page.value || loading.value) return
+  void loadPage(clamped)
+  gridRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
 let timer: any = null
@@ -146,8 +171,8 @@ watch(() => props.query, (q) => {
   }, 300)
 })
 
-watch(() => [props.category, props.genre], () => load(true))
-onMounted(() => load(true))
+watch(() => [props.category, props.genre], () => loadPage(1))
+onMounted(() => loadPage(1))
 
 // --- Actions ---------------------------------------------------------------------------------------
 function open(c: Card) {
@@ -173,7 +198,7 @@ async function onImgError(e: Event, c: Card) {
 </script>
 
 <template>
-  <section class="discover-grid">
+  <section ref="gridRef" class="discover-grid">
     <p v-if="error" class="dg-msg">{{ error }}</p>
     <p v-else-if="isSearching && cards.length === 0" class="dg-msg">Aucun jeu trouvé pour « {{ query }} ».</p>
     <p v-else-if="!loading && cards.length === 0" class="dg-msg">Aucun jeu à afficher pour le moment.</p>
@@ -211,9 +236,37 @@ async function onImgError(e: Event, c: Card) {
     </div>
 
     <p v-if="loading" class="dg-msg">Chargement...</p>
-    <div v-if="!isSearching && hasMore && !loading" class="dg-more">
-      <button class="dg-btn" @click="load()">Charger plus</button>
-    </div>
+    <nav v-if="!isSearching && totalPages > 1" class="dg-pagination" aria-label="Pagination">
+      <button type="button" class="pg-btn pg-nav" :disabled="page <= 1 || loading" title="Première page" @click="goToPage(1)">
+        &laquo;
+      </button>
+      <button type="button" class="pg-btn pg-nav" :disabled="page <= 1 || loading" title="Page précédente" @click="goToPage(page - 1)">
+        &lsaquo;
+      </button>
+
+      <template v-for="(item, idx) in visiblePages" :key="`${item}-${idx}`">
+        <span v-if="item === 'ellipsis'" class="pg-ellipsis">&hellip;</span>
+        <button
+          v-else
+          type="button"
+          class="pg-btn"
+          :class="{ active: item === page }"
+          :disabled="loading"
+          @click="goToPage(item)"
+        >
+          {{ item }}
+        </button>
+      </template>
+
+      <button type="button" class="pg-btn pg-nav" :disabled="page >= totalPages || loading" title="Page suivante" @click="goToPage(page + 1)">
+        &rsaquo;
+      </button>
+      <button type="button" class="pg-btn pg-nav" :disabled="page >= totalPages || loading" title="Dernière page" @click="goToPage(totalPages)">
+        &raquo;
+      </button>
+
+      <span class="pg-meta">Page {{ page }} / {{ totalPages }}</span>
+    </nav>
   </section>
 </template>
 
@@ -238,5 +291,77 @@ async function onImgError(e: Event, c: Card) {
 .dg-btn.alt { background: linear-gradient(135deg, #ff7eb3, #b44cff); }
 .dg-btn.owned { background: rgba(76,175,80,0.25); color: #7ddc83; cursor: default; }
 .dg-btn.pending { background: rgba(255,255,255,0.1); color: #ccc; cursor: default; }
-.dg-more { display: flex; justify-content: center; margin-top: 18px; }
+.dg-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 26px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: rgba(20, 14, 30, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  width: fit-content;
+  margin-left: auto;
+  margin-right: auto;
+  backdrop-filter: blur(10px);
+}
+
+.pg-btn {
+  min-width: 36px;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.04);
+  color: #cbd5e1;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.16s ease;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pg-btn:hover:not(:disabled):not(.active) {
+  background: rgba(255, 126, 179, 0.14);
+  border-color: rgba(255, 126, 179, 0.4);
+  color: #fff;
+}
+
+.pg-btn.active {
+  background: linear-gradient(135deg, #ff7eb3, #b44cff);
+  border-color: transparent;
+  color: #fff;
+  box-shadow: 0 4px 14px rgba(255, 126, 179, 0.35);
+}
+
+.pg-btn.pg-nav {
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.pg-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.pg-ellipsis {
+  color: #64748b;
+  padding: 0 4px;
+  font-weight: 700;
+  user-select: none;
+}
+
+.pg-meta {
+  margin-left: 8px;
+  padding-left: 10px;
+  border-left: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 0.78rem;
+  color: #94a3b8;
+  font-weight: 600;
+  white-space: nowrap;
+}
 </style>

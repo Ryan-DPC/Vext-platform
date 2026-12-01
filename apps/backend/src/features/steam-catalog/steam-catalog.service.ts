@@ -466,10 +466,15 @@ export class SteamCatalogService {
             default: filter = { type: 'game' }; order = { appid: -1 };
         }
         if (genre && GENRES.some(g => g.id === genre)) { filter = { [`genre_ranks.${genre}`]: { $gt: 0 } }; order = { [`genre_ranks.${genre}`]: 1 }; }
-        const docs = await SteamApp.find({ ...filter, name: { $not: /^App \d+$/ } }).sort(order).skip(skip).limit(size + 1).lean();
+        const query = { ...filter, name: { $not: /^App \d+$/ } };
+        const [docs, total] = await Promise.all([
+            SteamApp.find(query).sort(order).skip(skip).limit(size + 1).lean(),
+            SteamApp.countDocuments(query)
+        ]);
         const pageDocs = docs.slice(0, size);
         await this.fillPrices(pageDocs); // prix manquants de la page, en une seule requête groupée
-        return { items: pageDocs.map(toPublic), hasMore: docs.length > size, page };
+        const totalPages = Math.max(1, Math.ceil(total / size));
+        return { items: pageDocs.map(toPublic), hasMore: docs.length > size, page, total, totalPages };
     }
 
     /**
