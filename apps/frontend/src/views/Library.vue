@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, onUnmounted, computed, watch, nextTick } from 'vue'
 import { useGameStore } from '../stores/gameStore'
 import { useCategoryStore } from '../stores/categoryStore'
 import { useFriendsStore } from '../stores/friendsStore'
@@ -27,6 +27,8 @@ const newGameName = ref('')
 const pathSelector = ref<InstanceType<typeof InstallPathSelector> | null>(null)
 const searchQuery = ref('')
 const showAllGames = ref(false) // false = sections Installés / Non installés, true = liste unique
+const scrollAreaRef = ref<HTMLElement | null>(null)
+let activeCardObserver: IntersectionObserver | null = null
 
 // Social Sidebar State
 const newFriendUsername = ref('')
@@ -174,6 +176,34 @@ onMounted(async () => {
           runningGameId.value = null
       }
   })
+})
+
+watch(
+  () => [downloadStore.active?.id, searchQuery.value, showAllGames.value, filteredGames.value.length],
+  async () => {
+    activeCardObserver?.disconnect()
+    activeCardObserver = null
+    await nextTick()
+    const el = scrollAreaRef.value?.querySelector('[data-active-download-card]')
+    if (!el) {
+      downloadStore.setActiveCardVisible(false)
+      return
+    }
+    activeCardObserver = new IntersectionObserver(
+      (entries) => {
+        downloadStore.setActiveCardVisible(!!entries[0]?.isIntersecting)
+      },
+      { root: scrollAreaRef.value, threshold: 0.1 }
+    )
+    activeCardObserver.observe(el)
+  },
+  { immediate: true }
+)
+
+onUnmounted(() => {
+  activeCardObserver?.disconnect()
+  activeCardObserver = null
+  downloadStore.setActiveCardVisible(false)
 })
 
 // Computed Properties
@@ -605,7 +635,7 @@ const handleAddFriendFromGroup = async (username: string) => {
             </div>
         </div>
 
-        <div class="scroll-area">
+        <div ref="scrollAreaRef" class="scroll-area">
             
             <!-- Recently Played -->
             <section v-if="recentlyPlayed.length > 0" class="section">
@@ -658,7 +688,7 @@ const handleAddFriendFromGroup = async (username: string) => {
                               class="poster-overlay"
                               :class="{ active: downloadStore.isInstalling(String(game._id || game.folder_name)) || downloadStore.isQueued(String(game._id || game.folder_name)) || installingGameId === String(game._id || game.folder_name) }"
                             >
-                                <div v-if="downloadStore.isInstalling(String(game._id || game.folder_name)) && downloadStore.active" class="install-status">
+                                <div v-if="downloadStore.isInstalling(String(game._id || game.folder_name)) && downloadStore.active" data-active-download-card class="install-status">
                                     <div class="install-bar"><div class="install-bar-fill" :style="{ width: downloadStore.active.progress + '%' }"></div></div>
                                     <span>{{ downloadStore.active.progress }}%<template v-if="downloadStore.active.total"> · {{ downloadStore.active.downloaded }} / {{ downloadStore.active.total }}</template></span>
                                     <small>{{ downloadStore.active.statusText }}</small>

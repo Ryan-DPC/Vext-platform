@@ -34,7 +34,12 @@ const fmtMb = (n: number): string =>
 export const useDownloadStore = defineStore('download', () => {
   const active = ref<DownloadTask | null>(null)
   const queue = ref<DownloadTask[]>([])
+  const activeCardVisible = ref(false)
   let listenersReady = false
+
+  const setActiveCardVisible = (visible: boolean) => {
+    activeCardVisible.value = visible
+  }
 
   const isInstalling = (id: string) => active.value?.id === id
   const isQueued = (id: string) => queue.value.some((t) => t.id === id)
@@ -145,6 +150,7 @@ export const useDownloadStore = defineStore('download', () => {
       })
     } finally {
       active.value = null
+      activeCardVisible.value = false
       if (queue.value.length > 0) {
         void processNext()
       }
@@ -173,6 +179,8 @@ export const useDownloadStore = defineStore('download', () => {
   return {
     active,
     queue,
+    activeCardVisible,
+    setActiveCardVisible,
     isInstalling,
     isQueued,
     queuePosition,

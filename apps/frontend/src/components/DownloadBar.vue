@@ -7,7 +7,7 @@ const showQueue = ref(false)
 </script>
 
 <template>
-  <div v-if="downloadStore.active || downloadStore.queue.length > 0" class="download-bar-shell">
+  <div v-if="(downloadStore.active || downloadStore.queue.length > 0) && !downloadStore.activeCardVisible" class="download-bar-shell">
     <div v-if="showQueue && downloadStore.queue.length > 0" class="queue-popover">
       <div class="queue-header">
         <span>File d'attente ({{ downloadStore.queue.length }})</span>
