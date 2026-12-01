@@ -2,7 +2,6 @@
 import { ItemModel } from './items.model';
 import { UserItemModel } from './userItems.model';
 import { Users } from '@vext/database';
-import { CloudinaryService } from '../../services/cloudinary.service';
 import BlockchainTx from '../library/blockchainTx.model';
 import mongoose from 'mongoose';
 import crypto from 'crypto';
@@ -44,65 +43,6 @@ export class ItemsService {
         } catch (error) {
             logger.error('[Items] ❌ Error fetching items:', error);
             throw error;
-        }
-    }
-
-    static async getItemsFromCloudinary() {
-        // Implementation reliant on Cloudinary library direct usage in original.
-        // In Elysia backend we have CloudinaryService. We can use it or reimplement.
-        // Original logic was listing files and parsing filenames.
-        // We will assume CloudinaryService handles this or we can add it there if needed.
-        // For now, let's keep it simple or delegate to CloudinaryService if possible, or stub it if not critical for backend migration immediate runtime.
-        // The original method used `cloudinary.api.resources` which is Admin API.
-        // We can create a Cloudinary instance here if needed if we import v2.
-        const { v2: cloudinary } = require('cloudinary'); // Dynamic require akin to original
-
-        try {
-            const result = await cloudinary.api.resources({
-                type: 'upload',
-                prefix: 'items/',
-                max_results: 500
-            });
-
-            const items = result.resources.map((resource: any, index: number) => {
-                const pathParts = resource.public_id.split('/');
-                const folderName = pathParts[1] || 'other';
-                const filename = pathParts[pathParts.length - 1];
-
-                let itemType = 'other';
-                if (folderName === 'banners') itemType = 'banner';
-                else if (folderName === 'avatar_frames') itemType = 'avatar_frame';
-                else if (folderName === 'profile_pictures' || folderName === 'avatars') itemType = 'profile_picture';
-                else if (folderName === 'badges') itemType = 'badge';
-                else if (folderName === 'backgrounds') itemType = 'background';
-                else itemType = 'other';
-
-                const rarities = ['common', 'rare', 'epic', 'legendary'];
-                const rarity = rarities[index % 4];
-
-                let description = 'Un objet cosmétique';
-                if (itemType === 'banner') description = 'Bannière de profil';
-                if (itemType === 'avatar_frame') description = 'Cadre d\'avatar';
-                if (itemType === 'profile_picture') description = 'Photo de profil';
-                if (itemType === 'badge') description = 'Badge honorifique';
-                if (itemType === 'background') description = 'Arrière-plan de profil';
-
-                return {
-                    id: resource.asset_id || resource.public_id.replace(/\//g, '_'),
-                    name: filename.replace(/\.[^/.]+$/, '').replace(/_/g, ' '),
-                    description: `${description} (${rarity})`,
-                    image_url: resource.secure_url,
-                    item_type: itemType,
-                    rarity: rarity,
-                    price: (rarity === 'common' ? 100 : rarity === 'rare' ? 250 : rarity === 'epic' ? 500 : 1000) * (itemType === 'banner' ? 2 : 1),
-                    created_at: resource.created_at,
-                    cloudinary_id: resource.public_id
-                };
-            });
-            return items;
-        } catch (e: any) {
-            logger.error("Cloudinary fetch failed", e);
-            return [];
         }
     }
 

@@ -11,7 +11,6 @@ services:
       - MONGODB_URI=${MONGODB_URI}
       - REDIS_URL=${REDIS_URL}
       - JWT_SECRET=${JWT_SECRET}
-      - CLOUDINARY_URL=${CLOUDINARY_URL}
       - WS_URL=http://vext-backend:3001
       - BACKEND_URL=https://hoopslive.ch/vext
       - STORAGE_PATH=/app/storage

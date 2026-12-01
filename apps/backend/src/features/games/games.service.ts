@@ -224,7 +224,7 @@ export class GamesService {
         }
 
         if (!game.github_url) {
-            // Check DB explicitly if Cloudinary missed it
+            // Check DB explicitly
             const dbGame = await Games.getGameByName(id);
             if (dbGame && dbGame.github_url) {
                 game.github_url = dbGame.github_url;

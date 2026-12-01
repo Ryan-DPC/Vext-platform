@@ -99,7 +99,7 @@ const formatDate = (dateString: string | null) => {
         <div class="action-card">
           <div class="card-icon">🎮</div>
           <h3>Sync Games</h3>
-          <p>Synchronise les jeux modifiés depuis le dossier /me vers Cloudinary</p>
+          <p>Rafraîchit le cache catalogue Redis depuis la base de données</p>
           <div class="button-group">
             <button 
               @click="syncGames(false)" 
@@ -196,7 +196,7 @@ const formatDate = (dateString: string | null) => {
             <div v-else-if="result.success" class="result-details">
               <div>📦 {{ (result.size / 1024).toFixed(2) }} KB</div>
               <div class="url-link">
-                <a :href="result.url" target="_blank">Voir sur Cloudinary →</a>
+                <a :href="result.url" target="_blank">Voir sur le serveur →</a>
               </div>
             </div>
             <div v-else class="result-error">{{ result.error }}</div>
@@ -211,7 +211,7 @@ const formatDate = (dateString: string | null) => {
           <li><strong>Synchronisation automatique:</strong> Toutes les heures</li>
           <li><strong>Dossier source:</strong> <code>/me</code></li>
           <li><strong>Détection:</strong> Checksum basé sur manifest.json et fichiers</li>
-          <li><strong>Upload:</strong> Cloudinary (folder: games/dev)</li>
+          <li><strong>Hébergement:</strong> Serveur VPS VEXT (/api/games/files)</li>
           <li><strong>Format:</strong> ZIP incluant tous les fichiers (sauf node_modules)</li>
         </ul>
       </div>

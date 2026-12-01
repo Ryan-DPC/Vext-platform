@@ -44,7 +44,7 @@ export class VersionCheckerJob {
                 const userId = (installation.user_id as any)._id || installation.user_id;
 
                 try {
-                    // Get latest manifest from Cloudinary
+                    // Get latest manifest
                     const game = installation.game_id as any;
                     if (!game.manifestUrl) {
                         continue;

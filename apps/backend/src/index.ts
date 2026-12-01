@@ -19,7 +19,6 @@ import { gameCategoriesRoutes } from './features/game-categories/game-categories
 import { gameOwnershipRoutes } from './features/game-ownership/game-ownership.routes';
 import { reviewsRoutes } from './features/reviews/reviews.routes';
 import { statsRoutes } from './features/stats/stats.routes';
-import { devGamesRoutes } from './features/dev-games/dev-games.routes';
 import { adminRoutes } from './features/admin/admin.routes';
 import { groupsRoutes } from './features/groups/groups.routes';
 import { steamRoutes } from './features/steam/steam.routes';
@@ -119,7 +118,6 @@ app
     .use(gameOwnershipRoutes)
     .use(reviewsRoutes)
     .use(statsRoutes)
-    .use(devGamesRoutes)
     .use(adminRoutes)
     .use(groupsRoutes)
     .use(steamRoutes)

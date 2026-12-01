@@ -1,8 +1,8 @@
 name: Breachline Overclock CI
 
 on:
-  # Désactivé en automatique : Unity Personal ne peut pas être activé sans connexion interactive.
-  # Réactiver push/tags quand une licence série (UNITY_SERIAL) sera disponible.
+  # DÃ©sactivÃ© en automatique : Unity Personal ne peut pas Ãªtre activÃ© sans connexion interactive.
+  # RÃ©activer push/tags quand une licence sÃ©rie (UNITY_SERIAL) sera disponible.
   workflow_dispatch:
 
 jobs:

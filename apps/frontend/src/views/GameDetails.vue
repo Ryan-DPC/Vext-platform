@@ -68,27 +68,7 @@ onMounted(async () => {
                 }
             }
         } catch (err: any) {
-            // If 404, try dev-games API
-            if (err.response && err.response.status === 404) {
-                console.log('Game not found in DB, trying dev-games API...')
-                const response = await axios.get(`/dev-games/${gameId}`)
-                if (response.data && response.data.success && response.data.game) {
-                    const rawGame = response.data.game
-                    game.value = {
-                        ...rawGame,
-                        gameName: rawGame.gameName || rawGame.game_name,
-                        imageUrl: rawGame.imageUrl || rawGame.image_url,
-                        slug: rawGame.slug || rawGame.folder_name,
-                        isMultiplayer: rawGame.isMultiplayer || rawGame.is_multiplayer,
-                        maxPlayers: rawGame.maxPlayers || rawGame.max_players,
-                        version: rawGame.latestVersion || rawGame.manifestVersion
-                    }
-                } else {
-                    throw new Error('Game not found in dev-games')
-                }
-            } else {
-                throw err // Re-throw other errors
-            }
+            throw err
         }
 
         if (game.value) {

@@ -14,7 +14,6 @@ import Commission from './commissions.model';
 import BlockchainTx from './blockchainTx.model';
 import GameKey, { IGameKey } from './gameKeys.model';
 
-import { CloudinaryService } from '../../services/cloudinary.service';
 import { NpmInstaller } from '../../utils/npmInstaller';
 
 // Stub logger
@@ -85,10 +84,7 @@ export class LibraryService {
             let gameIdStr = String(gameId).trim();
             let folderName: string | null = null;
 
-            if (gameIdStr.startsWith('cloudinary_')) {
-                folderName = gameIdStr.replace(/^cloudinary_/, '');
-                logger.info(`[Library] Validating Cloudinary ID, folder_name: ${folderName}`);
-            } else if (!mongoose.Types.ObjectId.isValid(gameIdStr)) {
+            if (!mongoose.Types.ObjectId.isValid(gameIdStr)) {
                 folderName = gameIdStr;
                 logger.info(`[Library] Non-ObjectId detected, using as folder_name: ${folderName}`);
             }
@@ -99,69 +95,6 @@ export class LibraryService {
                 game = await Games.findById(gameIdStr);
             } else {
                 game = await Games.findOne({ folder_name: gameIdStr });
-            }
-
-            // Cloudinary Fallback Logic
-            if (!game && folderName) {
-                logger.info(`[Library] Game ${folderName} not found in MongoDB, attempting Cloudinary creation...`);
-                try {
-                    const cloudinaryService = new CloudinaryService();
-                    if (cloudinaryService.isEnabled()) {
-                        const manifestUrl = cloudinaryService.getPublicUrl(`games/dev/${folderName}/manifest.json`, 'raw');
-                        try {
-                            if (manifestUrl) {
-                                const response = await fetch(manifestUrl);
-                                if (response.ok) {
-                                    const manifest: any = await response.json();
-                                    const gameData = {
-                                        game_name: manifest.gameName || folderName,
-                                        folder_name: folderName,
-                                        description: manifest.description || '',
-                                        image_url: cloudinaryService.getPublicUrl(`games/dev/${folderName}/image.png`, 'image') || '/assets/images/default-game.png',
-                                        status: 'disponible',
-                                        genre: manifest.genre || 'Undefined',
-                                        max_players: manifest.maxPlayers || 1,
-                                        is_multiplayer: manifest.isMultiplayer || false,
-                                        developer: manifest.developer || 'Inconnu',
-                                        price: manifest.price || 0,
-                                        manifestUrl: manifestUrl,
-                                        manifestVersion: manifest.version || '1.0.0',
-                                        manifestUpdatedAt: new Date(),
-                                    };
-                                    const newGame = await Games.create(gameData);
-                                    game = newGame;
-                                } else {
-                                    // Try listing fallback
-                                    const cloudinaryGames = await cloudinaryService.getAllGames(false);
-                                    const cloudinaryGame: any = cloudinaryGames.find((g: any) => g.folder_name === folderName);
-                                    if (cloudinaryGame) {
-                                        const gameData = {
-                                            game_name: cloudinaryGame.game_name || folderName,
-                                            folder_name: folderName,
-                                            description: cloudinaryGame.description || '',
-                                            image_url: cloudinaryGame.image_url || '/assets/images/default-game.png',
-                                            status: 'disponible',
-                                            genre: cloudinaryGame.genre || 'Undefined',
-                                            max_players: cloudinaryGame.max_players || 1,
-                                            is_multiplayer: cloudinaryGame.is_multiplayer || false,
-                                            developer: cloudinaryGame.developer || 'Inconnu',
-                                            price: cloudinaryGame.price || 0,
-                                            manifestUrl: cloudinaryGame.manifestUrl || null,
-                                            manifestVersion: cloudinaryGame.manifestVersion || null,
-                                            manifestUpdatedAt: cloudinaryGame.manifestUpdatedAt || null,
-                                        };
-                                        const newGame = await Games.create(gameData);
-                                        game = newGame;
-                                    }
-                                }
-                            }
-                        } catch (err: any) {
-                            console.warn(`[Library] Error fetching dev game manifest: ${err.message}`);
-                        }
-                    }
-                } catch (cloudinaryError: any) {
-                    console.warn(`[Library] ⚠️ Impossible to create game from Cloudinary:`, cloudinaryError.message);
-                }
             }
 
             if (!game && folderName) {
