@@ -1,6 +1,5 @@
 
 import Games, { GameModel } from './game.model';
-import { CloudinaryService } from '../../services/cloudinary.service';
 import { GitHubService } from '../../services/github.service';
 import fs from 'fs/promises';
 import { createReadStream, createWriteStream } from 'fs';
@@ -88,28 +87,7 @@ export class GamesService {
             console.warn('[Games] Redis read error:', e.message);
         }
 
-        // 2. Try Fetch from Cloudinary
-        try {
-            const cloudinaryService = new CloudinaryService();
-            if (cloudinaryService.isEnabled()) {
-                console.log('[Games] Fetching games metadata from Cloudinary...');
-                const games = await cloudinaryService.getAllGames();
-
-                // Save to Redis with 24h TTL
-                try {
-                    await redisService.setWithTTL(cacheKey, JSON.stringify(games));
-                } catch (e) { }
-
-                return games;
-            } else {
-                console.warn('[Games] Cloudinary disabled, returning DB games only.');
-            }
-        } catch (cloudError: any) {
-            console.error('[Games] Cloudinary fetch failed (Rate Limit?), falling back to DB:', cloudError.message);
-            // Fallback to DB
-        }
-
-        // 3. Fallback to DB
+        // 2. Source de vérité : la base de données
         const dbGames = await GameModel.find().lean();
         const formattedGames = dbGames.map((g: any) => ({ id: g._id.toString(), ...g }));
 
