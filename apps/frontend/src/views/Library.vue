@@ -6,6 +6,7 @@ import { useFriendsStore } from '../stores/friendsStore'
 import { useUserStore } from '../stores/userStore'
 import { useAlertStore } from '../stores/alertStore'
 import { useGroupStore } from '../stores/groupStore'
+import { useDownloadStore } from '../stores/downloadStore'
 import { statsService } from '../services/stats.service'
 import axios from 'axios'
 import InstallPathSelector from '../components/InstallPathSelector.vue'
@@ -18,6 +19,7 @@ const categoryStore = useCategoryStore()
 const friendsStore = useFriendsStore()
 const alertStore = useAlertStore()
 const groupStore = useGroupStore()
+const downloadStore = useDownloadStore()
 
 const showAddGameModal = ref(false)
 const newGameKey = ref('')
@@ -289,25 +291,15 @@ const installGame = async (game: any) => {
     } catch { /* on garde l'adresse de la fiche */ }
     if (!downloadUrl) throw new Error('Aucun fichier de téléchargement disponible pour ce jeu')
 
-    installingGameId.value = String(gameId)
-    installProgress.value = {
-      progress: 0,
-      speed: '0 Mo/s',
-      downloaded: '0 Mo',
-      total: '...',
-      eta: '...',
-      type: 'download'
-    }
-
-    await tauriAPI.installGame(
-      downloadUrl,
+    downloadStore.enqueue({
+      id: String(gameId),
+      name: game.game_name || game.name || String(gameId),
+      platform: 'vext',
+      folderName: game.folder_name || String(gameId),
       installPath,
-      game.folder_name || gameId,
-      gameId,
-      game.game_name,
-      game.version || '1.0.0',
-      {}
-    )
+      downloadUrl,
+      version: game.version || '1.0.0'
+    })
   } catch (error: any) {
     installingGameId.value = null
     alertStore.showAlert({
@@ -319,46 +311,18 @@ const installGame = async (game: any) => {
 }
 
 const installStatusText = ref('')
-const fmtMb = (n: number) => (n / 1048576 >= 1024 ? (n / 1073741824).toFixed(1) + ' Go' : Math.round(n / 1048576) + ' Mo')
 
 const installSteamGame = async (game: any) => {
-  if (!game?.app_id || installingGameId.value) return
+  if (!game?.app_id) return
   const key = String(game._id || game.folder_name)
   const name = game.game_name || game.name
-  installingGameId.value = key
-  installProgress.value = { progress: 0, speed: '', downloaded: '', total: '', eta: '', type: 'download' }
-  installStatusText.value = 'Préparation de Steam…'
-  try {
-    await tauriAPI.installSteamGame(game.app_id, name)
-    installStatusText.value = 'Téléchargement…'
-    // Suivi de la progression dans Vext (Steam reste en arrière-plan) : lecture du manifest Steam toutes les 2 s
-    let missing = 0
-    for (let i = 0; i < 3600; i++) {
-      await new Promise(r => setTimeout(r, 2000))
-      const p = await tauriAPI.steamInstallProgress(String(game.app_id))
-      if (p.state === 'installed') break
-      missing = p.state === 'missing' ? missing + 1 : 0
-      if (missing > 45) throw new Error("Steam n'a pas démarré le téléchargement")
-      installProgress.value = {
-        progress: p.progress,
-        speed: '',
-        downloaded: p.total ? fmtMb(p.downloaded) : '',
-        total: p.total ? fmtMb(p.total) : '',
-        eta: '',
-        type: 'download'
-      }
-    }
-    await gameStore.scanSteamGames(true)
-    new Notification('VEXT', { body: `✅ ${name} installé` })
-  } catch (error: any) {
-    alertStore.showAlert({
-      title: 'Erreur Installation',
-      message: `Erreur: ${error.message || error}`,
-      type: 'error'
-    })
-  } finally {
-    installingGameId.value = null
-  }
+  downloadStore.enqueue({
+    id: key,
+    name,
+    platform: 'steam',
+    appId: String(game.app_id),
+    folderName: game.folder_name || key
+  })
 }
 
 const uninstallSteamGame = async (game: any) => {
@@ -690,8 +654,20 @@ const handleAddFriendFromGroup = async (username: string) => {
                     <div v-for="game in section.games" :key="game._id || game.app_id" class="grid-card">
                         <div class="card-poster">
                             <img :src="game.image_url || defaultGameImg" :alt="game.game_name" loading="lazy" @load="onImageLoad" @error="(e: any) => onImageError(e, game)">
-                            <div class="poster-overlay">
-                                <div v-if="installingGameId === String(game._id || game.folder_name)" class="install-status">
+                            <div
+                              class="poster-overlay"
+                              :class="{ active: downloadStore.isInstalling(String(game._id || game.folder_name)) || downloadStore.isQueued(String(game._id || game.folder_name)) || installingGameId === String(game._id || game.folder_name) }"
+                            >
+                                <div v-if="downloadStore.isInstalling(String(game._id || game.folder_name)) && downloadStore.active" class="install-status">
+                                    <div class="install-bar"><div class="install-bar-fill" :style="{ width: downloadStore.active.progress + '%' }"></div></div>
+                                    <span>{{ downloadStore.active.progress }}%<template v-if="downloadStore.active.total"> · {{ downloadStore.active.downloaded }} / {{ downloadStore.active.total }}</template></span>
+                                    <small>{{ downloadStore.active.statusText }}</small>
+                                </div>
+                                <div v-else-if="downloadStore.isQueued(String(game._id || game.folder_name))" class="install-status">
+                                    <span>En file (#{{ downloadStore.queuePosition(String(game._id || game.folder_name)) }})</span>
+                                    <button @click.stop="downloadStore.removeFromQueue(String(game._id || game.folder_name))" class="queue-cancel-btn">Retirer</button>
+                                </div>
+                                <div v-else-if="installingGameId === String(game._id || game.folder_name)" class="install-status">
                                     <div class="install-bar"><div class="install-bar-fill" :style="{ width: installProgress.progress + '%' }"></div></div>
                                     <span>{{ installProgress.progress }}%<template v-if="installProgress.total"> · {{ installProgress.downloaded }} / {{ installProgress.total }}</template></span>
                                     <small v-if="game.platform === 'steam'">{{ installStatusText }}</small>
@@ -1089,7 +1065,18 @@ const handleAddFriendFromGroup = async (username: string) => {
     gap: 12px;
     opacity: 0; transition: opacity 0.2s;
 }
-.grid-card:hover .poster-overlay { opacity: 1; }
+.grid-card:hover .poster-overlay,
+.poster-overlay.active { opacity: 1; }
+.queue-cancel-btn {
+  margin-top: 4px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(255,255,255,0.25);
+  background: rgba(255,255,255,0.12);
+  color: #fff;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
 
 .btn-grid-play, .btn-grid-install {
     width: 48px; height: 48px; border-radius: 50%;

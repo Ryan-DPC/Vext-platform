@@ -8,6 +8,8 @@ import SakuraBackground from './components/SakuraBackground.vue'
 import TitleBar from '@/components/TitleBar.vue' // Import TitleBar
 const UpdateModal = defineAsyncComponent(() => import('./components/UpdateModal.vue'))
 const ChatPopup = defineAsyncComponent(() => import('@/components/ChatPopup.vue'))
+import DownloadBar from './components/DownloadBar.vue'
+import { useDownloadStore } from '@/stores/downloadStore'
 import { useUserStore } from '@/stores/userStore'
 import { useChatStore } from '@/stores/chatStore'
 import { useThemeStore } from '@/stores/themeStore'
@@ -23,6 +25,7 @@ const themeStore = useThemeStore() // Initialize theme
 const updaterStore = useUpdaterStore()
 const steamPurchaseStore = useSteamPurchaseStore()
 const lobbyStore = useLobbyStore()
+const downloadStore = useDownloadStore()
 
 onMounted(async () => {
   if (window.__TAURI_INTERNALS__) {
@@ -37,6 +40,7 @@ onMounted(async () => {
 
   updaterStore.init()
   steamPurchaseStore.init()
+  downloadStore.initListeners()
 
   if (window.__TAURI_INTERNALS__) {
     tauriAPI.onGameStatus((payload) => {
@@ -69,6 +73,7 @@ onMounted(async () => {
   <ToastNotification />
   <AlertModal />
   <UpdateModal />
+  <DownloadBar />
   
   <Transition name="chat-pop">
     <ChatPopup 

@@ -1,0 +1,184 @@
+import { defineStore } from 'pinia'
+import { ref } from 'vue'
+import axios from 'axios'
+import tauriAPI from '../tauri-adapter'
+import { useGameStore } from './gameStore'
+import { useAlertStore } from './alertStore'
+
+export type DownloadPlatform = 'vext' | 'steam'
+
+export interface DownloadTask {
+  id: string
+  name: string
+  platform: DownloadPlatform
+  folderName?: string
+  appId?: string
+  installPath?: string
+  downloadUrl?: string
+  version?: string
+  progress: number
+  speed: string
+  downloaded: string
+  total: string
+  eta: string
+  type: 'download' | 'extract'
+  statusText: string
+}
+
+export type EnqueueInput = Pick<DownloadTask, 'id' | 'name' | 'platform'> &
+  Partial<Pick<DownloadTask, 'folderName' | 'appId' | 'installPath' | 'downloadUrl' | 'version'>>
+
+const fmtMb = (n: number): string =>
+  n / 1048576 >= 1024 ? `${(n / 1073741824).toFixed(1)} Go` : `${Math.round(n / 1048576)} Mo`
+
+export const useDownloadStore = defineStore('download', () => {
+  const active = ref<DownloadTask | null>(null)
+  const queue = ref<DownloadTask[]>([])
+  let listenersReady = false
+
+  const isInstalling = (id: string) => active.value?.id === id
+  const isQueued = (id: string) => queue.value.some((t) => t.id === id)
+  const queuePosition = (id: string) => {
+    const idx = queue.value.findIndex((t) => t.id === id)
+    return idx >= 0 ? idx + 1 : 0
+  }
+
+  const removeFromQueue = (id: string) => {
+    queue.value = queue.value.filter((t) => t.id !== id)
+  }
+
+  const initListeners = () => {
+    if (listenersReady) return
+    listenersReady = true
+
+    tauriAPI.onInstallProgress((data: any) => {
+      if (!active.value || active.value.platform !== 'vext') return
+      const gid = String(data.gameId ?? data.game_id ?? '')
+      if (gid && gid !== active.value.id && gid !== active.value.folderName) return
+
+      active.value.progress = Number(data.progress) || 0
+      active.value.speed = data.speed || ''
+      active.value.downloaded = data.downloaded || ''
+      active.value.total = data.total || ''
+      active.value.eta = data.eta || ''
+      active.value.type = data.type === 'extract' ? 'extract' : 'download'
+      active.value.statusText = active.value.type === 'extract' ? 'Extraction…' : (active.value.speed || 'Téléchargement…')
+    })
+
+    tauriAPI.onInstallComplete(async (data: any) => {
+      const gid = String(data.gameId ?? data.game_id ?? '')
+      const gname = data.gameName ?? data.game_name ?? active.value?.name ?? 'Game'
+      const gameStore = useGameStore()
+      const localGame = gameStore.myGames.find((g: any) => String(g._id) === gid || g.folder_name === gid)
+      if (localGame) {
+        localGame.installed = true
+        localGame.status = 'installed'
+      }
+      try {
+        await axios.post('/installation/status', {
+          gameId: gid,
+          status: 'installed',
+          path: data.path
+        })
+        new Notification('VEXT', { body: `✅ ${gname} installé avec succès !` })
+        await gameStore.fetchMyGames()
+      } catch (error) {
+        console.error('Failed to sync installation status:', error)
+      }
+    })
+  }
+
+  const runVextTask = async (task: DownloadTask) => {
+    const gameStore = useGameStore()
+    await tauriAPI.installGame(
+      task.downloadUrl || '',
+      task.installPath || '',
+      task.folderName || task.id,
+      task.id,
+      task.name,
+      task.version || '1.0.0',
+      {}
+    )
+    await gameStore.fetchMyGames()
+  }
+
+  const runSteamTask = async (task: DownloadTask) => {
+    const gameStore = useGameStore()
+    if (!task.appId) return
+
+    task.statusText = 'Préparation de Steam…'
+    await tauriAPI.installSteamGame(task.appId, task.name)
+    task.statusText = 'Téléchargement…'
+
+    let missing = 0
+    for (let i = 0; i < 3600; i++) {
+      await new Promise((r) => setTimeout(r, 2000))
+      const p = await tauriAPI.steamInstallProgress(String(task.appId))
+      if (p.state === 'installed') break
+      missing = p.state === 'missing' ? missing + 1 : 0
+      if (missing > 45) throw new Error("Steam n'a pas démarré le téléchargement")
+      task.progress = p.progress
+      task.downloaded = p.total ? fmtMb(p.downloaded) : ''
+      task.total = p.total ? fmtMb(p.total) : ''
+    }
+    await gameStore.scanSteamGames(true)
+    new Notification('VEXT', { body: `✅ ${task.name} installé` })
+  }
+
+  const processNext = async () => {
+    if (active.value || queue.value.length === 0) return
+    const next = queue.value.shift()!
+    active.value = next
+    const alertStore = useAlertStore()
+
+    try {
+      if (next.platform === 'steam') {
+        await runSteamTask(next)
+      } else {
+        await runVextTask(next)
+      }
+    } catch (error: any) {
+      alertStore.showAlert({
+        title: 'Erreur Installation',
+        message: typeof error === 'string' ? error : (error?.message || "Erreur lors de l'installation"),
+        type: 'error'
+      })
+    } finally {
+      active.value = null
+      if (queue.value.length > 0) {
+        void processNext()
+      }
+    }
+  }
+
+  const enqueue = (input: EnqueueInput, autoStart = true): boolean => {
+    if (isInstalling(input.id) || isQueued(input.id)) return false
+    const task: DownloadTask = {
+      ...input,
+      progress: 0,
+      speed: '',
+      downloaded: '',
+      total: '',
+      eta: '',
+      type: 'download',
+      statusText: input.platform === 'steam' ? 'En file d’attente (Steam)…' : 'En file d’attente…'
+    }
+    queue.value.push(task)
+    if (autoStart && !active.value) {
+      void processNext()
+    }
+    return true
+  }
+
+  return {
+    active,
+    queue,
+    isInstalling,
+    isQueued,
+    queuePosition,
+    removeFromQueue,
+    initListeners,
+    enqueue,
+    processNext
+  }
+})
