@@ -28,6 +28,7 @@ const redeemPlatform = ref<'auto' | 'vext' | 'steam' | 'epic' | 'ea'>('auto')
 
 const detectKeyPlatform = (raw: string): 'vext' | 'steam' | 'epic' | 'ea' => {
   const k = raw.trim().toUpperCase()
+  if (/^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(k)) return 'vext'
   if (/^[A-Z0-9]{5}-[A-Z0-9]{5}-[A-Z0-9]{5}$/.test(k)) return 'steam'
   if (/^[A-Z0-9]{5}-[A-Z0-9]{5}-[A-Z0-9]{5}-[A-Z0-9]{5}$/.test(k)) return 'epic'
   if (/^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(k)) return 'ea'
