@@ -29,6 +29,10 @@ export interface IUser extends Document {
     steam_id?: string | null;
     steam_username?: string | null;
     steam_avatar?: string | null;
+    epic_id?: string | null;
+    epic_username?: string | null;
+    ea_id?: string | null;
+    ea_username?: string | null;
     isAdmin: boolean;
     tokens: number;
     currency: 'CHF' | 'EUR' | 'USD' | 'GBP';
@@ -62,6 +66,10 @@ const userSchema = new Schema<IUser>(
         steam_id: { type: String, default: null, index: true },
         steam_username: { type: String, default: null },
         steam_avatar: { type: String, default: null },
+        epic_id: { type: String, default: null, index: true },
+        epic_username: { type: String, default: null },
+        ea_id: { type: String, default: null, index: true },
+        ea_username: { type: String, default: null },
         isAdmin: { type: Boolean, default: false },
         tokens: { type: Number, default: 1000 },
         currency: { type: String, enum: ['CHF', 'EUR', 'USD', 'GBP'], default: 'CHF' },
@@ -176,6 +184,7 @@ export class Users {
         const doc = await UserModel.findById(userId, {
             username: 1, email: 1, language: 1,
             steam_id: 1, steam_username: 1, steam_avatar: 1,
+            epic_id: 1, epic_username: 1, ea_id: 1, ea_username: 1,
             tokens: 1, elo: 1, profile_pic: 1, profile_picture: 1,
             currency: 1, balances: 1, isAdmin: 1, created_at: 1,
             xp: 1, level: 1, status_message: 1, favorite_games: 1,

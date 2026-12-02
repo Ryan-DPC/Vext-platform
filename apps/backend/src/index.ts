@@ -22,6 +22,7 @@ import { statsRoutes } from './features/stats/stats.routes';
 import { adminRoutes } from './features/admin/admin.routes';
 import { groupsRoutes } from './features/groups/groups.routes';
 import { steamRoutes } from './features/steam/steam.routes';
+import { platformsRoutes } from './features/platforms/platforms.routes';
 import { updatesRoutes } from './features/updates/updates.routes';
 import { gameFilesRoutes } from './features/games/game-files.routes';
 import { steamCatalogRoutes } from './features/steam-catalog/steam-catalog.routes';
@@ -121,6 +122,7 @@ app
     .use(adminRoutes)
     .use(groupsRoutes)
     .use(steamRoutes)
+    .use(platformsRoutes)
     .use(updatesRoutes)
     .use(gameFilesRoutes)
     .use(steamCatalogRoutes)

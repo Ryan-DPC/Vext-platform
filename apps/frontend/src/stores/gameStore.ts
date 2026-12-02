@@ -8,6 +8,7 @@ export const useGameStore = defineStore('game', {
         myGames: [] as any[],
         steamGames: [] as any[],
         epicGames: [] as any[],
+        eaGames: [] as any[],
         newGames: [] as any[],
         featuredGames: [] as any[],
         isLoading: false,
@@ -51,7 +52,18 @@ export const useGameStore = defineStore('game', {
                 is_third_party: true
             }))
 
-            return [...state.myGames, ...mappedSteam, ...mappedEpic]
+            const mappedEa = state.eaGames.map(ea => ({
+                _id: ea.id,
+                game_name: ea.name,
+                installed: ea.installed ?? true,
+                platform: 'ea',
+                folder_name: ea.folder_name,
+                genre: 'EA Game',
+                install_path: ea.install_path,
+                is_third_party: true
+            }))
+
+            return [...state.myGames, ...mappedSteam, ...mappedEpic, ...mappedEa]
         }
     },
     actions: {
@@ -135,10 +147,19 @@ export const useGameStore = defineStore('game', {
                 this.isScanningEpic = false
             }
         },
+        async scanEaGames() {
+            try {
+                const results = await tauriAPI.scanEaGames()
+                this.eaGames = results || []
+            } catch (error) {
+                console.error('Failed to scan EA games:', error)
+            }
+        },
         async scanAllPlatforms() {
             await Promise.allSettled([
                 this.scanSteamGames(),
                 this.scanEpicGames(),
+                this.scanEaGames(),
                 this.fetchMyGames()
             ])
         },

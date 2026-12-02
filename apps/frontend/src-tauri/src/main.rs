@@ -2,12 +2,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod epic;
+mod ea;
 mod installation;
 mod launcher;
 mod steam;
 mod updater;
 
 use epic::{scan_epic_games, launch_epic_game, install_epic_game, uninstall_epic_game};
+use ea::scan_ea_games;
 use installation::{install_game, uninstall_game, is_game_installed, select_folder, list_drives};
 use launcher::launch_game;
 use steam::{
@@ -113,6 +115,7 @@ fn main() {
             launch_epic_game,
             install_epic_game,
             uninstall_epic_game,
+            scan_ea_games,
             check_for_update,
             download_and_install_update
         ])

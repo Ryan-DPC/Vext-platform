@@ -66,6 +66,7 @@ interface TauriAPI {
     steamInstallProgress: (appId: string) => Promise<{ state: string; progress: number; downloaded: number; total: number }>;
     openExternalUrl: (url: string) => Promise<string>;
     scanEpicGames: () => Promise<EpicGameItem[]>;
+    scanEaGames: () => Promise<any[]>;
     launchEpicGame: (appName: string) => Promise<string>;
     installEpicGame: (appName: string) => Promise<string>;
     uninstallEpicGame: (appName: string) => Promise<string>;
@@ -293,6 +294,16 @@ const tauriAPI: TauriAPI = {
             return `Opened ${url}`;
         }
         return (await invoke('open_external_url', { url })) as string;
+    },
+
+    scanEaGames: async () => {
+        if (!(window as any).__TAURI_INTERNALS__) return [];
+        try {
+            return await invoke('scan_ea_games');
+        } catch (e) {
+            console.error('[TauriAdapter] scanEaGames error:', e);
+            return [];
+        }
     },
 
     scanEpicGames: async () => {

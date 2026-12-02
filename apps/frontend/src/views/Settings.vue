@@ -2,6 +2,7 @@
 import { ref, reactive, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useUserStore } from '../stores/userStore'
+import { useGameStore } from '../stores/gameStore'
 import { useThemeStore } from '../stores/themeStore' // Import Theme Store
 import { useUpdaterStore } from '../stores/updaterStore'
 import axios from 'axios'
@@ -16,6 +17,7 @@ const logo = logoImage
 const appVersion = ref(pkg.version)
 getVersion().then(v => { appVersion.value = v }).catch(() => {})
 const userStore = useUserStore()
+const gameStore = useGameStore()
 const themeStore = useThemeStore()
 const updaterStore = useUpdaterStore()
 const { t, locale } = useI18n()
@@ -243,6 +245,70 @@ const unlinkSteamAccount = async () => {
         statusType.value = 'error'
     }
 }
+
+const isLinkingEpic = ref(false)
+const linkEpicAccount = async () => {
+    isLinkingEpic.value = true
+    try {
+        const res = await axios.post('/platforms/epic/link/start')
+        if (res.data?.mode === 'oauth' && res.data?.url) {
+            await tauriAPI.openExternalUrl(res.data.url)
+            statusMessage.value = 'Page Epic Games ouverte dans votre navigateur.'
+        } else {
+            await axios.post('/platforms/epic/link', { epic_id: 'local', epic_username: 'Epic Games (Local)' })
+            await userStore.fetchProfile()
+            await gameStore.scanEpicGames()
+            statusMessage.value = 'Compte Epic Games connecté (scan local actif).'
+        }
+        statusType.value = 'success'
+    } catch (error: any) {
+        statusMessage.value = error.response?.data?.message || 'Impossible de connecter Epic Games.'
+        statusType.value = 'error'
+    } finally {
+        isLinkingEpic.value = false
+    }
+}
+
+const unlinkEpicAccount = async () => {
+    try {
+        await axios.delete('/platforms/epic/link')
+        await userStore.fetchProfile()
+        statusMessage.value = 'Compte Epic Games délié.'
+        statusType.value = 'info'
+    } catch (error: any) {
+        statusMessage.value = error.response?.data?.message || 'Impossible de délier Epic Games.'
+        statusType.value = 'error'
+    }
+}
+
+const isLinkingEa = ref(false)
+const linkEaAccount = async () => {
+    isLinkingEa.value = true
+    try {
+        await axios.post('/platforms/ea/link', { ea_id: 'local', ea_username: 'EA App (Local)' })
+        await userStore.fetchProfile()
+        await gameStore.scanEaGames()
+        statusMessage.value = 'Compte EA App connecté (scan local actif).'
+        statusType.value = 'success'
+    } catch (error: any) {
+        statusMessage.value = error.response?.data?.message || 'Impossible de connecter EA App.'
+        statusType.value = 'error'
+    } finally {
+        isLinkingEa.value = false
+    }
+}
+
+const unlinkEaAccount = async () => {
+    try {
+        await axios.delete('/platforms/ea/link')
+        await userStore.fetchProfile()
+        statusMessage.value = 'Compte EA App délié.'
+        statusType.value = 'info'
+    } catch (error: any) {
+        statusMessage.value = error.response?.data?.message || 'Impossible de délier EA App.'
+        statusType.value = 'error'
+    }
+}
 </script>
 
 <template>
@@ -315,6 +381,48 @@ const unlinkSteamAccount = async () => {
                     </button>
                     <button v-else type="button" class="btn-check-updates" @click="linkSteamAccount" :disabled="isLinkingSteam">
                         <i class="fab fa-steam"></i> {{ isLinkingSteam ? 'Connexion...' : 'Se connecter avec Steam' }}
+                    </button>
+                </div>
+            </div>
+
+            <div class="section-label">Compte Epic Games (OAuth + Scan local)</div>
+            <div class="toggle-item" style="margin-bottom: 12px;">
+                <div class="toggle-info">
+                    <span class="toggle-label">
+                        <i class="fas fa-bolt" style="color:#a78bfa; margin-right:6px;"></i>
+                        {{ userStore.user?.epic_id ? (userStore.user?.epic_username || 'Compte Epic Games lié') : 'Aucun compte Epic Games lié' }}
+                    </span>
+                    <span class="toggle-desc">
+                        {{ userStore.user?.epic_id ? 'Synchronisé avec votre bibliothèque Epic Games Launcher.' : 'Connectez Epic Games pour synchroniser vos jeux installés.' }}
+                    </span>
+                </div>
+                <div>
+                    <button v-if="userStore.user?.epic_id" type="button" class="remove-btn" @click="unlinkEpicAccount">
+                        Délier
+                    </button>
+                    <button v-else type="button" class="btn-check-updates" @click="linkEpicAccount" :disabled="isLinkingEpic">
+                        <i class="fas fa-bolt"></i> {{ isLinkingEpic ? 'Connexion...' : 'Se connecter avec Epic Games' }}
+                    </button>
+                </div>
+            </div>
+
+            <div class="section-label">Compte EA App (Scan local)</div>
+            <div class="toggle-item" style="margin-bottom: 12px;">
+                <div class="toggle-info">
+                    <span class="toggle-label">
+                        <i class="fas fa-gamepad" style="color:#ff4747; margin-right:6px;"></i>
+                        {{ userStore.user?.ea_id ? (userStore.user?.ea_username || 'Compte EA App lié') : 'Aucun compte EA App lié' }}
+                    </span>
+                    <span class="toggle-desc">
+                        {{ userStore.user?.ea_id ? 'Synchronisé avec vos jeux EA App / Origin locaux.' : 'Connectez EA App pour détecter automatiquement vos jeux EA.' }}
+                    </span>
+                </div>
+                <div>
+                    <button v-if="userStore.user?.ea_id" type="button" class="remove-btn" @click="unlinkEaAccount">
+                        Délier
+                    </button>
+                    <button v-else type="button" class="btn-check-updates" @click="linkEaAccount" :disabled="isLinkingEa">
+                        <i class="fas fa-gamepad"></i> {{ isLinkingEa ? 'Connexion...' : 'Connecter EA App' }}
                     </button>
                 </div>
             </div>
