@@ -24,6 +24,19 @@ const downloadStore = useDownloadStore()
 const showAddGameModal = ref(false)
 const newGameKey = ref('')
 const newGameName = ref('')
+const redeemPlatform = ref<'auto' | 'vext' | 'steam' | 'epic' | 'ea'>('auto')
+
+const detectKeyPlatform = (raw: string): 'vext' | 'steam' | 'epic' | 'ea' => {
+  const k = raw.trim().toUpperCase()
+  if (/^[A-Z0-9]{5}-[A-Z0-9]{5}-[A-Z0-9]{5}$/.test(k)) return 'steam'
+  if (/^[A-Z0-9]{5}-[A-Z0-9]{5}-[A-Z0-9]{5}-[A-Z0-9]{5}$/.test(k)) return 'epic'
+  if (/^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(k)) return 'ea'
+  return 'vext'
+}
+
+const resolvedRedeemPlatform = computed(() =>
+  redeemPlatform.value === 'auto' ? detectKeyPlatform(newGameKey.value) : redeemPlatform.value
+)
 const pathSelector = ref<InstanceType<typeof InstallPathSelector> | null>(null)
 const searchQuery = ref('')
 const showAllGames = ref(false) // false = sections Installés / Non installés, true = liste unique
@@ -252,10 +265,54 @@ const filteredFriends = computed(() => {
 })
 
 // Actions
+const openRedeemUrl = async (url: string) => {
+  if ((window as any).__TAURI__ || (window as any).__TAURI_INTERNALS__) {
+    await tauriAPI.openExternalUrl(url)
+  } else {
+    window.open(url, '_blank', 'noopener')
+  }
+}
+
 const handleAddGame = async () => {
+  const cleanKey = newGameKey.value.trim()
+  if (!cleanKey) return
+  const platform = resolvedRedeemPlatform.value
+
+  if (platform !== 'vext') {
+    try { await navigator.clipboard?.writeText(cleanKey) } catch {}
+    if (platform === 'steam') {
+      await openRedeemUrl(`https://store.steampowered.com/account/registerkey?key=${encodeURIComponent(cleanKey)}`)
+      alertStore.showAlert({
+        title: 'Activation Steam',
+        message: 'Page Steam ouverte avec votre clé pré-remplie. Validez sur Steam pour l’ajouter à votre bibliothèque.',
+        type: 'success'
+      })
+      setTimeout(() => gameStore.scanSteamGames(true), 8000)
+    } else if (platform === 'epic') {
+      await openRedeemUrl(`https://store.epicgames.com/redeem?code=${encodeURIComponent(cleanKey)}`)
+      alertStore.showAlert({
+        title: 'Activation Epic Games',
+        message: 'Page Epic Games ouverte avec votre code pré-rempli.',
+        type: 'success'
+      })
+    } else if (platform === 'ea') {
+      await openRedeemUrl('https://www.ea.com/redeem')
+      alertStore.showAlert({
+        title: 'Activation EA App',
+        message: 'Clé copiée dans le presse-papiers ! Collez-la sur la page EA qui vient de s’ouvrir.',
+        type: 'success'
+      })
+    }
+    showAddGameModal.value = false
+    newGameKey.value = ''
+    newGameName.value = ''
+    redeemPlatform.value = 'auto'
+    return
+  }
+
   try {
     const response = await axios.post('/game-ownership/redeem-key', {
-        key: newGameKey.value,
+        key: cleanKey,
         gameName: newGameName.value
     })
     
@@ -869,9 +926,18 @@ const handleAddFriendFromGroup = async (username: string) => {
     <div v-if="showAddGameModal" class="modal-overlay" @click.self="showAddGameModal = false">
       <div class="modal-glass">
         <h3>Redeem Game Key</h3>
-        <input v-model="newGameKey" placeholder="XXXX-XXXX-XXXX" class="glass-input">
-        <input v-model="newGameName" placeholder="Game Name (Optional)" class="glass-input">
-        <button @click="handleAddGame" class="btn-neon full-width">Redeem</button>
+        <select v-model="redeemPlatform" class="glass-input">
+          <option value="auto">Plateforme : Auto ({{ resolvedRedeemPlatform.toUpperCase() }})</option>
+          <option value="vext">VEXT</option>
+          <option value="steam">Steam</option>
+          <option value="epic">Epic Games</option>
+          <option value="ea">EA App</option>
+        </select>
+        <input v-model="newGameKey" placeholder="XXXX-XXXX-XXXX ou XXXXX-XXXXX-XXXXX" class="glass-input">
+        <input v-if="resolvedRedeemPlatform === 'vext'" v-model="newGameName" placeholder="Game Name (Optional)" class="glass-input">
+        <button @click="handleAddGame" class="btn-neon full-width">
+          {{ resolvedRedeemPlatform === 'vext' ? 'Redeem' : `Activer sur ${resolvedRedeemPlatform.toUpperCase()}` }}
+        </button>
       </div>
     </div>
 
