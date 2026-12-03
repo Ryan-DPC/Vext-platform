@@ -43,6 +43,7 @@ const gridRef = ref<HTMLElement | null>(null)
 
 const isSearching = computed(() => props.query.trim().length >= 2)
 const ownedIds = computed(() => new Set(gameStore.steamGames.map((g: any) => String(g.app_id))))
+const ownedVextIds = computed(() => new Set((gameStore.myGames || []).map((g: any) => String(g._id || g.id || g.folder_name))))
 
 // --- Conversion des sources vers une carte commune -------------------------------------------------
 function fromSteam(a: any): Card {
@@ -220,9 +221,14 @@ async function onImgError(e: Event, c: Card) {
               <template v-else>{{ c.price || 'Voir sur Steam' }}</template>
             </span>
 
-            <button v-if="c.source === 'vext'" class="dg-btn" @click.stop="open(c)">
-              <i class="fas fa-shopping-cart"></i> {{ c.isFree ? 'Obtenir' : 'Acheter' }}
-            </button>
+            <template v-if="c.source === 'vext'">
+              <button v-if="ownedVextIds.has(String(c.vextId))" class="dg-btn owned" @click.stop="open(c)">
+                <i class="fas fa-check"></i> Possédé
+              </button>
+              <button v-else class="dg-btn" @click.stop="open(c)">
+                <i class="fas fa-shopping-cart"></i> {{ c.isFree ? 'Obtenir' : 'Acheter' }}
+              </button>
+            </template>
             <template v-else>
               <button v-if="ownedIds.has(String(c.appid))" class="dg-btn owned" disabled><i class="fas fa-check"></i> Possédé</button>
               <button v-else-if="purchase.isPending(c.appid!)" class="dg-btn pending" disabled><i class="fas fa-spinner fa-spin"></i> En attente</button>
@@ -274,17 +280,17 @@ async function onImgError(e: Event, c: Card) {
 .discover-grid { margin: 10px 0 50px; }
 .dg-msg { color: #aaa; padding: 12px 0; text-align: center; }
 .dg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px; }
-.dg-card { background: rgba(20,14,30,0.7); border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; transition: transform 0.15s, border-color 0.15s; }
+.dg-card { background: rgba(20,14,30,0.7); border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; height: 100%; transition: transform 0.15s, border-color 0.15s; }
 .dg-card:hover { transform: translateY(-2px); border-color: rgba(255,126,179,0.45); }
 .dg-card.clickable { cursor: pointer; }
-.dg-img { position: relative; aspect-ratio: 460 / 215; background: #100b17; }
-.dg-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.dg-img { position: relative; width: 100%; aspect-ratio: 460 / 215; overflow: hidden; flex-shrink: 0; background: #100b17; }
+.dg-img img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
 .dg-badge { position: absolute; top: 8px; left: 8px; background: linear-gradient(135deg, #ff7eb3, #b44cff); color: #fff; font-weight: 800; font-size: 0.7rem; letter-spacing: 1px; padding: 2px 8px; border-radius: 6px; }
 .dg-discount { position: absolute; top: 8px; right: 8px; background: #4c6b22; color: #a4d007; font-weight: 700; padding: 2px 8px; border-radius: 6px; font-size: 0.85rem; }
-.dg-info { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 6px; }
+.dg-info { flex: 1; padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 6px; }
 .dg-info h4 { margin: 0; font-size: 0.95rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dg-rating { font-size: 0.78rem; color: #8fd18f; }
-.dg-bottom { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.dg-bottom { margin-top: auto; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .dg-price { font-weight: 700; display: flex; flex-direction: column; font-size: 0.9rem; }
 .dg-price s { color: #888; font-weight: 400; font-size: 0.75rem; }
 .dg-btn { background: linear-gradient(135deg, #1b9fff, #1a5fd8); border: none; color: #fff; padding: 6px 12px; border-radius: 8px; cursor: pointer; font-weight: 600; white-space: nowrap; }

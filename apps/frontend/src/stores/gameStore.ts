@@ -184,7 +184,21 @@ export const useGameStore = defineStore('game', {
             this.isLoading = true
             try {
                 const response = await axios.get('/library/my-games')
-                this.myGames = response.data || []
+                const list: any[] = response.data || []
+                const installPath = localStorage.getItem('vextInstallPath') || localStorage.getItem('etherInstallPath')
+                if (installPath && ((window as any).__TAURI__ || (window as any).__TAURI_INTERNALS__)) {
+                    await Promise.all(
+                        list.map(async (g: any) => {
+                            const folder = g.folder_name || g.slug || String(g._id || '')
+                            if (!folder) return
+                            try {
+                                const exists = await tauriAPI.checkGameInstalled(installPath, folder)
+                                if (exists) g.installed = true
+                            } catch {}
+                        })
+                    )
+                }
+                this.myGames = list
             } catch (error) {
                 console.error('Failed to fetch my games:', error)
             } finally {
