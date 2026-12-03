@@ -30,6 +30,7 @@ export const useGameStore = defineStore('game', {
                 hero_url: sg.hero_url,
                 fallback_logo_url: sg.fallback_logo_url,
                 installed: sg.installed ?? false,
+                update_available: !!sg.update_available,
                 platform: 'steam',
                 app_id: sg.app_id,
                 folder_name: sg.folder_name,

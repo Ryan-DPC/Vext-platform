@@ -18,6 +18,8 @@ pub struct SteamGame {
     pub launch_url: String,
     pub installed: bool,
     pub genre: String,
+    #[serde(default)]
+    pub update_available: bool,
 }
 
 /// Identifie le chemin d'installation de Steam sur la machine (Registre Windows + chemins standards)
@@ -105,6 +107,7 @@ fn parse_acf_file(acf_path: &Path, library_root: &Path) -> Option<SteamGame> {
     let mut appid = String::new();
     let mut name = String::new();
     let mut installdir = String::new();
+    let mut state_flags: u64 = 0;
 
     for line in content.lines() {
         let trimmed = line.trim();
@@ -122,6 +125,11 @@ fn parse_acf_file(acf_path: &Path, library_root: &Path) -> Option<SteamGame> {
             let parts: Vec<&str> = trimmed.split('"').collect();
             if parts.len() >= 4 {
                 installdir = parts[3].to_string();
+            }
+        } else if trimmed.starts_with("\"StateFlags\"") {
+            let parts: Vec<&str> = trimmed.split('"').collect();
+            if parts.len() >= 4 {
+                state_flags = parts[3].parse::<u64>().unwrap_or(0);
             }
         }
     }
@@ -165,6 +173,7 @@ fn parse_acf_file(acf_path: &Path, library_root: &Path) -> Option<SteamGame> {
         launch_url,
         installed: true,
         genre: "Steam".to_string(),
+        update_available: (state_flags & (2 | 256 | 512 | 1024)) != 0,
     })
 }
 
@@ -365,6 +374,7 @@ pub fn scan_steam_games() -> Result<Vec<SteamGame>, String> {
             launch_url,
             installed: false,
             genre: "Steam".to_string(),
+            update_available: false,
         });
     }
 
@@ -482,10 +492,10 @@ fn silent_install(app_id: &str, name: Option<String>) -> Result<String, String> 
 
     let root = find_steam_root().ok_or("Steam est introuvable sur cet ordinateur")?;
     let libraries = get_steam_libraries(&root);
-    // Déjà présent (installé ou en attente) : Steam sait le gérer lui-même
-    if libraries.iter().any(|l| l.join("steamapps").join(format!("appmanifest_{}.acf", app_id)).exists()) {
-        return launch_steam_protocol(&format!("steam://install/{}", app_id));
-    }
+    let existing_acf = libraries
+        .iter()
+        .map(|l| l.join("steamapps").join(format!("appmanifest_{}.acf", app_id)))
+        .find(|p| p.exists());
 
     let installdir: String = name.unwrap_or_default().chars()
         .filter(|c| !r#"<>:"/\|?*"#.contains(*c))
@@ -521,11 +531,30 @@ fn silent_install(app_id: &str, name: Option<String>) -> Result<String, String> 
         if is_running() { return Err("Steam ne s'est pas fermé à temps".to_string()); }
     }
 
-    // 2. Écriture du manifest dans la bibliothèque Steam avec le plus d'espace libre (ex: D:\SteamLibrary)
-    let target_lib = pick_best_steam_library(&libraries, &root);
-    let apps_dir = target_lib.join("steamapps");
-    fs::create_dir_all(&apps_dir).map_err(|e| e.to_string())?;
-    fs::write(apps_dir.join(format!("appmanifest_{}.acf", app_id)), acf).map_err(|e| e.to_string())?;
+    // 2. Écriture ou mise à jour du manifest (StateFlags 1026 = mise à jour / téléchargement en attente)
+    if let Some(acf_path) = existing_acf {
+        let raw = fs::read_to_string(&acf_path).map_err(|e| e.to_string())?;
+        let patched = if raw.contains("\"StateFlags\"") {
+            raw.lines()
+                .map(|line| {
+                    if line.trim_start().starts_with("\"StateFlags\"") {
+                        "\t\"StateFlags\"\t\t\"1026\"".to_string()
+                    } else {
+                        line.to_string()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        } else {
+            raw
+        };
+        fs::write(&acf_path, patched).map_err(|e| e.to_string())?;
+    } else {
+        let target_lib = pick_best_steam_library(&libraries, &root);
+        let apps_dir = target_lib.join("steamapps");
+        fs::create_dir_all(&apps_dir).map_err(|e| e.to_string())?;
+        fs::write(apps_dir.join(format!("appmanifest_{}.acf", app_id)), acf).map_err(|e| e.to_string())?;
+    }
 
     // 3. Redémarrage de Steam : il reprend le téléchargement en attente
     Command::new(&steam_exe).arg("-silent").current_dir(&root).creation_flags(CREATE_NO_WINDOW).spawn()
@@ -1092,6 +1121,7 @@ pub fn fetch_steam_owned_games(steam_id: String, api_key: String) -> Result<Vec<
                 launch_url: format!("steam://run/{}", g.appid),
                 installed: false, // sera mis à jour par le scan local
                 genre: "Steam".to_string(),
+                update_available: false,
             }
         })
         .collect();

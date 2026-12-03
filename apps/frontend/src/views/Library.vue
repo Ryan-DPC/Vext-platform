@@ -762,6 +762,7 @@ const handleAddFriendFromGroup = async (username: string) => {
                                     <small v-else>{{ installProgress.type === 'extract' ? 'Extraction…' : (installProgress.speed || 'Téléchargement…') }}</small>
                                 </div>
                                 <template v-else-if="game.installed">
+                                    <button v-if="game.platform === 'steam' && game.update_available" @click.stop="installSteamGame(game)" class="btn-grid-update" title="Mettre à jour sur Steam"><i class="fas fa-sync-alt"></i></button>
                                     <button @click="launchGame(game)" class="btn-grid-play" :title="game.platform === 'steam' ? 'Play on Steam' : game.platform === 'epic' ? 'Play on Epic Games' : 'Play'"><i class="fas fa-play"></i></button>
                                     <button v-if="game.platform === 'steam'" @click.stop="uninstallSteamGame(game)" class="btn-grid-uninstall" title="Désinstaller de Steam"><i class="fas fa-trash-alt"></i></button>
                                     <button v-else-if="game.platform === 'epic'" @click.stop="uninstallEpicGame(game)" class="btn-grid-uninstall" title="Désinstaller d'Epic Games"><i class="fas fa-trash-alt"></i></button>
@@ -781,6 +782,7 @@ const handleAddFriendFromGroup = async (username: string) => {
                                 <span v-else-if="game.platform === 'epic'" class="badge-epic"><i class="fas fa-bolt"></i> EPIC</span>
                                 <span v-if="game.installed" class="badge-installed">INSTALLED</span>
                                 <span v-else class="badge-not-installed">NOT INSTALLED</span>
+                                <span v-if="game.update_available" class="badge-update"><i class="fas fa-arrow-up"></i> UPDATE</span>
                                 <span v-if="game.genre && game.genre !== 'Steam Game' && game.genre !== 'Epic Game'" class="badge-genre">{{ game.genre }}</span>
                             </div>
                         </div>
