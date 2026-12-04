@@ -775,8 +775,9 @@ const handleAddFriendFromGroup = async (username: string) => {
                                     <span>{{ launchState.status === 'launching' ? 'Lancement…' : launchState.status === 'running' ? 'En cours' : 'Échec du lancement' }}</span>
                                 </div>
                                 <template v-else-if="game.installed">
-                                    <button v-if="game.platform === 'steam' && game.update_available" @click.stop="installSteamGame(game)" class="btn-grid-update" title="Mettre à jour sur Steam"><i class="fas fa-sync-alt"></i></button>
-                                    <button @click="launchGame(game)" class="btn-grid-play" :title="game.platform === 'steam' ? 'Play on Steam' : game.platform === 'epic' ? 'Play on Epic Games' : 'Play'"><i class="fas fa-play"></i></button>
+                                    <!-- Mise à jour requise : le bouton Mettre à jour remplace Play (on ne peut pas jouer sans la faire) -->
+                                    <button v-if="game.platform === 'steam' && game.update_available" @click.stop="installSteamGame(game)" class="btn-grid-play btn-grid-update" title="Mettre à jour"><i class="fas fa-sync-alt"></i></button>
+                                    <button v-else @click="launchGame(game)" class="btn-grid-play" :title="game.platform === 'steam' ? 'Play on Steam' : game.platform === 'epic' ? 'Play on Epic Games' : 'Play'"><i class="fas fa-play"></i></button>
                                     <button v-if="game.platform === 'steam'" @click.stop="uninstallSteamGame(game)" class="btn-grid-uninstall" title="Désinstaller de Steam"><i class="fas fa-trash-alt"></i></button>
                                     <button v-else-if="game.platform === 'epic'" @click.stop="uninstallEpicGame(game)" class="btn-grid-uninstall" title="Désinstaller d'Epic Games"><i class="fas fa-trash-alt"></i></button>
                                     <button v-else @click.stop="uninstallVextGame(game)" class="btn-grid-uninstall" title="Désinstaller de VEXT"><i class="fas fa-trash-alt"></i></button>
@@ -1204,6 +1205,9 @@ const handleAddFriendFromGroup = async (username: string) => {
     display: inline-block;
 }
 .btn-grid-play i { margin-left: 2px; }
+.btn-grid-play.btn-grid-update { background: #f5a623; box-shadow: 0 0 15px rgba(245, 166, 35, 0.55); }
+.btn-grid-play.btn-grid-update:hover { box-shadow: 0 0 20px rgba(245, 166, 35, 0.85); }
+.btn-grid-play.btn-grid-update i { margin-left: 0; }
 .btn-grid-install { background: #7afcff; color: #120c18; box-shadow: 0 0 15px rgba(122, 252, 255, 0.5); }
 .btn-grid-install:hover { transform: scale(1.08); box-shadow: 0 0 20px rgba(122, 252, 255, 0.8); }
 

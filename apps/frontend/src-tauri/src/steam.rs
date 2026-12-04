@@ -556,6 +556,17 @@ fn silent_install(app_id: &str, name: Option<String>) -> Result<String, String> 
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x08000000;
 
+    // Téléchargement déjà en cours dans Steam : on ne redémarre pas Steam (ça l'interromprait)
+    if let Ok(out) = Command::new("reg")
+        .args(["query", &format!(r"HKCU\Software\Valve\Steam\Apps\{}", app_id), "/v", "Updating"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    {
+        if String::from_utf8_lossy(&out.stdout).contains("0x1") {
+            return Ok("Téléchargement déjà en cours dans Steam".to_string());
+        }
+    }
+
     let root = find_steam_root().ok_or("Steam est introuvable sur cet ordinateur")?;
     let libraries = get_steam_libraries(&root);
     let existing_acf = libraries
@@ -628,6 +639,45 @@ fn silent_install(app_id: &str, _name: Option<String>) -> Result<String, String>
     launch_steam_protocol(&format!("steam://install/{}", app_id))
 }
 
+/// Octets réellement écrits sur le disque (fichiers « sparse » préalloués par Steam) et taille logique d'un dossier.
+/// Steam ne met à jour BytesDownloaded dans le manifest qu'en fin de téléchargement : la place réellement occupée
+/// par steamapps/downloading/<appid> donne, elle, une progression en direct.
+#[cfg(target_os = "windows")]
+fn dir_disk_usage(dir: &Path) -> (u64, u64) {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCompressedFileSizeW(name: *const u16, high: *mut u32) -> u32;
+    }
+    let mut allocated: u64 = 0;
+    let mut logical: u64 = 0;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&d) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            logical += meta.len();
+            let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+            let mut high: u32 = 0;
+            let low = unsafe { GetCompressedFileSizeW(wide.as_ptr(), &mut high) };
+            if low != u32::MAX || high != 0 {
+                allocated += ((high as u64) << 32) | low as u64;
+            }
+        }
+    }
+    (allocated.min(logical), logical)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn dir_disk_usage(_dir: &Path) -> (u64, u64) {
+    (0, 0)
+}
+
 /// Progression d'un téléchargement Steam, lue dans appmanifest_<appid>.acf (écrit par Steam pendant le téléchargement)
 #[derive(Serialize)]
 pub struct SteamInstallProgress {
@@ -673,7 +723,21 @@ pub fn steam_install_progress(app_id: String) -> Result<SteamInstallProgress, St
     } else {
         (0, 0)
     };
-    let progress = if total > 0 { (done * 100 / total).min(99) } else { 0 };
+    let mut progress = if total > 0 { (done * 100 / total).min(99) } else { 0 };
+    let (mut done, mut total) = (done, total);
+
+    // Progression en direct : données réellement écrites dans steamapps/downloading/<appid>
+    if let Some(lib) = acf.parent() {
+        let (written, size) = dir_disk_usage(&lib.join("downloading").join(&app_id));
+        if size > 0 {
+            let live = (written * 100 / size).min(99);
+            if live > progress {
+                progress = live;
+                done = written;
+                total = size;
+            }
+        }
+    }
     Ok(SteamInstallProgress { state: "downloading".into(), progress, downloaded: done, total })
 }
 
