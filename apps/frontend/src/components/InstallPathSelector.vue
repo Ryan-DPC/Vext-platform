@@ -117,10 +117,21 @@ const loadDrives = async () => {
   }
 }
 
-const show = (): Promise<string | null> => {
+// allowed : limiter le choix aux disques de bibliothèque déjà configurés (choix du disque à chaque installation)
+const allowedPaths = ref<string[] | null>(null)
+const normPath = (p: string) => p.trim().replace(/[\\/]+$/, '').toUpperCase()
+
+const show = (allowed?: string[], preselect?: string): Promise<string | null> => {
   selectedPath.value = ''
+  allowedPaths.value = allowed && allowed.length ? allowed : null
   isVisible.value = true
-  void loadDrives()
+  void loadDrives().then(() => {
+    if (allowedPaths.value) {
+      drives.value = drives.value.filter(d => allowedPaths.value!.some(a => normPath(a) === normPath(d.path)))
+      const pre = drives.value.find(d => preselect && normPath(d.path) === normPath(preselect)) ?? drives.value[0]
+      if (pre) selectedPath.value = pre.path
+    }
+  })
 
   return new Promise((resolve) => {
     resolveCallback.value = resolve

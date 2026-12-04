@@ -10,6 +10,7 @@ import { useDownloadStore } from '../stores/downloadStore'
 import { statsService } from '../services/stats.service'
 import axios from 'axios'
 import InstallPathSelector from '../components/InstallPathSelector.vue'
+import { getLibraries, getDefaultLibrary, addLibrary } from '../utils/vextLibraries'
 import UserAutocomplete from '../components/UserAutocomplete.vue'
 import defaultGameImg from '@/assets/images/default-game.svg'
 import tauriAPI from '../tauri-adapter';
@@ -364,13 +365,8 @@ const installGame = async (game: any) => {
       return
     }
 
-    let installPath = localStorage.getItem('vextInstallPath') || localStorage.getItem('etherInstallPath')
-    if (!installPath) {
-      const selectedPath = await pathSelector.value?.show()
-      installPath = selectedPath || null
-      if (!installPath) return
-      localStorage.setItem('vextInstallPath', installPath)
-    }
+    const installPath = await chooseLibrary()
+    if (!installPath) return
 
     const gameId = game._id || game.folder_name
     // Adresse de téléchargement à jour (build hébergé sur le VPS), sinon celle de la fiche
@@ -402,11 +398,26 @@ const installGame = async (game: any) => {
 
 const installStatusText = ref('')
 
+/** Disque d'installation : le seul configuré, sinon choix parmi les disques de bibliothèque (comme Steam). */
+const chooseLibrary = async (): Promise<string | null> => {
+  const libs = getLibraries()
+  if (libs.length === 1) return libs[0] ?? null
+  const picked = libs.length > 1
+    ? await pathSelector.value?.show(libs, getDefaultLibrary())
+    : await pathSelector.value?.show()
+  if (picked && libs.length === 0) addLibrary(picked, true)
+  return picked || null
+}
+
 const installSteamGame = async (game: any) => {
   if (!game?.app_id) return
   const key = String(game._id || game.folder_name)
   const name = game.game_name || game.name
+  // Mise à jour d'un jeu déjà installé : il reste sur son disque ; nouvelle installation : choix du disque
+  const installPath = game.installed ? getDefaultLibrary() : await chooseLibrary()
+  if (!game.installed && !installPath) return
   downloadStore.enqueue({
+    installPath: installPath || undefined,
     id: key,
     name,
     platform: 'steam',

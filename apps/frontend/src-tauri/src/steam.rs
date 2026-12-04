@@ -470,11 +470,11 @@ pub fn steam_running_app() -> u32 {
 /// Méthode : on écrit appmanifest_<appid>.acf (état « mise à jour requise ») puis on redémarre Steam,
 /// qui trouve le jeu en attente et le télécharge tout seul. Si le jeu est déjà connu de Steam, on garde steam://install.
 #[tauri::command]
-pub async fn install_steam_game(app_id: String, name: Option<String>) -> Result<String, String> {
+pub async fn install_steam_game(app_id: String, name: Option<String>, target_drive: Option<String>) -> Result<String, String> {
     if app_id.is_empty() || !app_id.chars().all(|c| c.is_ascii_digit()) {
         return Err("Identifiant Steam invalide".to_string());
     }
-    tauri::async_runtime::spawn_blocking(move || silent_install(&app_id, name))
+    tauri::async_runtime::spawn_blocking(move || silent_install(&app_id, name, target_drive))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -528,6 +528,53 @@ fn pick_best_steam_library(libraries: &[PathBuf], fallback: &Path) -> PathBuf {
         .unwrap_or_else(|| fallback.to_path_buf())
 }
 
+/// Bibliothèque Steam sur le disque demandé (ex. "D:\\").
+/// S'il n'y en a pas encore, on la crée comme Steam le fait (<disque>\SteamLibrary) et on l'enregistre
+/// dans libraryfolders.vdf. À appeler uniquement quand Steam est fermé (il réécrit ce fichier en quittant).
+fn steam_library_on_drive(root: &Path, libraries: &[PathBuf], drive: &str) -> Result<PathBuf, String> {
+    let letter = drive.trim().chars().next().filter(|c| c.is_ascii_alphabetic())
+        .ok_or("Disque invalide")?.to_ascii_uppercase();
+    let prefix = format!("{}:", letter);
+    if let Some(lib) = libraries.iter().find(|l| l.to_string_lossy().to_uppercase().starts_with(&prefix)) {
+        return Ok(lib.clone());
+    }
+
+    let lib = PathBuf::from(format!("{}:\\SteamLibrary", letter));
+    fs::create_dir_all(lib.join("steamapps")).map_err(|e| format!("Création de {} impossible : {}", lib.display(), e))?;
+    let contentid = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64 & 0x7fff_ffff_ffff_ffff).unwrap_or(1);
+    let escaped = |p: &Path| p.to_string_lossy().replace('\\', "\\\\");
+    let marker = lib.join("libraryfolder.vdf");
+    if !marker.exists() {
+        let content = format!(
+            "\"libraryfolder\"\n{{\n\t\"contentid\"\t\t\"{}\"\n\t\"label\"\t\t\"\"\n\t\"launcher\"\t\t\"{}\"\n}}\n",
+            contentid, escaped(&root.join("steam.exe"))
+        );
+        fs::write(&marker, content).map_err(|e| e.to_string())?;
+    }
+
+    // Enregistrement dans les deux copies de libraryfolders.vdf (config/ fait foi, steamapps/ est un miroir)
+    for vdf in [root.join("config").join("libraryfolders.vdf"), root.join("steamapps").join("libraryfolders.vdf")] {
+        let Ok(raw) = fs::read_to_string(&vdf) else { continue };
+        if raw.to_lowercase().contains(&escaped(&lib).to_lowercase()) { continue; }
+        let next = raw.lines()
+            .filter_map(|l| {
+                let t = l.trim_end();
+                if t.starts_with('\t') && !t.starts_with("\t\t") { t.trim().trim_matches('"').parse::<u32>().ok() } else { None }
+            })
+            .max().map(|n| n + 1).unwrap_or(0);
+        let entry = format!(
+            "\t\"{}\"\n\t{{\n\t\t\"path\"\t\t\"{}\"\n\t\t\"label\"\t\t\"\"\n\t\t\"contentid\"\t\t\"{}\"\n\t\t\"totalsize\"\t\t\"0\"\n\t\t\"update_clean_bytes_tally\"\t\t\"0\"\n\t\t\"time_last_update_verified\"\t\t\"0\"\n\t\t\"apps\"\n\t\t{{\n\t\t}}\n\t}}\n",
+            next, escaped(&lib), contentid
+        );
+        let normalized = raw.replace("\r\n", "\n");
+        let Some(end) = normalized.rfind('}') else { continue };
+        let updated = format!("{}{}{}", &normalized[..end], entry, &normalized[end..]);
+        fs::write(&vdf, updated).map_err(|e| e.to_string())?;
+    }
+    Ok(lib)
+}
+
 /// Remplace la valeur d'une clé de premier niveau d'un appmanifest (.acf), ou l'ajoute avant la dernière accolade.
 fn set_acf_key(raw: &str, key: &str, value: &str) -> String {
     let needle = format!("\"{}\"", key);
@@ -551,7 +598,7 @@ fn set_acf_key(raw: &str, key: &str, value: &str) -> String {
 }
 
 #[cfg(target_os = "windows")]
-fn silent_install(app_id: &str, name: Option<String>) -> Result<String, String> {
+fn silent_install(app_id: &str, name: Option<String>, target_drive: Option<String>) -> Result<String, String> {
     use std::process::Command;
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -616,13 +663,17 @@ fn silent_install(app_id: &str, name: Option<String>) -> Result<String, String> 
         let mut out = raw;
         out = set_acf_key(&out, "StateFlags", "1026");
         out = set_acf_key(&out, "AutoUpdateBehavior", "2");
+        out = set_acf_key(&out, "UpdateResult", "0"); // efface une ancienne erreur (ex. disque plein)
         set_acf_key(&out, "ScheduledAutoUpdate", "0")
     };
     if let Some(acf_path) = existing_acf {
         let raw = fs::read_to_string(&acf_path).map_err(|e| e.to_string())?;
         fs::write(&acf_path, patch(raw)).map_err(|e| e.to_string())?;
     } else {
-        let target_lib = pick_best_steam_library(&libraries, &root);
+        // Nouveau jeu : sur le disque choisi dans Vext (bibliothèque Steam créée si besoin), sinon celui qui a le plus de place
+        let target_lib = target_drive.as_deref()
+            .and_then(|d| steam_library_on_drive(&root, &libraries, d).ok())
+            .unwrap_or_else(|| pick_best_steam_library(&libraries, &root));
         let apps_dir = target_lib.join("steamapps");
         fs::create_dir_all(&apps_dir).map_err(|e| e.to_string())?;
         fs::write(apps_dir.join(format!("appmanifest_{}.acf", app_id)), patch(acf)).map_err(|e| e.to_string())?;
@@ -635,7 +686,7 @@ fn silent_install(app_id: &str, name: Option<String>) -> Result<String, String> 
 }
 
 #[cfg(not(target_os = "windows"))]
-fn silent_install(app_id: &str, _name: Option<String>) -> Result<String, String> {
+fn silent_install(app_id: &str, _name: Option<String>, _target_drive: Option<String>) -> Result<String, String> {
     launch_steam_protocol(&format!("steam://install/{}", app_id))
 }
 
@@ -681,7 +732,8 @@ fn dir_disk_usage(_dir: &Path) -> (u64, u64) {
 /// Progression d'un téléchargement Steam, lue dans appmanifest_<appid>.acf (écrit par Steam pendant le téléchargement)
 #[derive(Serialize)]
 pub struct SteamInstallProgress {
-    pub state: String, // "missing" | "downloading" | "installed"
+    pub state: String, // "missing" | "downloading" | "installed" | "error"
+    pub message: String,
     pub progress: u64,
     pub downloaded: u64,
     pub total: u64,
@@ -698,7 +750,7 @@ pub fn steam_install_progress(app_id: String) -> Result<SteamInstallProgress, St
         .map(|l| l.join("steamapps").join(&file))
         .find(|p| p.exists());
     let Some(acf) = acf else {
-        return Ok(SteamInstallProgress { state: "missing".into(), progress: 0, downloaded: 0, total: 0 });
+        return Ok(SteamInstallProgress { state: "missing".into(), message: String::new(), progress: 0, downloaded: 0, total: 0 });
     };
     let content = fs::read_to_string(&acf).unwrap_or_default();
     let read = |key: &str| -> u64 {
@@ -709,7 +761,17 @@ pub fn steam_install_progress(app_id: String) -> Result<SteamInstallProgress, St
     };
     let flags = read("StateFlags");
     if flags == 4 {
-        return Ok(SteamInstallProgress { state: "installed".into(), progress: 100, downloaded: 0, total: 0 });
+        return Ok(SteamInstallProgress { state: "installed".into(), message: String::new(), progress: 100, downloaded: 0, total: 0 });
+    }
+    // Steam a mis le téléchargement en pause sur une erreur (StateFlags 512 = UpdatePaused + UpdateResult ≠ 0)
+    let result = read("UpdateResult");
+    if flags & 512 != 0 && result != 0 {
+        let drive = acf.to_string_lossy().chars().take(2).collect::<String>().to_uppercase();
+        let message = match result {
+            12 => format!("Espace disque insuffisant sur {}", drive),
+            _ => format!("Steam a interrompu le téléchargement (code {})", result),
+        };
+        return Ok(SteamInstallProgress { state: "error".into(), message, progress: 0, downloaded: 0, total: 0 });
     }
     let bytes_to_dl = read("BytesToDownload");
     let bytes_dl = read("BytesDownloaded");
@@ -738,7 +800,7 @@ pub fn steam_install_progress(app_id: String) -> Result<SteamInstallProgress, St
             }
         }
     }
-    Ok(SteamInstallProgress { state: "downloading".into(), progress, downloaded: done, total })
+    Ok(SteamInstallProgress { state: "downloading".into(), message: String::new(), progress, downloaded: done, total })
 }
 
 /// Commande Tauri : désinstalle un jeu Steam SANS la fenêtre de confirmation de Steam.

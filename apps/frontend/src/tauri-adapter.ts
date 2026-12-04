@@ -61,9 +61,9 @@ interface TauriAPI {
     launchGame: (installPath: string, folderName: string, userData: any) => Promise<any>;
     scanSteamGames: () => Promise<SteamGameItem[]>;
     launchSteamGame: (appId: string) => Promise<string>;
-    installSteamGame: (appId: string, name?: string) => Promise<string>;
+    installSteamGame: (appId: string, name?: string, targetDrive?: string) => Promise<string>;
     uninstallSteamGame: (appId: string) => Promise<string>;
-    steamInstallProgress: (appId: string) => Promise<{ state: string; progress: number; downloaded: number; total: number }>;
+    steamInstallProgress: (appId: string) => Promise<{ state: string; message?: string; progress: number; downloaded: number; total: number }>;
     steamRunningApp: () => Promise<number>;
     openExternalUrl: (url: string) => Promise<string>;
     scanEpicGames: () => Promise<EpicGameItem[]>;
@@ -268,12 +268,12 @@ const tauriAPI: TauriAPI = {
         return (await invoke('launch_steam_game', { appId, app_id: appId })) as string;
     },
 
-    installSteamGame: async (appId: string, name?: string) => {
+    installSteamGame: async (appId: string, name?: string, targetDrive?: string) => {
         if (!(window as any).__TAURI_INTERNALS__) {
             window.location.href = `steam://install/${appId}`;
             return `Triggered steam://install/${appId}`;
         }
-        return (await invoke('install_steam_game', { appId, app_id: appId, name })) as string;
+        return (await invoke('install_steam_game', { appId, app_id: appId, name, targetDrive, target_drive: targetDrive })) as string;
     },
 
     steamRunningApp: async () => {

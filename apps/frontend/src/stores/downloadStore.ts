@@ -4,6 +4,7 @@ import axios from 'axios'
 import tauriAPI from '../tauri-adapter'
 import { useGameStore } from './gameStore'
 import { useAlertStore } from './alertStore'
+import { driveOf, getDefaultLibrary } from '../utils/vextLibraries'
 
 export type DownloadPlatform = 'vext' | 'steam'
 
@@ -112,7 +113,8 @@ export const useDownloadStore = defineStore('download', () => {
     if (!task.appId) return
 
     task.statusText = 'Préparation de Steam…'
-    await tauriAPI.installSteamGame(task.appId, task.name)
+    // Nouveau jeu : dans la bibliothèque Steam du disque choisi dans Vext
+    await tauriAPI.installSteamGame(task.appId, task.name, driveOf(task.installPath || getDefaultLibrary()))
     task.statusText = 'Téléchargement…'
 
     let missing = 0
@@ -120,6 +122,8 @@ export const useDownloadStore = defineStore('download', () => {
       await new Promise((r) => setTimeout(r, 2000))
       const p = await tauriAPI.steamInstallProgress(String(task.appId))
       if (p.state === 'installed') break
+      // Steam a mis le téléchargement en pause sur une erreur (disque plein…) : on l'affiche au lieu de rester à 0 %
+      if (p.state === 'error' && i >= 5) throw new Error(`${task.name} : ${p.message || 'téléchargement interrompu par Steam'}`)
       missing = p.state === 'missing' ? missing + 1 : 0
       if (missing > 45) throw new Error("Steam n'a pas démarré le téléchargement")
       task.progress = p.progress

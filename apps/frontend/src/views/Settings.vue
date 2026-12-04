@@ -6,7 +6,8 @@ import { useGameStore } from '../stores/gameStore'
 import { useThemeStore } from '../stores/themeStore' // Import Theme Store
 import { useUpdaterStore } from '../stores/updaterStore'
 import axios from 'axios'
-import tauriAPI from '../tauri-adapter'
+import tauriAPI, { type DriveInfo } from '../tauri-adapter'
+import { getLibraries, getDefaultLibrary, addLibrary, removeLibrary, setDefaultLibrary } from '../utils/vextLibraries'
 import InstallPathSelector from '../components/InstallPathSelector.vue'
 import logoImage from '@/assets/images/Logo.svg'
 import { getVersion } from '@tauri-apps/api/app'
@@ -52,17 +53,34 @@ const passwordForm = reactive({
 const statusMessage = ref('')
 const statusType = ref('')
 const pathSelector = ref<InstanceType<typeof InstallPathSelector> | null>(null)
-const installPath = ref(localStorage.getItem('vextInstallPath') || localStorage.getItem('etherInstallPath') || '')
+// Disques de bibliothèque (plusieurs, un par défaut) — partagés avec les installations Steam via Vext
+const libraries = ref<string[]>(getLibraries())
+const defaultLibrary = ref(getDefaultLibrary())
+const drives = ref<DriveInfo[]>([])
+const refreshLibraries = () => {
+    libraries.value = getLibraries()
+    defaultLibrary.value = getDefaultLibrary()
+}
+const normDrive = (p: string) => p.trim().replace(/[\\/]+$/, '').toUpperCase()
+const isDefaultLibrary = (p: string) => normDrive(p) === normDrive(defaultLibrary.value)
+const libraryFreeSpace = (p: string) => {
+    const d = drives.value.find(x => normDrive(x.path) === normDrive(p))
+    if (!d || !d.total_bytes) return ''
+    return `${(d.free_bytes / 1073741824).toFixed(1)} Go libres sur ${(d.total_bytes / 1073741824).toFixed(0)} Go`
+}
+tauriAPI.listDrives().then(d => { drives.value = d }).catch(() => {})
 
 const changeInstallDrive = async () => {
     const picked = await pathSelector.value?.show()
     if (!picked) return
-    localStorage.setItem('vextInstallPath', picked)
-    installPath.value = picked
-    statusMessage.value = `Disque d'installation VEXT mis à jour : ${picked}`
+    addLibrary(picked)
+    refreshLibraries()
+    statusMessage.value = `Disque ajouté : ${picked}`
     statusType.value = 'success'
     setTimeout(() => { statusMessage.value = '' }, 3000)
 }
+const makeDefaultLibrary = (p: string) => { setDefaultLibrary(p); refreshLibraries() }
+const dropLibrary = (p: string) => { removeLibrary(p); refreshLibraries() }
 
 onMounted(async () => {
   if (!userStore.user) {
@@ -427,23 +445,34 @@ const unlinkEaAccount = async () => {
                 </div>
             </div>
 
-            <div class="section-label">Bibliothèque VEXT (Disque d'installation)</div>
-            <div class="toggle-item" style="margin-bottom: 12px;">
+            <div class="section-label">Bibliothèques (disques d'installation)</div>
+            <p class="toggle-desc" style="margin: 0 0 10px;">
+                Comme les dossiers de bibliothèque de Steam : ajoute plusieurs disques et choisis-en un à chaque installation.
+                Les jeux VEXT vont dans VextLibrary\vextapps\common, et les jeux Steam installés via Vext dans la bibliothèque Steam
+                du même disque (créée automatiquement si besoin).
+            </p>
+            <div v-if="libraries.length === 0" class="toggle-item" style="margin-bottom: 12px;">
+                <div class="toggle-info">
+                    <span class="toggle-label">Aucun disque configuré (demandé à la première installation)</span>
+                </div>
+            </div>
+            <div v-for="lib in libraries" :key="lib" class="toggle-item" style="margin-bottom: 8px;">
                 <div class="toggle-info">
                     <span class="toggle-label">
                         <i class="fas fa-hdd" style="color:#4a9eff; margin-right:6px;"></i>
-                        {{ installPath || 'Non configuré (demandé à la première installation)' }}
+                        {{ lib }}
+                        <i v-if="isDefaultLibrary(lib)" class="fas fa-star" style="color:#f5c518; margin-left:6px;" title="Disque par défaut"></i>
                     </span>
-                    <span class="toggle-desc">
-                        Les jeux natifs VEXT s'installent dans VextLibrary\vextapps\common sur ce disque.
-                    </span>
+                    <span class="toggle-desc">{{ libraryFreeSpace(lib) }}</span>
                 </div>
-                <div>
-                    <button type="button" class="btn-check-updates" @click="changeInstallDrive">
-                        Changer de disque
-                    </button>
+                <div style="display:flex; gap:8px;">
+                    <button v-if="!isDefaultLibrary(lib)" type="button" class="btn-check-updates" @click="makeDefaultLibrary(lib)">Par défaut</button>
+                    <button v-if="libraries.length > 1" type="button" class="btn-check-updates" @click="dropLibrary(lib)">Retirer</button>
                 </div>
             </div>
+            <button type="button" class="btn-check-updates" style="margin-bottom: 12px;" @click="changeInstallDrive">
+                <i class="fas fa-plus"></i> Ajouter un disque
+            </button>
         </div>
 
         <!-- PROFILE TAB -->
