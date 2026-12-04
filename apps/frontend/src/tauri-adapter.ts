@@ -64,6 +64,7 @@ interface TauriAPI {
     installSteamGame: (appId: string, name?: string) => Promise<string>;
     uninstallSteamGame: (appId: string) => Promise<string>;
     steamInstallProgress: (appId: string) => Promise<{ state: string; progress: number; downloaded: number; total: number }>;
+    steamRunningApp: () => Promise<number>;
     openExternalUrl: (url: string) => Promise<string>;
     scanEpicGames: () => Promise<EpicGameItem[]>;
     scanEaGames: () => Promise<any[]>;
@@ -273,6 +274,11 @@ const tauriAPI: TauriAPI = {
             return `Triggered steam://install/${appId}`;
         }
         return (await invoke('install_steam_game', { appId, app_id: appId, name })) as string;
+    },
+
+    steamRunningApp: async () => {
+        if (!(window as any).__TAURI_INTERNALS__) return 0;
+        return Number(await invoke('steam_running_app')) || 0;
     },
 
     steamInstallProgress: async (appId: string) => {

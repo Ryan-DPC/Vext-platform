@@ -58,6 +58,8 @@ const chatStore = useChatStore()
 // Installation state
 const installingGameId = ref<string | null>(null)
 const runningGameId = ref<string | null>(null)
+// État de lancement affiché directement sur la cover (pas de pop-up)
+const launchState = ref<{ key: string; status: 'launching' | 'running' | 'failed' } | null>(null)
 const installProgress = ref({
   progress: 0,
   speed: '',
@@ -533,19 +535,24 @@ const launchGame = async (gameOrFolder: any) => {
 
   if (game?.platform === 'steam' || game?.app_id) {
     try {
+      const key = String(game._id || game.folder_name)
+      launchState.value = { key, status: 'launching' }
       await tauriAPI.launchSteamGame(game.app_id)
       runningGameId.value = game.folder_name || game.app_id
-      alertStore.showAlert({
-        title: 'Steam',
-        message: `Lancement de ${game.game_name}...`,
-        type: 'info'
-      })
-    } catch (error: any) {
-      alertStore.showAlert({
-        title: 'Launch Error',
-        message: `Erreur lors du lancement Steam: ${error.message || error}`,
-        type: 'error'
-      })
+      // Steam indique le jeu en cours dans son registre : on attend qu'il apparaisse (45 s max)
+      let ok = false
+      for (let i = 0; i < 45 && launchState.value?.key === key; i++) {
+        await new Promise(r => setTimeout(r, 1000))
+        if (String(await tauriAPI.steamRunningApp()) === String(game.app_id)) { ok = true; break }
+      }
+      if (launchState.value?.key === key) {
+        launchState.value = { key, status: ok ? 'running' : 'failed' }
+        setTimeout(() => { if (launchState.value?.key === key) launchState.value = null }, ok ? 2500 : 4000)
+      }
+    } catch {
+      const key = String(game._id || game.folder_name)
+      launchState.value = { key, status: 'failed' }
+      setTimeout(() => { if (launchState.value?.key === key) launchState.value = null }, 4000)
     }
     return
   }
@@ -744,7 +751,7 @@ const handleAddFriendFromGroup = async (username: string) => {
                             <img :src="game.image_url || defaultGameImg" :alt="game.game_name" loading="lazy" @load="onImageLoad" @error="(e: any) => onImageError(e, game)">
                             <div
                               class="poster-overlay"
-                              :class="{ active: downloadStore.isInstalling(String(game._id || game.folder_name)) || downloadStore.isQueued(String(game._id || game.folder_name)) || installingGameId === String(game._id || game.folder_name) }"
+                              :class="{ active: downloadStore.isInstalling(String(game._id || game.folder_name)) || downloadStore.isQueued(String(game._id || game.folder_name)) || installingGameId === String(game._id || game.folder_name) || launchState?.key === String(game._id || game.folder_name) }"
                             >
                                 <div v-if="downloadStore.isInstalling(String(game._id || game.folder_name)) && downloadStore.active" data-active-download-card class="install-status">
                                     <div class="install-bar"><div class="install-bar-fill" :style="{ width: downloadStore.active.progress + '%' }"></div></div>
@@ -760,6 +767,12 @@ const handleAddFriendFromGroup = async (username: string) => {
                                     <span>{{ installProgress.progress }}%<template v-if="installProgress.total"> · {{ installProgress.downloaded }} / {{ installProgress.total }}</template></span>
                                     <small v-if="game.platform === 'steam'">{{ installStatusText }}</small>
                                     <small v-else>{{ installProgress.type === 'extract' ? 'Extraction…' : (installProgress.speed || 'Téléchargement…') }}</small>
+                                </div>
+                                <div v-else-if="launchState && launchState.key === String(game._id || game.folder_name)" class="install-status launch-status" :class="launchState.status">
+                                    <i v-if="launchState.status === 'launching'" class="fas fa-circle-notch fa-spin"></i>
+                                    <i v-else-if="launchState.status === 'running'" class="fas fa-check-circle"></i>
+                                    <i v-else class="fas fa-exclamation-circle"></i>
+                                    <span>{{ launchState.status === 'launching' ? 'Lancement…' : launchState.status === 'running' ? 'En cours' : 'Échec du lancement' }}</span>
                                 </div>
                                 <template v-else-if="game.installed">
                                     <button v-if="game.platform === 'steam' && game.update_available" @click.stop="installSteamGame(game)" class="btn-grid-update" title="Mettre à jour sur Steam"><i class="fas fa-sync-alt"></i></button>
@@ -1618,4 +1631,7 @@ const handleAddFriendFromGroup = async (username: string) => {
 .install-status { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 84%; color: #fff; font-weight: 600; font-size: 0.85rem; line-height: 1.3; text-align: center; }
 .install-bar { width: 100%; height: 8px; background: rgba(255,255,255,0.2); border-radius: 4px; overflow: hidden; }
 .install-bar-fill { height: 100%; background: linear-gradient(90deg, #ff7eb3, #b44cff); transition: width 120ms linear; }
+.launch-status i { font-size: 1.6rem; }
+.launch-status.running i { color: #7ddc83; }
+.launch-status.failed i { color: #ff6b6b; }
 </style>

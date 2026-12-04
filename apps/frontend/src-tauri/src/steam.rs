@@ -415,11 +415,55 @@ fn launch_steam_protocol(url: &str) -> Result<String, String> {
     Ok(format!("Action Steam exécutée : {}", url))
 }
 
-/// Commande Tauri : Lance un jeu Steam
+/// Commande Tauri : Lance un jeu Steam.
+/// On passe par `steam.exe -silent -applaunch <id>` plutôt que par steam://run : Steam reste en arrière-plan
+/// (pas de fenêtre principale ni de pop-up « nouveautés » au premier lancement) et le jeu démarre directement.
 #[tauri::command]
 pub fn launch_steam_game(app_id: String) -> Result<String, String> {
-    let url = format!("steam://run/{}", app_id);
-    launch_steam_protocol(&url)
+    if app_id.is_empty() || !app_id.chars().all(|c| c.is_ascii_digit()) {
+        return Err("Identifiant Steam invalide".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::process::Command;
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        if let Some(root) = find_steam_root() {
+            let steam_exe = root.join("steam.exe");
+            if steam_exe.exists() {
+                Command::new(&steam_exe)
+                    .args(["-silent", "-applaunch", app_id.as_str()])
+                    .current_dir(&root)
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .spawn()
+                    .map_err(|e| format!("Erreur de lancement Steam : {}", e))?;
+                return Ok(format!("Lancement de {}", app_id));
+            }
+        }
+    }
+    launch_steam_protocol(&format!("steam://rungameid/{}", app_id))
+}
+
+/// Commande Tauri : identifiant du jeu Steam en cours d'exécution (0 si aucun), lu dans le registre de Steam.
+#[tauri::command]
+pub fn steam_running_app() -> u32 {
+    #[cfg(target_os = "windows")]
+    {
+        use std::process::Command;
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        if let Ok(out) = Command::new("reg")
+            .args(["query", r"HKCU\Software\Valve\Steam", "/v", "RunningAppID"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        {
+            let text = String::from_utf8_lossy(&out.stdout);
+            if let Some(hex) = text.split_whitespace().find(|w| w.starts_with("0x")) {
+                return u32::from_str_radix(hex.trim_start_matches("0x"), 16).unwrap_or(0);
+            }
+        }
+    }
+    0
 }
 
 /// Commande Tauri : installe un jeu Steam SANS la fenêtre de confirmation de Steam.
@@ -484,6 +528,28 @@ fn pick_best_steam_library(libraries: &[PathBuf], fallback: &Path) -> PathBuf {
         .unwrap_or_else(|| fallback.to_path_buf())
 }
 
+/// Remplace la valeur d'une clé de premier niveau d'un appmanifest (.acf), ou l'ajoute avant la dernière accolade.
+fn set_acf_key(raw: &str, key: &str, value: &str) -> String {
+    let needle = format!("\"{}\"", key);
+    let mut found = false;
+    let mut lines: Vec<String> = raw.lines().map(|line| {
+        if !found && line.trim_start().starts_with(&needle) {
+            found = true;
+            format!("\t{}\t\t\"{}\"", needle, value)
+        } else {
+            line.to_string()
+        }
+    }).collect();
+    if !found {
+        if let Some(pos) = lines.iter().rposition(|l| l.trim() == "}") {
+            lines.insert(pos, format!("\t{}\t\t\"{}\"", needle, value));
+        }
+    }
+    let mut out = lines.join("\n");
+    out.push('\n');
+    out
+}
+
 #[cfg(target_os = "windows")]
 fn silent_install(app_id: &str, name: Option<String>) -> Result<String, String> {
     use std::process::Command;
@@ -531,29 +597,24 @@ fn silent_install(app_id: &str, name: Option<String>) -> Result<String, String> 
         if is_running() { return Err("Steam ne s'est pas fermé à temps".to_string()); }
     }
 
-    // 2. Écriture ou mise à jour du manifest (StateFlags 1026 = mise à jour / téléchargement en attente)
+    // 2. Écriture ou mise à jour du manifest.
+    //    StateFlags 1026 = téléchargement en attente ; AutoUpdateBehavior 2 = « priorité haute » et
+    //    ScheduledAutoUpdate 0 = pas de report : sinon Steam repousse les mises à jour des jeux peu joués
+    //    (« Update delayed for … secs ») et elles restent « en attente ».
+    let patch = |raw: String| -> String {
+        let mut out = raw;
+        out = set_acf_key(&out, "StateFlags", "1026");
+        out = set_acf_key(&out, "AutoUpdateBehavior", "2");
+        set_acf_key(&out, "ScheduledAutoUpdate", "0")
+    };
     if let Some(acf_path) = existing_acf {
         let raw = fs::read_to_string(&acf_path).map_err(|e| e.to_string())?;
-        let patched = if raw.contains("\"StateFlags\"") {
-            raw.lines()
-                .map(|line| {
-                    if line.trim_start().starts_with("\"StateFlags\"") {
-                        "\t\"StateFlags\"\t\t\"1026\"".to_string()
-                    } else {
-                        line.to_string()
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        } else {
-            raw
-        };
-        fs::write(&acf_path, patched).map_err(|e| e.to_string())?;
+        fs::write(&acf_path, patch(raw)).map_err(|e| e.to_string())?;
     } else {
         let target_lib = pick_best_steam_library(&libraries, &root);
         let apps_dir = target_lib.join("steamapps");
         fs::create_dir_all(&apps_dir).map_err(|e| e.to_string())?;
-        fs::write(apps_dir.join(format!("appmanifest_{}.acf", app_id)), acf).map_err(|e| e.to_string())?;
+        fs::write(apps_dir.join(format!("appmanifest_{}.acf", app_id)), patch(acf)).map_err(|e| e.to_string())?;
     }
 
     // 3. Redémarrage de Steam : il reprend le téléchargement en attente
