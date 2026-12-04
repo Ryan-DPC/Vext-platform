@@ -4,6 +4,7 @@ import { RouterView } from 'vue-router'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import ToastNotification from './components/ToastNotification.vue'
 import AlertModal from './components/AlertModal.vue'
+import ContextMenu from './components/ContextMenu.vue'
 import SakuraBackground from './components/SakuraBackground.vue'
 import TitleBar from '@/components/TitleBar.vue' // Import TitleBar
 const UpdateModal = defineAsyncComponent(() => import('./components/UpdateModal.vue'))
@@ -71,6 +72,7 @@ onMounted(async () => {
   <SakuraBackground />
   <ToastNotification />
   <AlertModal />
+  <ContextMenu />
   <UpdateModal />
   
   <Transition name="chat-pop">

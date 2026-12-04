@@ -10,6 +10,8 @@ import { useDownloadStore } from '../stores/downloadStore'
 import { statsService } from '../services/stats.service'
 import axios from 'axios'
 import InstallPathSelector from '../components/InstallPathSelector.vue'
+import { useRouter } from 'vue-router'
+import { useContextMenuStore, type ContextMenuItem } from '../stores/contextMenuStore'
 import { getLibraries, getDefaultLibrary, addLibrary } from '../utils/vextLibraries'
 import UserAutocomplete from '../components/UserAutocomplete.vue'
 import defaultGameImg from '@/assets/images/default-game.svg'
@@ -735,6 +737,51 @@ const handleAddFriendFromGroup = async (username: string) => {
     })
   }
 }
+
+// --- Menu clic droit d'un jeu : actions secondaires (déplacer, désinstaller…) hors des cartes -------------
+const router = useRouter()
+const contextMenu = useContextMenuStore()
+
+const openGameMenu = (event: MouseEvent, game: any) => {
+  const key = String(game._id || game.folder_name)
+  const busy = !!installingGameId.value || downloadStore.isInstalling(key) || downloadStore.isQueued(key)
+  const isSteam = game.platform === 'steam' || (!!game.app_id && game.platform !== 'epic')
+  const isEpic = game.platform === 'epic'
+  const items: ContextMenuItem[] = []
+
+  if (game.installed) {
+    if (isSteam && game.update_available) {
+      items.push({ label: 'Mettre à jour', icon: 'fas fa-sync-alt', disabled: busy, action: () => installSteamGame(game) })
+    } else {
+      items.push({ label: 'Jouer', icon: 'fas fa-play', action: () => launchGame(game) })
+    }
+  } else {
+    items.push({
+      label: 'Installer', icon: 'fas fa-download', disabled: busy,
+      action: () => (isSteam ? installSteamGame(game) : isEpic ? installEpicGame(game) : installGame(game))
+    })
+  }
+
+  items.push({ separator: true })
+  if (isSteam && game.app_id) {
+    items.push({ label: 'Page du magasin Steam', icon: 'fab fa-steam', action: () => { void tauriAPI.openExternalUrl(`https://store.steampowered.com/app/${game.app_id}/`) } })
+  } else if (!isEpic && game._id) {
+    items.push({ label: 'Voir la fiche du jeu', icon: 'fas fa-info-circle', action: () => { void router.push({ name: 'game-details', params: { id: game._id } }) } })
+  }
+
+  if (game.installed) {
+    items.push({ separator: true })
+    if (isSteam) {
+      items.push({ label: 'Déplacer vers un autre disque', icon: 'fas fa-exchange-alt', disabled: busy, action: () => moveSteamGame(game) })
+      items.push({ label: 'Désinstaller', icon: 'fas fa-trash-alt', danger: true, disabled: busy, action: () => uninstallSteamGame(game) })
+    } else if (isEpic) {
+      items.push({ label: 'Désinstaller', icon: 'fas fa-trash-alt', danger: true, action: () => uninstallEpicGame(game) })
+    } else {
+      items.push({ label: 'Désinstaller', icon: 'fas fa-trash-alt', danger: true, disabled: busy, action: () => uninstallVextGame(game) })
+    }
+  }
+  contextMenu.open(event, items)
+}
 </script>
 
 <template>
@@ -762,7 +809,7 @@ const handleAddFriendFromGroup = async (username: string) => {
             <section v-if="recentlyPlayed.length > 0" class="section">
                 <h3><i class="fas fa-clock"></i> Recently Played</h3>
                 <div class="recent-row">
-                    <div v-for="game in recentlyPlayed" :key="game._id || game.app_id" class="recent-card">
+                    <div v-for="game in recentlyPlayed" :key="game._id || game.app_id" class="recent-card" @contextmenu="openGameMenu($event, game)">
                         <div class="recent-bg" :style="{ backgroundImage: `url(${game.image_url || defaultGameImg})` }"></div>
                         <div class="recent-content">
                             <img :src="game.image_url || defaultGameImg" class="recent-logo" @error="(e: any) => onImageError(e, game)">
@@ -785,7 +832,7 @@ const handleAddFriendFromGroup = async (username: string) => {
             <section v-if="featuredLibrary.length > 0" class="section">
                 <h3><i class="fas fa-star"></i> Featured</h3>
                 <div class="featured-row">
-                    <div v-for="game in featuredLibrary" :key="game._id || game.app_id" class="feat-card">
+                    <div v-for="game in featuredLibrary" :key="game._id || game.app_id" class="feat-card" @contextmenu="openGameMenu($event, game)">
                         <img :src="game.image_url || defaultGameImg" @error="(e: any) => onImageError(e, game)">
                         <div class="feat-overlay">
                             <h4>{{ game.game_name }}</h4>
@@ -802,7 +849,7 @@ const handleAddFriendFromGroup = async (username: string) => {
             <section v-for="section in gridSections" :key="section.key" class="section">
                 <h3><i class="fas" :class="section.icon"></i> {{ section.title }} ({{ section.games.length }})</h3>
                 <div class="games-grid">
-                    <div v-for="game in section.games" :key="game._id || game.app_id" class="grid-card">
+                    <div v-for="game in section.games" :key="game._id || game.app_id" class="grid-card" @contextmenu="openGameMenu($event, game)">
                         <div class="card-poster">
                             <img :src="game.image_url || defaultGameImg" :alt="game.game_name" loading="lazy" @load="onImageLoad" @error="(e: any) => onImageError(e, game)">
                             <div
@@ -834,10 +881,6 @@ const handleAddFriendFromGroup = async (username: string) => {
                                     <!-- Mise à jour requise : le bouton Mettre à jour remplace Play (on ne peut pas jouer sans la faire) -->
                                     <button v-if="game.platform === 'steam' && game.update_available" @click.stop="installSteamGame(game)" class="btn-grid-play btn-grid-update" title="Mettre à jour"><i class="fas fa-sync-alt"></i></button>
                                     <button v-else @click="launchGame(game)" class="btn-grid-play" :title="game.platform === 'steam' ? 'Play on Steam' : game.platform === 'epic' ? 'Play on Epic Games' : 'Play'"><i class="fas fa-play"></i></button>
-                                    <button v-if="game.platform === 'steam'" @click.stop="moveSteamGame(game)" class="btn-grid-uninstall btn-grid-move" title="Déplacer vers un autre disque"><i class="fas fa-exchange-alt"></i></button>
-                                    <button v-if="game.platform === 'steam'" @click.stop="uninstallSteamGame(game)" class="btn-grid-uninstall" title="Désinstaller de Steam"><i class="fas fa-trash-alt"></i></button>
-                                    <button v-else-if="game.platform === 'epic'" @click.stop="uninstallEpicGame(game)" class="btn-grid-uninstall" title="Désinstaller d'Epic Games"><i class="fas fa-trash-alt"></i></button>
-                                    <button v-else @click.stop="uninstallVextGame(game)" class="btn-grid-uninstall" title="Désinstaller de VEXT"><i class="fas fa-trash-alt"></i></button>
                                 </template>
                                 <template v-else>
                                     <button v-if="game.platform === 'steam'" @click="installSteamGame(game)" class="btn-grid-install" title="Installer via Steam"><i class="fas fa-download"></i></button>
@@ -1695,6 +1738,4 @@ const handleAddFriendFromGroup = async (username: string) => {
 .launch-status i { font-size: 1.6rem; }
 .launch-status.running i { color: #7ddc83; }
 .launch-status.failed i { color: #ff6b6b; }
-.btn-grid-uninstall.btn-grid-move { border-color: rgba(74, 158, 255, 0.45); background: rgba(74, 158, 255, 0.2); color: #4a9eff; }
-.btn-grid-uninstall.btn-grid-move:hover { background: rgba(74, 158, 255, 0.35); color: #fff; }
 </style>

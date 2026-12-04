@@ -9,6 +9,8 @@ import { useRouter } from 'vue-router'
 import { useGameStore } from '../stores/gameStore'
 import { useSteamPurchaseStore } from '../stores/steamPurchaseStore'
 import { getApiUrl } from '../utils/url'
+import tauriAPI from '../tauri-adapter'
+import { useContextMenuStore, type ContextMenuItem } from '../stores/contextMenuStore'
 
 const props = defineProps<{ query: string; category: string; genre?: number }>()
 
@@ -180,6 +182,23 @@ function open(c: Card) {
   if (c.source === 'vext' && c.vextId) router.push({ name: 'game-details', params: { id: c.vextId } })
 }
 
+// Menu clic droit d'une carte
+const contextMenu = useContextMenuStore()
+function openCardMenu(event: MouseEvent, c: Card) {
+  const items: ContextMenuItem[] = []
+  if (c.source === 'vext') {
+    items.push({ label: 'Voir la fiche du jeu', icon: 'fas fa-info-circle', action: () => open(c) })
+  } else if (c.appid) {
+    const owned = ownedIds.value.has(String(c.appid))
+    items.push(owned
+      ? { label: 'Déjà dans ta bibliothèque Steam', icon: 'fas fa-check', disabled: true }
+      : { label: c.isFree ? 'Obtenir sur Steam' : 'Acheter sur Steam', icon: 'fas fa-shopping-cart', disabled: purchase.isPending(c.appid), action: () => purchase.buy({ appid: c.appid!, name: c.title, store_url: c.storeUrl! }) })
+    items.push({ label: 'Page du magasin Steam', icon: 'fab fa-steam', action: () => { void tauriAPI.openExternalUrl(c.storeUrl || `https://store.steampowered.com/app/${c.appid}/`) } })
+  }
+  items.push({ separator: true }, { label: 'Copier le nom', icon: 'fas fa-copy', action: () => navigator.clipboard.writeText(c.title) })
+  contextMenu.open(event, items)
+}
+
 // Image Steam absente (jeu récent) : on demande l'adresse exacte au serveur, sinon on masque
 async function onImgError(e: Event, c: Card) {
   const img = e.target as HTMLImageElement
@@ -205,7 +224,7 @@ async function onImgError(e: Event, c: Card) {
     <p v-else-if="!loading && cards.length === 0" class="dg-msg">Aucun jeu à afficher pour le moment.</p>
 
     <div class="dg-grid">
-      <div v-for="c in cards" :key="c.key" class="dg-card" :class="{ clickable: c.source === 'vext' }" @click="open(c)">
+      <div v-for="c in cards" :key="c.key" class="dg-card" :class="{ clickable: c.source === 'vext' }" @click="open(c)" @contextmenu="openCardMenu($event, c)">
         <div class="dg-img">
           <img :src="c.image" :alt="c.title" loading="lazy" @error="(e: Event) => onImgError(e, c)" />
           <span v-if="c.source === 'vext'" class="dg-badge">VEXT</span>
