@@ -23,7 +23,7 @@ pub struct SteamGame {
 }
 
 /// Identifie le chemin d'installation de Steam sur la machine (Registre Windows + chemins standards)
-fn find_steam_root() -> Option<PathBuf> {
+pub(crate) fn find_steam_root() -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     {
         use std::process::Command;
@@ -77,7 +77,7 @@ fn find_steam_root() -> Option<PathBuf> {
 }
 
 /// Parse le fichier libraryfolders.vdf pour découvrir toutes les bibliothèques sur tous les disques
-fn get_steam_libraries(steam_root: &Path) -> Vec<PathBuf> {
+pub(crate) fn get_steam_libraries(steam_root: &Path) -> Vec<PathBuf> {
     let mut libraries = vec![steam_root.to_path_buf()];
     let vdf_path = steam_root.join("steamapps").join("libraryfolders.vdf");
 
@@ -531,7 +531,7 @@ fn pick_best_steam_library(libraries: &[PathBuf], fallback: &Path) -> PathBuf {
 /// Bibliothèque Steam sur le disque demandé (ex. "D:\\").
 /// S'il n'y en a pas encore, on la crée comme Steam le fait (<disque>\SteamLibrary) et on l'enregistre
 /// dans libraryfolders.vdf. À appeler uniquement quand Steam est fermé (il réécrit ce fichier en quittant).
-fn steam_library_on_drive(root: &Path, libraries: &[PathBuf], drive: &str) -> Result<PathBuf, String> {
+pub(crate) fn steam_library_on_drive(root: &Path, libraries: &[PathBuf], drive: &str) -> Result<PathBuf, String> {
     let letter = drive.trim().chars().next().filter(|c| c.is_ascii_alphabetic())
         .ok_or("Disque invalide")?.to_ascii_uppercase();
     let prefix = format!("{}:", letter);

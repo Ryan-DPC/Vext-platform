@@ -65,6 +65,8 @@ interface TauriAPI {
     uninstallSteamGame: (appId: string) => Promise<string>;
     steamInstallProgress: (appId: string) => Promise<{ state: string; message?: string; progress: number; downloaded: number; total: number }>;
     steamRunningApp: () => Promise<number>;
+    moveSteamGame: (appId: string, targetDrive: string) => Promise<string>;
+    onSteamMoveProgress: (callback: (data: { app_id: string; progress: number; copied: number; total: number; status: string }) => void) => void;
     openExternalUrl: (url: string) => Promise<string>;
     scanEpicGames: () => Promise<EpicGameItem[]>;
     scanEaGames: () => Promise<any[]>;
@@ -274,6 +276,17 @@ const tauriAPI: TauriAPI = {
             return `Triggered steam://install/${appId}`;
         }
         return (await invoke('install_steam_game', { appId, app_id: appId, name, targetDrive, target_drive: targetDrive })) as string;
+    },
+
+    moveSteamGame: async (appId: string, targetDrive: string) => {
+        if (!(window as any).__TAURI_INTERNALS__) throw new Error('Not running in Tauri');
+        return (await invoke('move_steam_game', { appId, app_id: appId, targetDrive, target_drive: targetDrive })) as string;
+    },
+
+    onSteamMoveProgress: (callback) => {
+        if (!(window as any).__TAURI_INTERNALS__) return;
+        listen('steam-move:progress', (event: any) => callback(event.payload))
+            .catch(e => console.warn('Failed to listen to steam-move:progress', e));
     },
 
     steamRunningApp: async () => {

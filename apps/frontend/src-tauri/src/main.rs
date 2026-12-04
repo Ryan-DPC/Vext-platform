@@ -6,6 +6,7 @@ mod ea;
 mod installation;
 mod launcher;
 mod steam;
+mod steam_move;
 mod updater;
 
 use epic::{scan_epic_games, launch_epic_game, install_epic_game, uninstall_epic_game};
@@ -104,6 +105,7 @@ fn main() {
             install_steam_game,
             steam_install_progress,
             steam_running_app,
+            steam_move::move_steam_game,
             uninstall_steam_game,
             open_external_url,
             get_steam_api_key,

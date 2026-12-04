@@ -123,7 +123,10 @@ export const useDownloadStore = defineStore('download', () => {
       const p = await tauriAPI.steamInstallProgress(String(task.appId))
       if (p.state === 'installed') break
       // Steam a mis le téléchargement en pause sur une erreur (disque plein…) : on l'affiche au lieu de rester à 0 %
-      if (p.state === 'error' && i >= 5) throw new Error(`${task.name} : ${p.message || 'téléchargement interrompu par Steam'}`)
+      if (p.state === 'error' && i >= 5) {
+        const hint = /espace disque/i.test(p.message || '') ? ' — libère de la place ou déplace le jeu vers un autre disque (bouton ⇄ sur sa carte).' : ''
+        throw new Error(`${task.name} : ${p.message || 'téléchargement interrompu par Steam'}${hint}`)
+      }
       missing = p.state === 'missing' ? missing + 1 : 0
       if (missing > 45) throw new Error("Steam n'a pas démarré le téléchargement")
       task.progress = p.progress

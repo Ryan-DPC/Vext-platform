@@ -455,6 +455,51 @@ const uninstallSteamGame = async (game: any) => {
   }
 }
 
+// Déplacer un jeu Steam installé vers un autre disque (ex. disque plein pour une mise à jour)
+const moveSteamGame = async (game: any) => {
+  if (!game?.app_id || installingGameId.value) return
+  const name = game.game_name || game.name
+  const target = await pathSelector.value?.show()
+  if (!target) return
+  if (!await alertStore.showConfirm({
+    title: 'Déplacer le jeu',
+    message: `Déplacer ${name} vers ${target} ? Steam sera fermé pendant la copie, puis relancé en arrière-plan.`,
+    type: 'warning',
+    confirmText: 'Déplacer',
+    cancelText: 'Annuler'
+  })) return
+  const key = String(game._id || game.folder_name)
+  installingGameId.value = key
+  installProgress.value = { progress: 0, speed: '', downloaded: '', total: '', eta: '', type: 'download' }
+  installStatusText.value = 'Préparation…'
+  try {
+    await tauriAPI.moveSteamGame(String(game.app_id), target)
+    addLibrary(target)
+    await gameStore.scanSteamGames(true)
+    new Notification('VEXT', { body: `📦 ${name} déplacé vers ${target}` })
+  } catch (error: any) {
+    alertStore.showAlert({
+      title: 'Déplacement impossible',
+      message: typeof error === 'string' ? error : (error?.message || 'Erreur pendant le déplacement'),
+      type: 'error'
+    })
+  } finally {
+    installingGameId.value = null
+  }
+}
+
+tauriAPI.onSteamMoveProgress((p) => {
+  if (!installingGameId.value) return
+  installProgress.value = {
+    ...installProgress.value,
+    progress: p.progress,
+    downloaded: p.total ? fmtGb(p.copied) : '',
+    total: p.total ? fmtGb(p.total) : ''
+  }
+  installStatusText.value = p.status
+})
+const fmtGb = (n: number) => `${(n / 1073741824).toFixed(1)} Go`
+
 const installEpicGame = async (game: any) => {
   if (!game?.app_name) return
   try {
@@ -789,6 +834,7 @@ const handleAddFriendFromGroup = async (username: string) => {
                                     <!-- Mise à jour requise : le bouton Mettre à jour remplace Play (on ne peut pas jouer sans la faire) -->
                                     <button v-if="game.platform === 'steam' && game.update_available" @click.stop="installSteamGame(game)" class="btn-grid-play btn-grid-update" title="Mettre à jour"><i class="fas fa-sync-alt"></i></button>
                                     <button v-else @click="launchGame(game)" class="btn-grid-play" :title="game.platform === 'steam' ? 'Play on Steam' : game.platform === 'epic' ? 'Play on Epic Games' : 'Play'"><i class="fas fa-play"></i></button>
+                                    <button v-if="game.platform === 'steam'" @click.stop="moveSteamGame(game)" class="btn-grid-uninstall btn-grid-move" title="Déplacer vers un autre disque"><i class="fas fa-exchange-alt"></i></button>
                                     <button v-if="game.platform === 'steam'" @click.stop="uninstallSteamGame(game)" class="btn-grid-uninstall" title="Désinstaller de Steam"><i class="fas fa-trash-alt"></i></button>
                                     <button v-else-if="game.platform === 'epic'" @click.stop="uninstallEpicGame(game)" class="btn-grid-uninstall" title="Désinstaller d'Epic Games"><i class="fas fa-trash-alt"></i></button>
                                     <button v-else @click.stop="uninstallVextGame(game)" class="btn-grid-uninstall" title="Désinstaller de VEXT"><i class="fas fa-trash-alt"></i></button>
@@ -1649,4 +1695,6 @@ const handleAddFriendFromGroup = async (username: string) => {
 .launch-status i { font-size: 1.6rem; }
 .launch-status.running i { color: #7ddc83; }
 .launch-status.failed i { color: #ff6b6b; }
+.btn-grid-uninstall.btn-grid-move { border-color: rgba(74, 158, 255, 0.45); background: rgba(74, 158, 255, 0.2); color: #4a9eff; }
+.btn-grid-uninstall.btn-grid-move:hover { background: rgba(74, 158, 255, 0.35); color: #fff; }
 </style>
