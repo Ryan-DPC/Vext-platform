@@ -291,7 +291,8 @@ namespace Breachline.Editor
             col.radius = 0.48f;
 
             go.AddComponent<NetworkObject>();
-            go.AddComponent<NetworkTransform>();
+            // Le propriétaire déplace son joueur (sinon un client qui rejoint ne peut pas bouger)
+            go.AddComponent<NetworkTransform>().AuthorityMode = NetworkTransform.AuthorityModes.Owner;
 
             var fovGo = new GameObject("FieldOfView");
             fovGo.transform.SetParent(go.transform, false);

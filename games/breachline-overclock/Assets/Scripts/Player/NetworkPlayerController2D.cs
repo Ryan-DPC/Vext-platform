@@ -171,6 +171,7 @@ namespace Breachline.Player
             if (!IsServer || !IsAlive.Value) return;
             int next = Mathf.Max(0, Health.Value - rawDamage);
             Health.Value = next;
+            Debug.Log($"[Match] {PlayerName.Value} touché : -{rawDamage} PV ({next} restants)");
             if (next <= 0)
             {
                 IsAlive.Value = false;
@@ -253,7 +254,14 @@ namespace Breachline.Player
                 float angle = Mathf.Atan2(aim.y, aim.x) * Mathf.Rad2Deg - 90f;
                 transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.Euler(0f, 0f, angle), Time.deltaTime * 10f);
             }
+
+            if (Time.time >= _botNextLog)
+            {
+                _botNextLog = Time.time + 10f;
+                Debug.Log($"[Bot] pos={(Vector2)transform.position} vit={(_rb != null ? _rb.linearVelocity.magnitude : 0f):0.0} cible={(target != null ? target.PlayerName.Value.ToString() : "-")} pv={Health.Value} joueurs={AllPlayers.Count}");
+            }
         }
+        private float _botNextLog;
 
         private void Update()
         {

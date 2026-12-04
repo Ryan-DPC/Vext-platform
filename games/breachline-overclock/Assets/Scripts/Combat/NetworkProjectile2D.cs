@@ -16,11 +16,38 @@ namespace Breachline.Combat
         private int _remainingBounces;
         private float _spawnTime;
         private Vector2 _velocity;
+        private static float _nextImpactLog;
+        private const int ProjectileLayer = 2;
+
+        // Vitesse diffusée aux clients (le projectile n'a pas de NetworkTransform)
+        private readonly NetworkVariable<Vector2> _netVelocity = new NetworkVariable<Vector2>(
+            Vector2.zero, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        public override void OnNetworkSpawn()
+        {
+            if (IsServer) return;
+            _rb.bodyType = RigidbodyType2D.Kinematic;
+            _rb.linearVelocity = _netVelocity.Value;
+            _netVelocity.OnValueChanged += OnNetVelocityChanged;
+        }
+
+        public override void OnNetworkDespawn()
+        {
+            _netVelocity.OnValueChanged -= OnNetVelocityChanged;
+        }
+
+        private void OnNetVelocityChanged(Vector2 _, Vector2 v)
+        {
+            if (!IsServer) _rb.linearVelocity = v;
+        }
 
         private void Awake()
         {
             _rb = GetComponent<Rigidbody2D>();
             _rb.gravityScale = 0f;
+            // Les balles ne se percutent pas entre elles (couche « Ignore Raycast », sans collision interne)
+            gameObject.layer = ProjectileLayer;
+            Physics2D.IgnoreLayerCollision(ProjectileLayer, ProjectileLayer, true);
             _rb.collisionDetectionMode = CollisionDetectionMode2D.Continuous;
         }
 
@@ -34,6 +61,7 @@ namespace Breachline.Combat
             _velocity = direction.normalized * moveSpeed;
             _spawnTime = Time.time;
             _rb.linearVelocity = _velocity;
+            _netVelocity.Value = _velocity;
         }
 
         private void FixedUpdate()
@@ -64,6 +92,11 @@ namespace Breachline.Combat
                 return;
             }
 
+            if (Breachline.Vext.VextBridge.Config.IsBot && Time.time >= _nextImpactLog)
+            {
+                _nextImpactLog = Time.time + 5f;
+                Debug.Log($"[Projectile] impact sur {collision.collider.name} à {hitPoint}");
+            }
             SpawnImpactClientRpc(hitPoint, hitNormal, false);
 
             if (_remainingBounces > 0 && collision.contactCount > 0)
@@ -71,6 +104,7 @@ namespace Breachline.Combat
                 _remainingBounces--;
                 _velocity = Vector2.Reflect(_velocity, hitNormal);
                 _rb.linearVelocity = _velocity;
+                _netVelocity.Value = _velocity;
                 return;
             }
 

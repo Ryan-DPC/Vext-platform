@@ -17,6 +17,7 @@ namespace Breachline.Combat
 
         private NetworkPlayerController2D _player;
         private float _nextFireTime;
+        private float _nextFireLog;
         private static ProjectilePool _sharedPool;
 
         public WeaponStats CurrentWeapon => WeaponCatalog.GetByIndex(WeaponIndex.Value);
@@ -70,7 +71,16 @@ namespace Breachline.Combat
         [ServerRpc]
         private void FireServerRpc(Vector2 origin, Vector2 direction)
         {
-            if (!_player.IsAlive.Value || projectilePrefab == null) return;
+            if (!_player.IsAlive.Value || projectilePrefab == null)
+            {
+                if (projectilePrefab == null) Debug.LogWarning("[Weapon] Aucun prefab de projectile");
+                return;
+            }
+            if (Breachline.Vext.VextBridge.Config.IsBot && Time.time >= _nextFireLog)
+            {
+                _nextFireLog = Time.time + 5f;
+                Debug.Log($"[Weapon] {_player.PlayerName.Value} tire depuis {origin} vers {direction}");
+            }
             if (direction.sqrMagnitude < 0.001f) return;
 
             var weapon = CurrentWeapon;
