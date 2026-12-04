@@ -26,6 +26,7 @@ import { platformsRoutes } from './features/platforms/platforms.routes';
 import { updatesRoutes } from './features/updates/updates.routes';
 import { gameFilesRoutes } from './features/games/game-files.routes';
 import { steamCatalogRoutes } from './features/steam-catalog/steam-catalog.routes';
+import { presenceRoutes } from './features/presence/presence.routes';
 import { setWebSocketServer } from './services/websocket.service';
 import { logger } from './utils/logger';
 import { elysiaErrorHandler, errorResponse, statusToErrorCode } from './utils/error';
@@ -126,6 +127,7 @@ app
     .use(updatesRoutes)
     .use(gameFilesRoutes)
     .use(steamCatalogRoutes)
+    .use(presenceRoutes)
     .listen(process.env.PORT || 3000);
 
 // Initialize Global WebSocket Server Reference

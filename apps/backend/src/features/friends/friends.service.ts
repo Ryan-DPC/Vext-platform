@@ -1,6 +1,7 @@
 
 import { FriendModel } from './friends.model';
 import mongoose from 'mongoose';
+import { computePresence } from '../presence/presence.service';
 
 export class FriendsService {
     static async sendFriendRequest(userId: string, friendId: string) {
@@ -75,15 +76,25 @@ export class FriendsService {
 
     static async getFriends(userId: string) {
         const rows = await FriendModel.find({ user_id: userId, status: 'accepted' })
-            .populate('friend_id', { username: 1, profile_pic: 1, socket_id: 1 })
+            .populate('friend_id', { username: 1, profile_pic: 1, socket_id: 1, is_bot: 1, presence: 1 })
             .lean();
 
-        return rows.map((r: any) => ({
-            id: r.friend_id._id.toString(),
-            username: r.friend_id.username,
-            profile_pic: r.friend_id.profile_pic,
-            status: r.friend_id.socket_id ? 'online' : 'offline'
-        }));
+        return rows
+            .filter((r: any) => r.friend_id)
+            .map((r: any) => {
+                const p = computePresence(r.friend_id);
+                return {
+                    id: r.friend_id._id.toString(),
+                    username: r.friend_id.username,
+                    profile_pic: r.friend_id.profile_pic,
+                    status: p.status,
+                    current_game: p.current_game || null,
+                    platform: p.platform || null,
+                    details: p.details || null,
+                    playing_since: p.since || null,
+                    is_bot: !!r.friend_id.is_bot
+                };
+            });
     }
 
     static async getFriendRequests(userId: string) {

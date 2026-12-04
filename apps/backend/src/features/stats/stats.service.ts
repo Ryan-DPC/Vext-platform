@@ -9,6 +9,12 @@ export class StatsService {
     static async startSession(userId: string, gameId: string) {
         if (!gameId) throw new Error('Missing gameId');
 
+        // Anciennes versions de l'app : gameId = dossier/slug du jeu (pas un ObjectId)
+        if (!mongoose.isValidObjectId(gameId)) {
+            const s = await PlaySession.create({ userId, gameKey: `vext:${gameId}`, gameName: gameId, startTime: new Date() });
+            return { sessionId: s._id, startTime: s.startTime };
+        }
+
         const session = await PlaySession.create({
             userId,
             gameId,
@@ -43,6 +49,8 @@ export class StatsService {
         session.duration = duration;
         await session.save();
 
+        if (!session.gameId) return { success: true, duration };
+
         // Update user total playtime for this game
         await UserGameStats.updateOne(
             { userId: session.userId, gameId: session.gameId },
@@ -58,51 +66,59 @@ export class StatsService {
     // --- Statistics Aggregation ---
 
     static async getGlobalStats(userId: string) {
-        // 1. Total Playtime across all games
-        const totalStats = await UserGameStats.aggregate([
-            { $match: { userId: new mongoose.Types.ObjectId(userId) } },
-            { $group: { _id: null, totalSeconds: { $sum: '$totalPlaytime' } } }
+        const uid = new mongoose.Types.ObjectId(userId);
+
+        // 1. Temps de jeu total : somme des sessions (Vext, Steam, etc.)
+        const totalStats = await PlaySession.aggregate([
+            { $match: { userId: uid } },
+            { $group: { _id: null, totalSeconds: { $sum: '$duration' } } }
         ]);
-        const totalHours = totalStats.length ? (totalStats[0].totalSeconds / 3600).toFixed(1) : "0.0";
+        const totalSeconds = totalStats.length ? totalStats[0].totalSeconds : 0;
+        const totalHours = (totalSeconds / 3600).toFixed(1);
 
-        // 2. Top 3 Most Played Games
-        const topGamesDocs = await UserGameStats.find({ userId })
-            .sort({ totalPlaytime: -1 })
-            .limit(3)
-            .populate('gameId', 'game_name image_url')
-            .lean();
-
-        const topGames = topGamesDocs.map((doc: any) => ({
-            id: doc.gameId._id,
-            name: doc.gameId.game_name,
-            image: doc.gameId.image_url,
-            hours: (doc.totalPlaytime / 3600).toFixed(1)
+        // 2. Jeux les plus joués
+        const top = await PlaySession.aggregate([
+            { $match: { userId: uid, duration: { $gt: 0 } } },
+            {
+                $group: {
+                    _id: { $ifNull: ['$gameKey', { $toString: '$gameId' }] },
+                    name: { $last: '$gameName' },
+                    platform: { $last: '$platform' },
+                    seconds: { $sum: '$duration' },
+                    lastPlayed: { $max: '$endTime' }
+                }
+            },
+            { $sort: { seconds: -1 } },
+            { $limit: 5 }
+        ]);
+        const topGames = top.map((g: any) => ({
+            id: g._id,
+            name: g.name || g._id,
+            platform: g.platform,
+            image: null,
+            hours: (g.seconds / 3600).toFixed(1),
+            minutes: Math.round(g.seconds / 60),
+            lastPlayed: g.lastPlayed
         }));
 
-        // 3. Activity Heatmap (Sessions per Day of Week / Hour)
-        // Aggregating last 30 days of sessions
-        const thirtyDaysAgo = new Date();
-        thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-
+        // 3. Activité des 7 derniers jours (heures par jour, en heure de Zurich)
+        const sevenDaysAgo = new Date();
+        sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
         const sessions = await PlaySession.find({
             userId,
-            startTime: { $gte: thirtyDaysAgo }
-        }).select('startTime duration').lean();
+            $or: [{ endTime: { $gte: sevenDaysAgo } }, { startTime: { $gte: sevenDaysAgo } }]
+        }).select('startTime endTime duration').lean();
 
-        // Transform for heatmap (last 7 days)
+        const dayKey = (d: Date) => d.toLocaleDateString('sv-SE', { timeZone: 'Europe/Zurich' });
         const last7Days: Record<string, number> = {};
         for (let i = 0; i < 7; i++) {
             const d = new Date();
             d.setDate(d.getDate() - i);
-            const dateKey = d.toISOString().split('T')[0];
-            last7Days[dateKey] = 0;
+            last7Days[dayKey(d)] = 0;
         }
-
         sessions.forEach((s: any) => {
-            const dateKey = s.startTime.toISOString().split('T')[0];
-            if (last7Days[dateKey] !== undefined) {
-                last7Days[dateKey] += (s.duration / 3600); // Add hours
-            }
+            const key = dayKey(new Date(s.endTime || s.startTime));
+            if (last7Days[key] !== undefined) last7Days[key] += (s.duration || 0) / 3600;
         });
 
         const activityData = Object.entries(last7Days)
@@ -111,6 +127,7 @@ export class StatsService {
 
         return {
             totalHours,
+            totalMinutes: Math.round(totalSeconds / 60),
             topGames,
             activityData
         };

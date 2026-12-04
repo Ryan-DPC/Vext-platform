@@ -69,7 +69,7 @@ class SocketService {
         this.socket.on('friend:status-changed', (data: any) => {
             console.log('📡 Friend status changed:', data);
             const friendsStore = useFriendsStore();
-            friendsStore.updateFriendStatus(data.userId, data.status, data.lobbyId, data.gameName);
+            friendsStore.updateFriendStatus(data.userId, data.status, data.lobbyId, data.gameName, { platform: data.platform, details: data.details });
         });
 
         // Friend request notifications

@@ -9,6 +9,10 @@ export interface Friend {
     status: 'online' | 'offline' | 'in-game'
     currentLobby?: string
     currentGame?: string
+    platform?: string | null
+    details?: string | null
+    playingSince?: string | null
+    is_bot?: boolean
 }
 
 export interface FriendRequest {
@@ -32,7 +36,12 @@ export const useFriendsStore = defineStore('friends', {
             this.loading = true
             try {
                 const response = await axios.get('/friends/list')
-                this.friends = Array.isArray(response.data) ? response.data : (response.data.friends || [])
+                const list = Array.isArray(response.data) ? response.data : (response.data.friends || [])
+                this.friends = list.map((f: any) => ({
+                    ...f,
+                    currentGame: f.status === 'in-game' ? (f.current_game || f.currentGame) : undefined,
+                    playingSince: f.playing_since || null
+                }))
             } catch (error) {
                 console.error('Failed to fetch friends:', error)
             } finally {
@@ -102,13 +111,26 @@ export const useFriendsStore = defineStore('friends', {
             }
         },
 
-        updateFriendStatus(userId: string, status: 'online' | 'offline' | 'in-game', lobbyId?: string, gameName?: string) {
+        updateFriendStatus(userId: string, status: 'online' | 'offline' | 'in-game', lobbyId?: string, gameName?: string, extra?: { platform?: string; details?: string }) {
             const friend = this.friends.find(f => f.id === userId)
             if (friend) {
-                friend.status = status
+                // Un bot ne passe jamais hors ligne ; la présence « en jeu » arrive par l'API
+                friend.status = friend.is_bot && status === 'offline' ? 'online' : status
                 friend.currentLobby = status === 'in-game' ? lobbyId : undefined
                 friend.currentGame = status === 'in-game' ? gameName : undefined
+                friend.platform = status === 'in-game' ? extra?.platform ?? null : null
+                friend.details = status === 'in-game' ? extra?.details ?? null : null
+            } else if (status !== 'offline') {
+                // Nouvel ami (ex. bot ajouté) : recharge la liste
+                this.fetchFriends()
             }
+        },
+
+        /** Rafraîchit la liste régulièrement (filet de sécurité si un événement WS est perdu). */
+        startPolling(intervalMs = 30000) {
+            const self = this as any
+            if (self._poll) return
+            self._poll = setInterval(() => this.fetchFriends(), intervalMs)
         },
 
         togglePopup() {

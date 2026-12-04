@@ -1,4 +1,5 @@
 import { Elysia, t } from 'elysia';
+import { createHash } from 'node:crypto';
 import dotenv from 'dotenv';
 dotenv.config();
 import { cors } from '@elysiajs/cors';
@@ -41,6 +42,26 @@ const app = new Elysia()
         name: 'jwt',
         secret: JWT_SECRET
     }))
+    // Relais interne : le backend publie un événement vers des topics `user:<id>`
+    .post('/internal/publish', ({ body, headers, set }) => {
+        const expected = createHash('sha256').update(`vext-ws-relay:${JWT_SECRET}`).digest('hex');
+        if (headers['x-internal-secret'] !== expected) {
+            set.status = 403;
+            return { ok: false };
+        }
+        const { topics, type, data } = body as { topics: string[]; type: string; data: unknown };
+        const message = JSON.stringify({ type, data });
+        let sent = 0;
+        for (const topic of (topics || []).slice(0, 500)) {
+            if (typeof topic === 'string' && topic.startsWith('user:')) {
+                app.server?.publish(topic, message);
+                sent++;
+            }
+        }
+        return { ok: true, sent };
+    }, {
+        body: t.Object({ topics: t.Array(t.String()), type: t.String(), data: t.Any() })
+    })
     .ws('/', {
         async open(ws) {
             try {

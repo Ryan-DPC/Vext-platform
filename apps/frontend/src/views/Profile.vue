@@ -24,12 +24,37 @@ const globalStats = ref<any>(null);
 const friends = ref<any[]>([])
 const recentGames = ref<any[]>([])
 
+const groups = ref<any[]>([])
+
 const fetchFriends = async () => {
   try {
     const response = await axios.get('/friends/list')
-    friends.value = response.data.friends || []
+    friends.value = Array.isArray(response.data) ? response.data : (response.data.friends || [])
   } catch (error) { console.error('Failed to fetch friends') }
 }
+
+const fetchGroups = async () => {
+  try {
+    const response = await axios.get('/groups/my-groups')
+    groups.value = Array.isArray(response.data) ? response.data : (response.data.groups || [])
+  } catch (error) { console.error('Failed to fetch groups') }
+}
+
+/** « 2 h 05 » ou « 12 min » à partir de minutes. */
+const formatPlaytime = (minutes?: number) => {
+  const m = Math.max(0, Math.round(minutes || 0))
+  if (m < 60) return `${m} min`
+  return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`
+}
+
+const friendStatusText = (f: any) => {
+  if (f.status === 'in-game') return f.current_game ? `En jeu · ${f.current_game}` : 'En jeu'
+  return f.status === 'online' ? 'En ligne' : 'Hors ligne'
+}
+
+const platformLabel = (p?: string) => ({ steam: 'Steam', vext: 'Vext', epic: 'Epic', riot: 'Riot' } as Record<string, string>)[p || ''] || ''
+
+let refreshTimer: ReturnType<typeof setInterval> | null = null
 
 const fetchRecentGames = async () => {
   try {
@@ -102,6 +127,7 @@ watch(equippedBackground, (newVal) => {
 
 onUnmounted(() => {
   layoutStore.setBackground(null)
+  if (refreshTimer) clearInterval(refreshTimer)
 })
 
 onMounted(async () => {
@@ -111,9 +137,12 @@ onMounted(async () => {
       itemStore.fetchMyItems(),
       fetchFriends(),
       fetchRecentGames(),
-      fetchGlobalStats()
+      fetchGlobalStats(),
+      fetchGroups()
   ])
   profileLoaded.value = true
+  // Temps de jeu et statuts des amis à jour pendant qu'on joue
+  refreshTimer = setInterval(() => { fetchGlobalStats(); fetchFriends() }, 60000)
 })
 
 const filteredInventory = computed(() => {
@@ -220,7 +249,15 @@ const unequipItem = async (itemId: string) => {
                 <div class="stat-row">
                     <div class="stat-item">
                         <span class="stat-label">Total Playtime</span>
-                        <span class="stat-value">{{ globalStats.totalHours }}h</span>
+                        <span class="stat-value">{{ globalStats.totalMinutes != null ? formatPlaytime(globalStats.totalMinutes) : globalStats.totalHours + 'h' }}</span>
+                    </div>
+                </div>
+                <div class="top-games" v-if="globalStats.topGames?.length">
+                    <div class="top-games-title">Jeux les plus joués</div>
+                    <div v-for="g in globalStats.topGames" :key="g.id" class="top-game-row">
+                        <span class="tg-name">{{ g.name }}</span>
+                        <span v-if="platformLabel(g.platform)" class="tg-platform">{{ platformLabel(g.platform) }}</span>
+                        <span class="tg-time">{{ formatPlaytime(g.minutes ?? Number(g.hours) * 60) }}</span>
                     </div>
                 </div>
                 <div class="chart-wrapper" v-if="globalStats.activityData">
@@ -311,7 +348,7 @@ const unequipItem = async (itemId: string) => {
                 <img :src="friend.profile_pic || defaultGameImg" class="friend-pic">
                 <div class="friend-info">
                   <span class="f-name">{{ friend.username }}</span>
-                  <span class="f-status">{{ friend.status || 'Online' }}</span>
+                  <span class="f-status" :class="'st-' + (friend.status || 'offline')">{{ friendStatusText(friend) }}</span>
                 </div>
                 <div class="f-level">{{ friend.level || 1 }}</div>
               </div>
@@ -325,7 +362,11 @@ const unequipItem = async (itemId: string) => {
               <h3>Groups</h3>
             </div>
             <div class="groups-list">
-              <div class="no-groups">No groups joined</div>
+              <div v-for="g in groups" :key="g.id" class="group-item">
+                <span class="g-name">{{ g.name }}</span>
+                <span class="g-members">{{ g.members?.length || 1 }} membre{{ (g.members?.length || 1) > 1 ? 's' : '' }}</span>
+              </div>
+              <div v-if="groups.length === 0" class="no-groups">No groups joined</div>
             </div>
           </div>
 
@@ -611,6 +652,17 @@ const unequipItem = async (itemId: string) => {
     display: flex; flex-direction: column; align-items: center;
 }
 .stat-label { color: var(--text-dim); font-size: 0.9rem; margin-bottom: 5px; }
+.top-games { margin-bottom: 18px; }
+.top-games-title { color: var(--text-dim); font-size: 0.85rem; margin-bottom: 8px; }
+.top-game-row { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 6px; background: rgba(255,255,255,0.03); margin-bottom: 4px; }
+.tg-name { flex: 1; color: #eee; font-size: 0.9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tg-platform { font-size: 0.7rem; padding: 2px 6px; border-radius: 4px; background: rgba(102,192,244,0.15); color: #66c0f4; }
+.tg-time { color: var(--neon-cyan); font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+.f-status.st-in-game { color: #66c0f4; }
+.f-status.st-online { color: #4ade80; }
+.group-item { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,0.05); }
+.g-name { color: #eee; }
+.g-members { color: var(--text-dim); font-size: 0.85rem; }
 .stat-value { font-family: 'Orbitron', sans-serif; font-size: 1.8rem; color: var(--neon-cyan); }
 .chart-wrapper { height: 250px; }
 

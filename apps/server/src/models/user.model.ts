@@ -50,8 +50,12 @@ const userSchema = new Schema(
                 return this.findOne({ socket_id: socketId });
             },
             async getFriends(userId: string) {
-                const user = await this.findById(userId).populate('friends', 'username socket_id is_online'); // Select fields
-                return user ? user.friends : [];
+                // Les amitiés sont dans la collection « friends » du backend (une ligne par sens)
+                if (!mongoose.isValidObjectId(userId)) return [];
+                const rows = await mongoose.connection.collection('friends')
+                    .find({ user_id: new mongoose.Types.ObjectId(userId), status: 'accepted' }, { projection: { friend_id: 1 } })
+                    .toArray();
+                return rows.map((r: any) => ({ id: r.friend_id.toString() }));
             }
         }
     }

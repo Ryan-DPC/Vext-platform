@@ -5,6 +5,7 @@ using Breachline.Player;
 using Breachline.Vext;
 using Unity.Netcode;
 using Unity.Netcode.Transports.UTP;
+using System.Collections;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem.UI;
@@ -35,12 +36,18 @@ namespace Breachline.UI
         private Text _weaponLabel;
         private Text _skinLabel;
         private Transform _cardsContainer;
+        private Transform _friendsList;
+        private Text _menuStatusText;
+        private GameObject _addBotBtn;
+        private Coroutine _joinRoutine;
 
         private Font _font;
         private bool _reportedResult;
         private int _selectedWeaponIdx;
         private int _selectedSkinIdx;
         private string _lastPresenceKey;
+        private bool _botPickedThisDraft;
+        private float _nextSocialRefresh = 20f;
 
         private void Awake()
         {
@@ -49,6 +56,79 @@ namespace Breachline.UI
             _font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             EnsureEventSystem();
             BuildCanvas();
+        }
+
+        private void Start()
+        {
+            if (VextBridge.Config.IsBot)
+            {
+                // Instance bot : pas besoin de 60+ images/s, et on lance le réseau tout de suite
+                Application.targetFrameRate = 30;
+                StartCoroutine(BotNetworkRoutine());
+            }
+        }
+
+        private IEnumerator BotNetworkRoutine()
+        {
+            yield return null;
+            var nm = NetworkManager.Singleton;
+            if (nm == null) yield break;
+            var transport = nm.GetComponent<UnityTransport>();
+
+            if (VextBridge.Config.BotHost)
+            {
+                if (transport != null) transport.SetConnectionData("0.0.0.0", 7777);
+                nm.StartHost();
+                Debug.Log("[Bot] Hôte démarré sur le port 7777");
+                // L'hôte bot se ferme quand le joueur humain est parti
+                float idleSince = Time.realtimeSinceStartup;
+                bool hadGuest = false;
+                while (true)
+                {
+                    yield return new WaitForSecondsRealtime(1f);
+                    int clients = nm.IsListening ? nm.ConnectedClientsList.Count : 0;
+                    if (clients > 1) { hadGuest = true; idleSince = Time.realtimeSinceStartup; }
+                    else if ((hadGuest && Time.realtimeSinceStartup - idleSince > 5f) || Time.realtimeSinceStartup - idleSince > 120f)
+                    {
+                        Debug.Log("[Bot] Plus de joueur, fermeture.");
+                        Application.Quit();
+                        yield break;
+                    }
+                }
+            }
+
+            // Rejoint l'hôte, en réessayant pendant une minute
+            float giveUp = Time.realtimeSinceStartup + 60f;
+            bool wasConnected = false;
+            while (true)
+            {
+                if (!nm.IsListening)
+                {
+                    if (wasConnected || Time.realtimeSinceStartup > giveUp)
+                    {
+                        Debug.Log("[Bot] Partie terminée ou hôte introuvable, fermeture.");
+                        Application.Quit();
+                        yield break;
+                    }
+                    if (transport != null) transport.SetConnectionData(VextBridge.Config.BotJoinAddress, 7777);
+                    nm.StartClient();
+                    Debug.Log($"[Bot] Connexion à {VextBridge.Config.BotJoinAddress}:7777…");
+                    float until = Time.realtimeSinceStartup + 5f;
+                    while (Time.realtimeSinceStartup < until && !nm.IsConnectedClient) yield return null;
+                    if (!nm.IsConnectedClient && nm.IsListening) nm.Shutdown();
+                    yield return new WaitForSecondsRealtime(1f);
+                }
+                else
+                {
+                    if (nm.IsConnectedClient) wasConnected = true;
+                    yield return new WaitForSecondsRealtime(1f);
+                }
+            }
+        }
+
+        private void OnApplicationQuit()
+        {
+            VextBotLauncher.StopAll();
         }
 
         private void OnEnable()
@@ -71,6 +151,13 @@ namespace Breachline.UI
 
         private void Update()
         {
+            // Amis / groupes Vext rafraîchis régulièrement (statuts en direct)
+            if (VextBridge.Config.HasAuth && !VextBridge.Config.IsBot && Time.unscaledTime >= _nextSocialRefresh)
+            {
+                _nextSocialRefresh = Time.unscaledTime + 20f;
+                _ = VextBridge.FetchSocialAsync();
+            }
+
             var nm = NetworkManager.Singleton;
             bool isConnected = nm != null && nm.IsListening;
 
@@ -114,6 +201,25 @@ namespace Breachline.UI
                              && localPlayer != null
                              && localPlayer.TeamId.Value == mgr.ClientDraftTeam;
 
+            if (VextBridge.Config.IsBot)
+            {
+                // Le bot choisit une carte au hasard sans afficher le draft
+                if (showDraft && !_botPickedThisDraft && mgr.ClientOfferedCardIds.Length > 0)
+                {
+                    _botPickedThisDraft = true;
+                    mgr.SubmitCardPickServerRpc(mgr.ClientOfferedCardIds[Random.Range(0, mgr.ClientOfferedCardIds.Length)]);
+                }
+                if (!showDraft) _botPickedThisDraft = false;
+                showDraft = false;
+            }
+
+            if (_addBotBtn != null)
+            {
+                _addBotBtn.SetActive(nm.IsServer && !VextBridge.Config.IsBot
+                    && mgr.Phase.Value != MatchPhase.MatchOver
+                    && nm.ConnectedClientsList.Count < 4);
+            }
+
             if (showDraft && !_draftPanel.activeSelf)
             {
                 RefreshDraftCards();
@@ -152,10 +258,11 @@ namespace Breachline.UI
                 int onlineCount = 0;
                 foreach (var f in VextBridge.Friends)
                 {
-                    if (f.status == "online") onlineCount++;
+                    if (f.status == "online" || f.status == "in-game") onlineCount++;
                 }
                 _vextBadgeText.text = $"VEXT: {uname}   |   Amis: {VextBridge.Friends.Count} ({onlineCount} en ligne)   |   Groupes: {VextBridge.Groups.Count}";
                 if (_vextLoginBox != null) _vextLoginBox.SetActive(false);
+                RebuildFriendsList();
             }
             else
             {
@@ -206,12 +313,104 @@ namespace Breachline.UI
 
         private void OnJoinClicked()
         {
-            var nm = NetworkManager.Singleton;
-            if (nm == null) return;
-            var transport = nm.GetComponent<UnityTransport>();
             string ip = string.IsNullOrWhiteSpace(_ipInput.text) ? "127.0.0.1" : _ipInput.text.Trim();
-            if (transport != null) transport.SetConnectionData(ip, 7777);
-            nm.StartClient();
+            JoinAddress(ip, 1);
+        }
+
+        private void JoinAddress(string ip, int attempts)
+        {
+            if (_joinRoutine != null) StopCoroutine(_joinRoutine);
+            _joinRoutine = StartCoroutine(JoinRoutine(ip, attempts));
+        }
+
+        private IEnumerator JoinRoutine(string ip, int attempts)
+        {
+            var nm = NetworkManager.Singleton;
+            if (nm == null) yield break;
+            var transport = nm.GetComponent<UnityTransport>();
+            for (int i = 1; i <= attempts; i++)
+            {
+                SetMenuStatus(attempts > 1 ? $"Connexion à {ip}… (essai {i}/{attempts})" : $"Connexion à {ip}…");
+                if (nm.IsListening) nm.Shutdown();
+                yield return null;
+                if (transport != null) transport.SetConnectionData(ip, 7777);
+                nm.StartClient();
+                float until = Time.realtimeSinceStartup + 5f;
+                while (Time.realtimeSinceStartup < until && !nm.IsConnectedClient) yield return null;
+                if (nm.IsConnectedClient)
+                {
+                    SetMenuStatus("");
+                    _joinRoutine = null;
+                    yield break;
+                }
+                if (nm.IsListening) nm.Shutdown();
+                yield return new WaitForSecondsRealtime(1.5f);
+            }
+            SetMenuStatus($"Impossible de rejoindre {ip}:7777 (aucune partie hébergée ?)");
+            _joinRoutine = null;
+        }
+
+        private void SetMenuStatus(string msg)
+        {
+            if (_menuStatusText != null) _menuStatusText.text = msg;
+        }
+
+        /// <summary>Héberge une partie et y fait entrer un bot.</summary>
+        private void OnPlayWithBotClicked()
+        {
+            OnHostClicked();
+            VextBotLauncher.SpawnJoiningBot("127.0.0.1");
+        }
+
+        /// <summary>Le bot héberge, puis on le rejoint.</summary>
+        private void OnJoinBotClicked()
+        {
+            if (!VextBotLauncher.SpawnHostBot())
+            {
+                SetMenuStatus("Impossible de lancer le bot.");
+                return;
+            }
+            JoinAddress("127.0.0.1", 8);
+        }
+
+        private void RebuildFriendsList()
+        {
+            if (_friendsList == null) return;
+            for (int i = _friendsList.childCount - 1; i >= 0; i--) Destroy(_friendsList.GetChild(i).gameObject);
+
+            if (VextBridge.Friends.Count == 0)
+            {
+                string msg = VextBridge.Config.HasAuth ? "Aucun ami Vext pour l'instant" : "Lance le jeu depuis Vext pour voir tes amis";
+                CreateText(_friendsList, "NoFriends", msg, 13, TextAnchor.MiddleCenter, new Color(0.6f, 0.65f, 0.75f))
+                    .rectTransform.sizeDelta = new Vector2(560, 24);
+                return;
+            }
+            foreach (var f in VextBridge.Friends)
+            {
+                string state = f.status == "in-game"
+                    ? "En jeu" + (string.IsNullOrEmpty(f.current_game) ? "" : " · " + f.current_game)
+                    : f.status == "online" ? "En ligne" : "Hors ligne";
+                Color c = f.status == "in-game" ? new Color(0.45f, 0.75f, 1f)
+                        : f.status == "online" ? new Color(0.35f, 0.85f, 0.55f)
+                        : new Color(0.55f, 0.58f, 0.65f);
+                var row = new GameObject("Friend_" + f.username, typeof(RectTransform), typeof(HorizontalLayoutGroup));
+                row.transform.SetParent(_friendsList, false);
+                row.GetComponent<RectTransform>().sizeDelta = new Vector2(560, 30);
+                var hlg = row.GetComponent<HorizontalLayoutGroup>();
+                hlg.spacing = 8;
+                hlg.childAlignment = TextAnchor.MiddleCenter;
+                hlg.childControlWidth = false;
+                hlg.childControlHeight = false;
+                var label = CreateText(row.transform, "Name", $"{f.username}  —  {state}", 14, TextAnchor.MiddleLeft, c);
+                label.rectTransform.sizeDelta = new Vector2(f.is_bot ? 300 : 540, 30);
+                if (f.is_bot)
+                {
+                    CreateButton(row.transform, "InviteBot", "INVITER", new Vector2(110, 28), new Color(0.145f, 0.388f, 0.922f), OnPlayWithBotClicked)
+                        .GetComponentInChildren<Text>().fontSize = 13;
+                    CreateButton(row.transform, "JoinBot", "REJOINDRE", new Vector2(120, 28), new Color(0.20f, 0.255f, 0.333f), OnJoinBotClicked)
+                        .GetComponentInChildren<Text>().fontSize = 13;
+                }
+            }
         }
 
         private void RefreshDraftCards()
@@ -244,7 +443,52 @@ namespace Breachline.UI
         {
             if (FindFirstObjectByType<EventSystem>() != null) return;
             var es = new GameObject("EventSystem", typeof(EventSystem), typeof(InputSystemUIInputModule));
+            var module = es.GetComponent<InputSystemUIInputModule>();
+            if (module.actionsAsset == null) module.AssignDefaultActions();
             DontDestroyOnLoad(es);
+            Debug.Log($"[BreachlineUI] EventSystem créé (actions: {(module.actionsAsset != null ? module.actionsAsset.name : "aucune")}, souris: {(UnityEngine.InputSystem.Mouse.current != null)})");
+        }
+
+        // ---- Filet de sécurité pour les clics ----
+        // Si le module d'entrée UI ne transmet pas le clic (cas observé sur certains PC),
+        // on fait nous-mêmes le raycast UI au relâchement du bouton gauche.
+        private int _clickHandledFrame = -1;
+        private bool _pressStarted;
+
+        private void LateUpdate()
+        {
+            var mouse = UnityEngine.InputSystem.Mouse.current;
+            bool down = (mouse != null && mouse.leftButton.wasPressedThisFrame) || Input.GetMouseButtonDown(0);
+            bool up = (mouse != null && mouse.leftButton.wasReleasedThisFrame) || Input.GetMouseButtonUp(0);
+            if (down) _pressStarted = true;
+            if (!up || !_pressStarted) return;
+            _pressStarted = false;
+            if (_clickHandledFrame == Time.frameCount) return; // le module UI a déjà géré ce clic
+
+            var es = EventSystem.current;
+            if (es == null) return;
+            Vector2 pos = mouse != null ? mouse.position.ReadValue() : (Vector2)Input.mousePosition;
+            var data = new PointerEventData(es) { position = pos };
+            var hits = new System.Collections.Generic.List<RaycastResult>();
+            es.RaycastAll(data, hits);
+            foreach (var hit in hits)
+            {
+                var input = hit.gameObject.GetComponentInParent<InputField>();
+                if (input != null && input.interactable)
+                {
+                    es.SetSelectedGameObject(input.gameObject);
+                    input.ActivateInputField();
+                    return;
+                }
+                var btn = hit.gameObject.GetComponentInParent<Button>();
+                if (btn != null && btn.interactable && btn.gameObject.activeInHierarchy)
+                {
+                    Debug.Log($"[BreachlineUI] Clic de secours sur {btn.name}");
+                    btn.onClick.Invoke();
+                    return;
+                }
+            }
+            Debug.Log($"[BreachlineUI] Clic sans bouton à {pos} ({hits.Count} cibles, première: {(hits.Count > 0 ? hits[0].gameObject.name : "-")})");
         }
 
         private void BuildCanvas()
@@ -271,7 +515,10 @@ namespace Breachline.UI
             CreateButton(_vextLoginBox.transform, "VextLoginBtn", "CONNEXION VEXT", new Vector2(260, 36), new Color(0.18f, 0.50f, 0.42f), OnVextLoginClicked);
             RefreshVextBadge();
 
-            _ipInput = CreateInputField(menuCol.transform, "127.0.0.1");
+            var friendsTitle = CreateText(menuCol.transform, "FriendsTitle", "AMIS VEXT", 13, TextAnchor.MiddleCenter, new Color(0.75f, 0.8f, 0.9f));
+            friendsTitle.rectTransform.sizeDelta = new Vector2(560, 22);
+            _friendsList = CreateVerticalGroup(menuCol.transform, "FriendsList", 2).transform;
+            RebuildFriendsList();
 
             var weaponBtn = CreateButton(menuCol.transform, "WeaponBtn",
                 $"ARME: {WeaponCatalog.GetByIndex(_selectedWeaponIdx).Name}",
@@ -283,8 +530,26 @@ namespace Breachline.UI
                 new Vector2(260, 40), new Color(0.16f, 0.20f, 0.27f), CycleSkin);
             _skinLabel = skinBtn.GetComponentInChildren<Text>();
 
-            CreateButton(menuCol.transform, "HostBtn", "HOST MATCH (2v2)", new Vector2(260, 46), new Color(0.145f, 0.388f, 0.922f), OnHostClicked);
-            CreateButton(menuCol.transform, "JoinBtn", "JOIN MATCH", new Vector2(260, 46), new Color(0.20f, 0.255f, 0.333f), OnJoinClicked);
+            CreateButton(menuCol.transform, "HostBtn", "HÉBERGER UNE PARTIE (2v2)", new Vector2(300, 44), new Color(0.145f, 0.388f, 0.922f), OnHostClicked);
+            CreateButton(menuCol.transform, "BotBtn", "JOUER AVEC UN BOT", new Vector2(300, 40), new Color(0.42f, 0.25f, 0.70f), OnPlayWithBotClicked);
+
+            // Rejoindre en direct : l'adresse IP de l'ami qui héberge (même réseau / LAN)
+            var ipLabel = CreateText(menuCol.transform, "IpLabel", "Rejoindre un ami en LAN — adresse IP de l'hôte :", 13, TextAnchor.MiddleCenter, new Color(0.6f, 0.65f, 0.75f));
+            ipLabel.rectTransform.sizeDelta = new Vector2(560, 22);
+            var joinRow = new GameObject("JoinRow", typeof(RectTransform), typeof(HorizontalLayoutGroup));
+            joinRow.transform.SetParent(menuCol.transform, false);
+            joinRow.GetComponent<RectTransform>().sizeDelta = new Vector2(420, 40);
+            var jr = joinRow.GetComponent<HorizontalLayoutGroup>();
+            jr.spacing = 8;
+            jr.childAlignment = TextAnchor.MiddleCenter;
+            jr.childControlWidth = false;
+            jr.childControlHeight = false;
+            _ipInput = CreateInputField(joinRow.transform, "127.0.0.1");
+            _ipInput.GetComponent<RectTransform>().sizeDelta = new Vector2(200, 40);
+            CreateButton(joinRow.transform, "JoinBtn", "REJOINDRE", new Vector2(150, 40), new Color(0.20f, 0.255f, 0.333f), OnJoinClicked);
+
+            _menuStatusText = CreateText(menuCol.transform, "MenuStatus", "", 13, TextAnchor.MiddleCenter, new Color(1f, 0.75f, 0.4f));
+            _menuStatusText.rectTransform.sizeDelta = new Vector2(560, 22);
 
             // 2. HUD Panel
             _hudPanel = CreatePanel(_canvas.transform, "HudPanel", Color.clear);
@@ -297,6 +562,11 @@ namespace Breachline.UI
             var bottomBar = CreateRect(_hudPanel.transform, "BottomBar", new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0, 32), new Vector2(520, 36));
             bottomBar.gameObject.AddComponent<Image>().color = new Color(0.082f, 0.102f, 0.137f, 0.90f);
             _hpText = CreateText(bottomBar, "HpText", "HP: 100", 16, TextAnchor.MiddleCenter, new Color(0.30f, 0.85f, 0.55f));
+
+            var addBotWrap = CreateRect(_hudPanel.transform, "AddBotWrap", new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-100, -34), new Vector2(170, 40));
+            _addBotBtn = CreateButton(addBotWrap, "AddBotBtn", "+ AJOUTER UN BOT", new Vector2(170, 38), new Color(0.42f, 0.25f, 0.70f, 0.95f),
+                () => VextBotLauncher.SpawnJoiningBot("127.0.0.1"));
+            _addBotBtn.GetComponentInChildren<Text>().fontSize = 14;
 
             // 3. Draft Panel
             _draftPanel = CreatePanel(_canvas.transform, "DraftPanel", new Color(0.05f, 0.06f, 0.09f, 0.88f));
@@ -402,7 +672,10 @@ namespace Breachline.UI
             go.transform.SetParent(parent, false);
             go.GetComponent<RectTransform>().sizeDelta = size;
             go.GetComponent<Image>().color = bgColor;
-            go.GetComponent<Button>().onClick.AddListener(onClick);
+            var button = go.GetComponent<Button>();
+            // Marque le clic comme géré pour que le filet de sécurité ne le rejoue pas
+            button.onClick.AddListener(() => _clickHandledFrame = Time.frameCount);
+            button.onClick.AddListener(onClick);
 
             var txt = CreateText(go.transform, "Label", label, 16, TextAnchor.MiddleCenter, Color.white);
             txt.rectTransform.anchorMin = Vector2.zero;

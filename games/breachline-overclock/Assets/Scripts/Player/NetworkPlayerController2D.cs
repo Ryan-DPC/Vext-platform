@@ -177,9 +177,96 @@ namespace Breachline.Player
             }
         }
 
+        // ---- Bot (ami simulé lancé avec --vext-bot) ----
+        private float _botNextDecision;
+        private float _botStuckTimer;
+        private float _botStrafeSign = 1f;
+        private Vector2 _botWander;
+
+        /// <summary>Vrai quand le bot veut tirer (lu par NetworkWeapon2D).</summary>
+        public bool BotWantsFire { get; private set; }
+
+        private void BotUpdate()
+        {
+            if (_dashTimer > 0f) _dashTimer -= Time.deltaTime;
+            if (_dashCooldownTimer > 0f) _dashCooldownTimer -= Time.deltaTime;
+
+            if (Time.time >= _botNextDecision)
+            {
+                _botNextDecision = Time.time + Random.Range(0.8f, 1.8f);
+                _botWander = Random.insideUnitCircle.normalized;
+                // Se dirige à peu près vers l'ennemi vivant le plus proche (avec un écart pour contourner les murs)
+                NetworkPlayerController2D closest = null;
+                float bestD = float.MaxValue;
+                foreach (var other in AllPlayers)
+                {
+                    if (other == null || other == this || !other.IsAlive.Value || other.TeamId.Value == TeamId.Value) continue;
+                    float d = ((Vector2)other.transform.position - (Vector2)transform.position).sqrMagnitude;
+                    if (d < bestD) { bestD = d; closest = other; }
+                }
+                if (closest != null && _botStuckTimer <= 0f && Random.value < 0.75f)
+                {
+                    Vector2 toEnemy = ((Vector2)closest.transform.position - (Vector2)transform.position).normalized;
+                    _botWander = (Vector2)(Quaternion.Euler(0f, 0f, Random.Range(-55f, 55f)) * toEnemy);
+                }
+                _botStrafeSign = Random.value < 0.5f ? -1f : 1f;
+            }
+
+            // Ennemi visible le plus proche (dans le cône de vision, sans mur entre les deux)
+            NetworkPlayerController2D target = null;
+            float best = float.MaxValue;
+            foreach (var other in AllPlayers)
+            {
+                if (other == null || other == this || !other.IsAlive.Value || other.TeamId.Value == TeamId.Value) continue;
+                float d = ((Vector2)other.transform.position - (Vector2)transform.position).sqrMagnitude;
+                bool seen = visionCone == null || visionCone.CanSeePoint(other.transform.position);
+                if (seen && d < best) { best = d; target = other; }
+            }
+
+            Vector2 aim;
+            if (target != null)
+            {
+                Vector2 to = (Vector2)target.transform.position - (Vector2)transform.position;
+                aim = to;
+                Vector2 strafe = new Vector2(-to.y, to.x).normalized * _botStrafeSign;
+                Vector2 approach = to.magnitude > 8f ? to.normalized : (to.magnitude < 4f ? -to.normalized : Vector2.zero);
+                _moveInput = (strafe + approach).normalized;
+                BotWantsFire = true;
+            }
+            else
+            {
+                _moveInput = _botWander;
+                aim = _botWander;
+                BotWantsFire = false;
+            }
+
+            // Bloqué contre un mur : nouvelle direction
+            if (_rb != null && _moveInput.sqrMagnitude > 0.01f && _rb.linearVelocity.sqrMagnitude < 0.5f)
+            {
+                _botStuckTimer += Time.deltaTime;
+                if (_botStuckTimer > 0.35f) { _botStuckTimer = 0f; _botNextDecision = 0f; }
+            }
+            else _botStuckTimer = 0f;
+
+            if (aim.sqrMagnitude > 0.001f)
+            {
+                float angle = Mathf.Atan2(aim.y, aim.x) * Mathf.Rad2Deg - 90f;
+                transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.Euler(0f, 0f, angle), Time.deltaTime * 10f);
+            }
+        }
+
         private void Update()
         {
-            if (!IsOwner || !IsAlive.Value) return;
+            if (!IsOwner || !IsAlive.Value)
+            {
+                BotWantsFire = false;
+                return;
+            }
+            if (VextBridge.Config.IsBot)
+            {
+                BotUpdate();
+                return;
+            }
 
             var kb = Keyboard.current;
             var mouse = Mouse.current;

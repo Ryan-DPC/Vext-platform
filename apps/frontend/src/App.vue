@@ -1,5 +1,5 @@
 <script setup>
-import { defineAsyncComponent, onMounted } from 'vue'
+import { defineAsyncComponent, onMounted, watch } from 'vue'
 import { RouterView } from 'vue-router'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import ToastNotification from './components/ToastNotification.vue'
@@ -11,20 +11,19 @@ const UpdateModal = defineAsyncComponent(() => import('./components/UpdateModal.
 const ChatPopup = defineAsyncComponent(() => import('@/components/ChatPopup.vue'))
 import { useDownloadStore } from '@/stores/downloadStore'
 import { useUserStore } from '@/stores/userStore'
+import { useFriendsStore } from '@/stores/friendsStore'
 import { useChatStore } from '@/stores/chatStore'
 import { useThemeStore } from '@/stores/themeStore'
 import { useUpdaterStore } from '@/stores/updaterStore'
 import { useSteamPurchaseStore } from '@/stores/steamPurchaseStore'
-import { useLobbyStore } from '@/stores/lobbyStore'
-import { socketService } from '@/services/socket'
-import tauriAPI from '@/tauri-adapter'
+import { presenceTracker } from '@/services/presenceTracker'
 
 const userStore = useUserStore()
+const friendsStore = useFriendsStore()
 const chatStore = useChatStore()
 const themeStore = useThemeStore() // Initialize theme
 const updaterStore = useUpdaterStore()
 const steamPurchaseStore = useSteamPurchaseStore()
-const lobbyStore = useLobbyStore()
 const downloadStore = useDownloadStore()
 
 onMounted(async () => {
@@ -42,21 +41,15 @@ onMounted(async () => {
   steamPurchaseStore.init()
   downloadStore.initListeners()
 
-  if (window.__TAURI_INTERNALS__) {
-    tauriAPI.onGameStatus((payload) => {
-      if (payload?.status === 'running') {
-        socketService.updateStatus('in-game', lobbyStore.currentLobby?.id, payload.gameName || payload.folderName)
-      }
-    })
-    tauriAPI.onGamePresence?.((payload) => {
-      const baseName = payload?.gameName || 'En jeu'
-      const details = payload?.details ? `${baseName} (${payload.details})` : baseName
-      socketService.updateStatus('in-game', payload?.lobbyId || lobbyStore.currentLobby?.id, details)
-    })
-    tauriAPI.onGameExited(() => {
-      socketService.updateStatus('online')
-    })
-  }
+  // Présence « En jeu » (Vext + Steam) et temps de jeu : suivi tant qu'on est connecté
+  watch(() => userStore.isAuthenticated, (auth) => {
+    if (auth && window.__TAURI_INTERNALS__) presenceTracker.start()
+    else presenceTracker.stop()
+    if (auth) {
+      friendsStore.fetchFriends()
+      friendsStore.startPolling()
+    }
+  }, { immediate: true })
   // Verification silencieuse des mises a jour 3s apres l'ouverture
   setTimeout(() => {
     updaterStore.checkForUpdates(true)

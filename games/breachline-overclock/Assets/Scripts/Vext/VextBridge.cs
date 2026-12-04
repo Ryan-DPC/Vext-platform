@@ -15,6 +15,8 @@ namespace Breachline.Vext
         public string username;
         public string profile_pic;
         public string status;
+        public string current_game;
+        public bool is_bot;
     }
 
     [Serializable]
@@ -43,6 +45,12 @@ namespace Breachline.Vext
         public int Tokens;
         public int IpcPort;
         public bool IsSpectator;
+        /// <summary>Instance bot (ami simulé) : joue toute seule, sans interface.</summary>
+        public bool IsBot;
+        /// <summary>Bot : héberge la partie au lieu de rejoindre.</summary>
+        public bool BotHost;
+        /// <summary>Bot : adresse de l'hôte à rejoindre (127.0.0.1 par défaut).</summary>
+        public string BotJoinAddress;
         public bool HasAuth => !string.IsNullOrEmpty(AuthToken);
     }
 
@@ -147,6 +155,17 @@ namespace Breachline.Vext
                         cfg.IsSpectator = true;
                         continue;
                     }
+                    if (args[i] == "--vext-bot")
+                    {
+                        cfg.IsBot = true;
+                        continue;
+                    }
+                    if (args[i] == "--bot-host")
+                    {
+                        cfg.IsBot = true;
+                        cfg.BotHost = true;
+                        continue;
+                    }
                     if (i >= args.Length - 1) continue;
                     switch (args[i])
                     {
@@ -165,6 +184,10 @@ namespace Breachline.Vext
                         case "--vext-username":
                             cfg.Username = args[++i];
                             break;
+                        case "--bot-join":
+                            cfg.IsBot = true;
+                            cfg.BotJoinAddress = args[++i];
+                            break;
                         case "--vext-ipc-port":
                             if (int.TryParse(args[++i], out int parsedPort)) cfg.IpcPort = parsedPort;
                             break;
@@ -177,7 +200,25 @@ namespace Breachline.Vext
                 cfg.IpcPort = envPort;
             }
 
+            if (cfg.IsBot)
+            {
+                // Le bot hérite de l'environnement du joueur qui l'a lancé : il ne doit jamais
+                // utiliser son compte Vext ni envoyer de présence à sa place.
+                cfg.AuthToken = string.Empty;
+                cfg.IpcPort = 0;
+                cfg.UserId = string.Empty;
+                if (string.IsNullOrEmpty(cfg.Username) || !HasArg(args, "--vext-username")) cfg.Username = "VextBot";
+                if (string.IsNullOrEmpty(cfg.BotJoinAddress)) cfg.BotJoinAddress = "127.0.0.1";
+            }
+
             return cfg;
+        }
+
+        private static bool HasArg(string[] args, string name)
+        {
+            if (args == null) return false;
+            foreach (var a in args) if (a == name) return true;
+            return false;
         }
 
         public static async Task<bool> FetchProfileAsync()

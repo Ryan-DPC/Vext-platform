@@ -114,6 +114,7 @@ namespace Breachline.Game
 
             if (winnerTeam == 0) Team0Score.Value++;
             else Team1Score.Value++;
+            Debug.Log($"[Match] Manche {CurrentRound.Value} gagnée par l'équipe {(winnerTeam == 0 ? "BLEUE" : "ROUGE")} ({Team0Score.Value}-{Team1Score.Value})");
 
             if (Team0Score.Value >= roundsToWin || Team1Score.Value >= roundsToWin)
             {
@@ -175,6 +176,7 @@ namespace Breachline.Game
         {
             CurrentRound.Value++;
             Phase.Value = MatchPhase.PlayingRound;
+            Debug.Log($"[Match] Début de la manche {CurrentRound.Value} ({_players.Count} joueurs)");
 
             int idx0 = 0;
             int idx1 = 0;

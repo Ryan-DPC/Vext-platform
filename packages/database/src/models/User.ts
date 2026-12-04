@@ -19,6 +19,17 @@ export interface INotificationPreferences {
     marketing_emails: boolean;
 }
 
+/** Présence « en jeu » (envoyée par l'app desktop, expire sans heartbeat). */
+export interface IPresence {
+    status: 'online' | 'in-game';
+    game_name?: string | null;
+    game_key?: string | null;   // ex. "vext:breachline-overclock", "steam:730"
+    platform?: string | null;   // vext | steam | epic | riot…
+    details?: string | null;
+    started_at?: Date | null;
+    updated_at?: Date | null;
+}
+
 export interface IUser extends Document {
     username: string;
     password?: string;
@@ -44,6 +55,8 @@ export interface IUser extends Document {
     xp: number;
     level: number;
     status_message: string;
+    is_bot?: boolean;
+    presence?: IPresence;
     favorite_games: mongoose.Types.ObjectId[];
     wishlist: string[]; // slugs/folder_name des jeux (les jeux ne sont pas des documents DB)
     resetPasswordToken?: string | null;
@@ -86,6 +99,16 @@ const userSchema = new Schema<IUser>(
         xp: { type: Number, default: 0 },
         level: { type: Number, default: 1 },
         status_message: { type: String, default: 'Online' },
+        is_bot: { type: Boolean, default: false, index: true },
+        presence: {
+            status: { type: String, enum: ['online', 'in-game'], default: 'online' },
+            game_name: { type: String, default: null },
+            game_key: { type: String, default: null },
+            platform: { type: String, default: null },
+            details: { type: String, default: null },
+            started_at: { type: Date, default: null },
+            updated_at: { type: Date, default: null }
+        },
         favorite_games: [{ type: Schema.Types.ObjectId }],
         wishlist: [{ type: String }],
         resetPasswordToken: { type: String, default: null },

@@ -53,7 +53,10 @@ namespace Breachline.Combat
             if (!IsOwner || !_player.IsAlive.Value) return;
 
             var mouse = Mouse.current;
-            if (mouse == null || !mouse.leftButton.isPressed) return;
+            bool wantFire = Breachline.Vext.VextBridge.Config.IsBot
+                ? _player.BotWantsFire
+                : mouse != null && mouse.leftButton.isPressed;
+            if (!wantFire) return;
 
             var weapon = CurrentWeapon;
             float interval = 1f / Mathf.Max(0.5f, weapon.FireRate * _player.Modifiers.FireRateMultiplier);
