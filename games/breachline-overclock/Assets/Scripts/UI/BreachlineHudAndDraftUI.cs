@@ -1,4 +1,4 @@
-﻿using Breachline.Cards;
+using Breachline.Cards;
 using Breachline.Combat;
 using Breachline.Game;
 using Breachline.Player;
@@ -257,8 +257,19 @@ namespace Breachline.UI
             string clock = mgr.Phase.Value == MatchPhase.PlayingRound
                 ? $"   <color=#{(secs <= 10 ? "FF5A4F" : "C9D1DE")}>{secs / 60}:{secs % 60:00}</color>"
                 : string.Empty;
-            _scoreText.text = $"<color=#5AA9FF>BLEU {mgr.Team0Score.Value}</color>   —   MANCHE {mgr.CurrentRound.Value}{clock}   —   <color=#FF6B6B>{mgr.Team1Score.Value} ROUGE</color>";
+            // Joueurs en vie de chaque équipe (■ vivant, □ mort)
+            int alive0 = 0, dead0 = 0, alive1 = 0, dead1 = 0;
+            foreach (var pl in NetworkPlayerController2D.AllPlayers)
+            {
+                if (pl == null) continue;
+                if (pl.TeamId.Value == 0) { if (pl.IsAlive.Value) alive0++; else dead0++; }
+                else { if (pl.IsAlive.Value) alive1++; else dead1++; }
+            }
+            string pips0 = $"<size=13><color=#5AA9FF>{new string('■', alive0)}</color><color=#33425A>{new string('□', dead0)}</color></size>";
+            string pips1 = $"<size=13><color=#33425A>{new string('□', dead1)}</color><color=#FF6B6B>{new string('■', alive1)}</color></size>";
+            _scoreText.text = $"{pips0}   <color=#5AA9FF><b>{mgr.Team0Score.Value}</b></color>   <size=13><color=#7D8799>MANCHE {mgr.CurrentRound.Value}</color></size>{clock}   <color=#FF6B6B><b>{mgr.Team1Score.Value}</b></color>   {pips1}";
             _phaseText.text = mgr.Phase.Value == MatchPhase.PlayingRound ? RoundStatus(mgr, NetworkPlayerController2D.Local) : PhaseLabel(mgr.Phase.Value);
+            _phaseText.transform.parent.gameObject.SetActive(_phaseText.text.Length > 0);
 
             string presenceKey = $"{mgr.Phase.Value}:{mgr.CurrentRound.Value}:{mgr.Team0Score.Value}-{mgr.Team1Score.Value}";
             if (presenceKey != _lastPresenceKey)
@@ -296,7 +307,7 @@ namespace Breachline.UI
                 string utils = "";
                 if (weapon != null)
                     for (int k = 0; k < UtilityCatalog.Count; k++)
-                        if (weapon.HasUtility((UtilityKind)k)) utils += $"  <color=#9FD8FF>{UtilityCatalog.Keys[k]}</color> {UtilityCatalog.Names[k]}";
+                        if (weapon.HasUtility((UtilityKind)k)) utils += $"  <color=#9FD8FF>{Binds.KeyName(Binds.Get(BindAction.Smoke + k))}</color> {UtilityCatalog.Names[k]}";
                 _hpText.text = $"{pName}  |  <color=#{hpHex}><b>PV : {localPlayer.Health.Value}</b></color>  |  {weaponName}{slot}{(utils.Length > 0 ? "  |" + utils : "")}  |  <color=#F5C542><b>{credits} or</b></color>";
             }
 
@@ -375,10 +386,10 @@ namespace Breachline.UI
                 return $"{role}<color=#FF5A4F><b>CHARGE POSÉE sur {mgr.BombSite.Value} — {bl}s</b></color>   ·   {goal}";
             }
             if (mgr.PrepSecondsLeft.Value > 0)
-                return $"<color=#F5A00A>Phase d'achat — départ dans {mgr.PrepSecondsLeft.Value}s</color>   ·   B : boutique   ·   1 / 2 : changer d'arme";
+                return $"<color=#F5A00A>Phase d'achat — départ dans {mgr.PrepSecondsLeft.Value}s</color>   ·   {Binds.KeyName(Binds.Get(BindAction.Shop))} : boutique   ·   {Binds.KeyName(Binds.Get(BindAction.Rebuy))} : racheter";
             if (!mgr.SitesOpen)
-                return $"{role}<color=#C9D1DE>Pose possible dans {mgr.SitesLockedFor.Value}s</color>   ·   placez-vous, repérez l'adversaire";
-            return atk ? $"{role}Posez la charge sur A ou B (G maintenu, 4 s)" : $"{role}Tenez les sites A et B — aucune charge posée";
+                return $"{role}<color=#C9D1DE>Pose possible dans {mgr.SitesLockedFor.Value}s</color>";
+            return atk ? $"{role}posez la charge sur A ou B" : $"{role}tenez A et B";
         }
 
         private static string PhaseLabel(MatchPhase phase)
@@ -812,6 +823,8 @@ namespace Breachline.UI
             bottomBar.gameObject.AddComponent<Image>().color = new Color(0.082f, 0.102f, 0.137f, 0.90f);
             _hpText = CreateText(bottomBar, "HpText", "PV : 100", 16, TextAnchor.MiddleCenter, new Color(0.30f, 0.85f, 0.55f));
             _hpText.rectTransform.sizeDelta = new Vector2(636, 36);
+            // Remplacée par le HUD tactique (vie à gauche, arme à droite)
+            bottomBar.gameObject.SetActive(false);
 
             // Bannière centrale (début / fin de manche)
             var banner = CreateRect(_hudPanel.transform, "Banner", new Vector2(0f, 0.5f), new Vector2(1f, 0.5f), new Vector2(0, 90), new Vector2(0, 96));
@@ -835,6 +848,7 @@ namespace Breachline.UI
 
             // Viseur, jauge de dash, fil des éliminations
             CombatHud = Breachline.UI.CombatHud.Build(_hudPanel.GetComponent<RectTransform>(), (RectTransform)_canvas.transform, _font);
+            TacticalHud.Build(_hudPanel.GetComponent<RectTransform>(), _font);
 
             BuildBuyMenu();
             SettingsMenu.Create(_canvas.transform, _font);
@@ -875,15 +889,48 @@ namespace Breachline.UI
         private Text _buyHeader;
         private readonly System.Collections.Generic.List<(int index, Button button, Image bg, Text label)> _buyButtons =
             new System.Collections.Generic.List<(int, Button, Image, Text)>();
+        private readonly System.Collections.Generic.List<(Button button, Image bg, Text label)> _tabButtons =
+            new System.Collections.Generic.List<(Button, Image, Text)>();
+        private static readonly string[] TabNames = { "PISTOLETS", "ARMES PRINCIPALES", "UTILITAIRES", "ÉQUIPEMENT" };
+        private int _buyTab = 1;
+        private int _buyTabShown = -1;
+        private Button _rebuyButton;
+        private Text _rebuyLabel;
         private bool _buyMenuWanted = true;
         private int _buyMenuRound = -1;
         private int _buyLayout = -1;
+        private bool _wasBuyPhase;
+        // Équipement de la manche précédente (pour « racheter »)
+        private readonly System.Collections.Generic.List<int> _lastLoadout = new System.Collections.Generic.List<int>();
+        /// <summary>Rachats déclenchés (auto-test).</summary>
+        public static int Rebuys;
 
         /// <summary>Boutique affichée (lu par l'auto-test).</summary>
         public bool BuyMenuOpen => _buyPanel != null && _buyPanel.activeSelf;
 
         /// <summary>Le pointeur survole l'interface (pas de tir en cliquant sur un bouton).</summary>
         public static bool PointerOverUi => EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
+
+        private const float CellW = 152f, CellH = 74f, CellGap = 8f;
+
+        private static int TabOf(int shopIndex)
+        {
+            if (GearCatalog.IsGear(shopIndex)) return 3;
+            if (UtilityCatalog.IsUtility(shopIndex)) return 2;
+            return WeaponCatalog.GetByIndex(shopIndex).Category == WeaponCategory.Pistolet ? 0 : 1;
+        }
+
+        private Button AddShopButton(Transform parent, int shopIndex, string name, string text, Color color)
+        {
+            int captured = shopIndex;
+            var btn = CreateButton(parent, name, text, new Vector2(CellW, CellH), color, () => OnBuyClicked(captured));
+            var label = btn.GetComponentInChildren<Text>();
+            label.fontSize = 14;
+            label.supportRichText = true;
+            label.rectTransform.sizeDelta = new Vector2(-8, -6);
+            _buyButtons.Add((shopIndex, btn.GetComponent<Button>(), btn.GetComponent<Image>(), label));
+            return btn.GetComponent<Button>();
+        }
 
         private void BuildBuyMenu()
         {
@@ -894,10 +941,13 @@ namespace Breachline.UI
             prt.anchorMax = Vector2.one;
             prt.offsetMin = Vector2.zero;
             prt.offsetMax = Vector2.zero;
+            // Voile : la boutique occupe l'attention, le jeu passe au second plan
+            var veil = prt.gameObject.AddComponent<Image>();
+            veil.color = new Color(0.02f, 0.025f, 0.04f, 0.55f);
 
             _buyBox = CreateRect(_buyPanel.transform, "BuyBox", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0, -10), new Vector2(980, 420));
             var bg = _buyBox.gameObject.AddComponent<Image>();
-            bg.color = new Color(0.045f, 0.055f, 0.08f, 0.94f);
+            bg.color = new Color(0.045f, 0.055f, 0.08f, 0.97f);
             var outline = _buyBox.gameObject.AddComponent<Outline>();
             outline.effectColor = new Color(0.96f, 0.62f, 0.04f, 0.6f);
             outline.effectDistance = new Vector2(2f, -2f);
@@ -908,8 +958,32 @@ namespace Breachline.UI
             hrt.anchorMax = new Vector2(1f, 1f);
             hrt.pivot = new Vector2(0.5f, 1f);
             hrt.anchoredPosition = new Vector2(0, -8);
-            hrt.sizeDelta = new Vector2(-20, 64);
+            hrt.sizeDelta = new Vector2(-20, 58);
             _buyHeader.lineSpacing = 1.1f;
+
+            // Onglets
+            var tabsGo = new GameObject("BuyTabs", typeof(RectTransform), typeof(HorizontalLayoutGroup));
+            tabsGo.transform.SetParent(_buyBox, false);
+            var trt = tabsGo.GetComponent<RectTransform>();
+            trt.anchorMin = trt.anchorMax = new Vector2(0.5f, 1f);
+            trt.pivot = new Vector2(0.5f, 1f);
+            trt.anchoredPosition = new Vector2(0, -70);
+            trt.sizeDelta = new Vector2(760, 32);
+            var thl = tabsGo.GetComponent<HorizontalLayoutGroup>();
+            thl.spacing = 6; thl.childControlWidth = true; thl.childControlHeight = true; thl.childForceExpandWidth = true;
+            for (int i = 0; i < TabNames.Length; i++)
+            {
+                int tab = i;
+                var tb = CreateButton(tabsGo.transform, "Tab_" + i, TabNames[i], new Vector2(180, 32), new Color(0.12f, 0.15f, 0.22f), () =>
+                {
+                    NoteClick();
+                    _buyTab = tab;
+                    Breachline.Audio.Sfx.PlayUi(Breachline.Audio.SfxId.CardPick, 0.35f);
+                });
+                var tl = tb.GetComponentInChildren<Text>();
+                tl.fontSize = 14; tl.supportRichText = true;
+                _tabButtons.Add((tb.GetComponent<Button>(), tb.GetComponent<Image>(), tl));
+            }
 
             var gridGo = new GameObject("BuyGrid", typeof(RectTransform), typeof(GridLayoutGroup));
             gridGo.transform.SetParent(_buyBox, false);
@@ -917,13 +991,13 @@ namespace Breachline.UI
             grt.anchorMin = new Vector2(0.5f, 1f);
             grt.anchorMax = new Vector2(0.5f, 1f);
             grt.pivot = new Vector2(0.5f, 1f);
-            grt.anchoredPosition = new Vector2(0, -78);
+            grt.anchoredPosition = new Vector2(0, -114);
             _buyGrid = gridGo.GetComponent<GridLayoutGroup>();
-            _buyGrid.cellSize = new Vector2(152, 74);
-            _buyGrid.spacing = new Vector2(8, 8);
+            _buyGrid.cellSize = new Vector2(CellW, CellH);
+            _buyGrid.spacing = new Vector2(CellGap, CellGap);
             _buyGrid.childAlignment = TextAnchor.UpperCenter;
             _buyGrid.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
-            _buyGrid.constraintCount = 6;
+            _buyGrid.constraintCount = 5;
 
             // Armes en vente, par catégorie puis par prix
             var order = new System.Collections.Generic.List<int>();
@@ -938,66 +1012,112 @@ namespace Breachline.UI
             foreach (int idx in order)
             {
                 var w = WeaponCatalog.GetByIndex(idx);
-                int captured = idx;
-                var btn = CreateButton(gridGo.transform, $"Buy_{w.Type}",
-                    $"<b>{w.Name}</b>\n<size=12><color=#F5C542>{w.Price} or</color>  ·  {WeaponCatalog.CategoryLabel(w.Category)}</size>\n<size=11><color=#8FA3BF>dég. {w.DamagePerPellet}{(w.Pellets > 1 ? "×" + w.Pellets : "")}  ·  {(w.CritChance > 0f ? $"tête {w.CritChance * 100f:0}%" : "")}  ·  {w.MagSize} cps  ·  vue {w.VisionRange:0}</color></size>",
-                    new Vector2(152, 74), new Color(0.11f, 0.14f, 0.2f), () => OnBuyClicked(captured));
-                var label = btn.GetComponentInChildren<Text>();
-                label.fontSize = 14;
-                label.supportRichText = true;
-                label.rectTransform.sizeDelta = new Vector2(-8, -6);
-                _buyButtons.Add((idx, btn.GetComponent<Button>(), btn.GetComponent<Image>(), label));
+                string head = w.CritChance > 0f ? $"  ·  tête {w.CritChance * 100f:0}%" : "";
+                AddShopButton(gridGo.transform, idx, $"Buy_{w.Type}",
+                    $"<b>{w.Name}</b>\n<size=12><color=#F5C542>{w.Price} or</color>  ·  {WeaponCatalog.CategoryLabel(w.Category)}</size>\n<size=11><color=#8FA3BF>dég. {w.DamagePerPellet}{(w.Pellets > 1 ? "×" + w.Pellets : "")}{head}  ·  portée {w.Range:0}  ·  {w.MagSize} cps</color></size>",
+                    new Color(0.11f, 0.14f, 0.2f));
             }
             for (int k = 0; k < UtilityCatalog.Count; k++)
-            {
-                int captured = UtilityCatalog.ShopBase + k;
-                var btn = CreateButton(gridGo.transform, $"Buy_Util{k}",
-                    $"<b>{UtilityCatalog.Names[k]}</b>  <color=#9FD8FF>[{UtilityCatalog.Keys[k]}]</color>\n<size=12><color=#F5C542>{UtilityCatalog.Prices[k]} or</color>  ·  utilitaire</size>\n<size=11><color=#8FA3BF>{UtilityCatalog.Descriptions[k]}</color></size>",
-                    new Vector2(152, 74), new Color(0.1f, 0.16f, 0.2f), () => OnBuyClicked(captured));
-                var label = btn.GetComponentInChildren<Text>();
-                label.fontSize = 14;
-                label.supportRichText = true;
-                label.rectTransform.sizeDelta = new Vector2(-8, -6);
-                _buyButtons.Add((captured, btn.GetComponent<Button>(), btn.GetComponent<Image>(), label));
-            }
+                AddShopButton(gridGo.transform, UtilityCatalog.ShopBase + k, $"Buy_Util{k}",
+                    $"<b>{UtilityCatalog.Names[k]}</b>  <color=#9FD8FF>[{Binds.KeyName(Binds.Get(BindAction.Smoke + k))}]</color>\n<size=12><color=#F5C542>{UtilityCatalog.Prices[k]} or</color>  ·  utilitaire</size>\n<size=11><color=#8FA3BF>{UtilityCatalog.Descriptions[k]}</color></size>",
+                    new Color(0.1f, 0.16f, 0.2f));
             // Armure et accessoires (montés sur l'arme principale, sinon le pistolet)
             for (int g = 0; g < GearCatalog.Count; g++)
             {
-                int captured = GearCatalog.ShopBase + g;
                 string kind = GearCatalog.Slots[g] < 0 ? "équipement" : GearCatalog.SlotNames[GearCatalog.Slots[g]];
-                var btn = CreateButton(gridGo.transform, $"Buy_Gear{g}",
+                AddShopButton(gridGo.transform, GearCatalog.ShopBase + g, $"Buy_Gear{g}",
                     $"<b>{GearCatalog.Names[g]}</b>\n<size=12><color=#F5C542>{GearCatalog.Prices[g]} or</color>  ·  {kind}</size>\n<size=11><color=#8FA3BF>{GearCatalog.Descriptions[g]}</color></size>",
-                    new Vector2(152, 74), new Color(0.12f, 0.13f, 0.2f), () => OnBuyClicked(captured));
-                var label = btn.GetComponentInChildren<Text>();
-                label.fontSize = 14;
-                label.supportRichText = true;
-                label.rectTransform.sizeDelta = new Vector2(-8, -6);
-                _buyButtons.Add((captured, btn.GetComponent<Button>(), btn.GetComponent<Image>(), label));
+                    new Color(0.12f, 0.13f, 0.2f));
             }
+
+            // Racheter l'équipement de la manche précédente
+            var rb = CreateButton(_buyBox, "Rebuy", "RACHETER", new Vector2(300, 34), new Color(0.16f, 0.36f, 0.62f), () => { NoteClick(); Rebuy(); });
+            var rbrt = (RectTransform)rb.transform;
+            rbrt.anchorMin = rbrt.anchorMax = new Vector2(0.5f, 0f);
+            rbrt.pivot = new Vector2(0.5f, 0f);
+            rbrt.anchoredPosition = new Vector2(0, 12);
+            _rebuyButton = rb.GetComponent<Button>();
+            _rebuyLabel = rb.GetComponentInChildren<Text>();
+            _rebuyLabel.fontSize = 14; _rebuyLabel.supportRichText = true;
             _buyPanel.SetActive(false);
         }
 
         private void LayoutBuyMenu()
         {
             int mode = Screen.height > Screen.width ? 1 : 0;
-            if (mode == _buyLayout) return;
+            if (mode == _buyLayout && _buyTab == _buyTabShown) return;
             _buyLayout = mode;
-            int cols = mode == 1 ? 3 : 6;
-            int rows = Mathf.CeilToInt(_buyButtons.Count / (float)cols);
+            _buyTabShown = _buyTab;
+            int visible = 0;
+            foreach (var b in _buyButtons)
+            {
+                bool on = TabOf(b.index) == _buyTab;
+                if (b.button.gameObject.activeSelf != on) b.button.gameObject.SetActive(on);
+                if (on) visible++;
+            }
+            for (int i = 0; i < _tabButtons.Count; i++)
+            {
+                bool sel = i == _buyTab;
+                _tabButtons[i].bg.color = sel ? new Color(0.96f, 0.62f, 0.04f, 0.9f) : new Color(0.12f, 0.15f, 0.22f);
+                _tabButtons[i].label.color = sel ? new Color(0.05f, 0.05f, 0.07f) : new Color(0.85f, 0.88f, 0.95f);
+                _tabButtons[i].label.text = mode == 1 ? TabNames[i].Replace("ARMES ", "") : TabNames[i];
+            }
+            int cols = mode == 1 ? 3 : 5;
+            int rows = Mathf.Max(1, Mathf.CeilToInt(visible / (float)cols));
+            // Hauteur fixe (celle de l'onglet le plus garni) : la boîte ne saute pas d'un onglet à l'autre
+            int maxRows = mode == 1 ? 5 : 3;
+            rows = Mathf.Max(rows, maxRows);
             _buyGrid.constraintCount = cols;
-            float gridW = cols * 152 + (cols - 1) * 8;
-            float gridH = rows * 74 + (rows - 1) * 8;
+            float gridW = cols * CellW + (cols - 1) * CellGap;
+            float gridH = rows * CellH + (rows - 1) * CellGap;
             ((RectTransform)_buyGrid.transform).sizeDelta = new Vector2(gridW, gridH);
-            _buyBox.sizeDelta = new Vector2(gridW + 28, gridH + 94);
+            ((RectTransform)_tabButtons[0].button.transform.parent).sizeDelta = new Vector2(gridW, 32);
+            _buyBox.sizeDelta = new Vector2(gridW + 28, gridH + 114 + 58);
         }
 
-        private void OnBuyClicked(int weaponIndex)
+        private void OnBuyClicked(int shopIndex)
         {
+            NoteClick();
             var local = FindLocalPlayer();
             var weapon = local != null ? local.Weapon : null;
             if (weapon == null) return;
-            weapon.RequestBuy(weaponIndex);
+            // Article possédé : un clic le revend
+            if (weapon.Owns(shopIndex)) weapon.RequestSell(shopIndex);
+            else weapon.RequestBuy(shopIndex);
             Breachline.Audio.Sfx.PlayUi(Breachline.Audio.SfxId.CardPick, 0.6f);
+        }
+
+        /// <summary>Rachète l'équipement de la manche précédente (dans l'ordre : armes, armure, accessoires, utilitaires).</summary>
+        private void Rebuy()
+        {
+            var local = FindLocalPlayer();
+            var weapon = local != null ? local.Weapon : null;
+            if (weapon == null || _lastLoadout.Count == 0) return;
+            int sent = 0;
+            foreach (int idx in _lastLoadout)
+                if (!weapon.Owns(idx)) { weapon.RequestBuy(idx); sent++; }
+            if (sent > 0) { Rebuys++; Breachline.Audio.Sfx.PlayUi(Breachline.Audio.SfxId.CardPick, 0.7f); }
+        }
+
+        private void RememberLoadout(NetworkWeapon2D weapon)
+        {
+            if (weapon == null) return;
+            var list = new System.Collections.Generic.List<int>();
+            if (weapon.PrimaryIndex.Value >= 0) list.Add(weapon.PrimaryIndex.Value);
+            if (weapon.SecondaryIndex.Value >= 0) list.Add(weapon.SecondaryIndex.Value);
+            for (int g = 0; g < GearCatalog.Count; g++) if (GearCatalog.Has(weapon.GearMask.Value, (Gear)g)) list.Add(GearCatalog.ShopBase + g);
+            for (int k = 0; k < UtilityCatalog.Count; k++) if (weapon.HasUtility((UtilityKind)k)) list.Add(UtilityCatalog.ShopBase + k);
+            // On ne garde que des achats réels (rien acheté = on garde le précédent)
+            if (list.Count == 0) return;
+            _lastLoadout.Clear();
+            _lastLoadout.AddRange(list);
+        }
+
+        private int LoadoutCost(NetworkWeapon2D weapon)
+        {
+            int cost = 0;
+            foreach (int idx in _lastLoadout) if (weapon == null || !weapon.Owns(idx)) cost += NetworkWeapon2D.ShopPrice(idx);
+            return cost;
         }
 
         /// <summary>Auto-test : clique sur le bouton d'achat de l'arme (même chemin qu'un joueur).</summary>
@@ -1006,6 +1126,8 @@ namespace Breachline.UI
             foreach (var b in _buyButtons)
             {
                 if (b.index != weaponIndex) continue;
+                _buyTab = TabOf(weaponIndex);
+                LayoutBuyMenu();
                 if (!b.button.interactable || !b.button.gameObject.activeInHierarchy) return false;
                 b.button.onClick.Invoke();
                 return true;
@@ -1013,17 +1135,24 @@ namespace Breachline.UI
             return false;
         }
 
+        /// <summary>Auto-test : onglet affiché.</summary>
+        public void ShowTabForTest(int tab) { _buyTab = Mathf.Clamp(tab, 0, TabNames.Length - 1); }
+
         private void UpdateBuyMenu(MatchManager2v2 mgr, NetworkPlayerController2D local)
         {
             bool buyPhase = mgr.BuyPhaseActive && local != null && local.IsAlive.Value && !VextBridge.Config.IsBot;
+            // Fin de la phase d'achat : on mémorise l'équipement pour le rachat
+            if (_wasBuyPhase && !mgr.BuyPhaseActive && local != null) RememberLoadout(local.Weapon);
+            _wasBuyPhase = mgr.BuyPhaseActive;
             if (!buyPhase) ShopVisible = false;
             if (mgr.CurrentRound.Value != _buyMenuRound && buyPhase)
             {
                 _buyMenuRound = mgr.CurrentRound.Value;
                 _buyMenuWanted = true; // s'ouvre à chaque phase d'achat
+                _buyTab = local.Weapon != null && local.Weapon.PrimaryIndex.Value >= 0 ? 3 : 1;
             }
-            var kb = UnityEngine.InputSystem.Keyboard.current;
             if (buyPhase && !SettingsMenu.IsOpen && Binds.Down(BindAction.Shop)) _buyMenuWanted = !_buyMenuWanted;
+            if (buyPhase && !SettingsMenu.IsOpen && Binds.Down(BindAction.Rebuy)) Rebuy();
 
             bool show = buyPhase && _buyMenuWanted && !SettingsMenu.IsOpen;
             if (_buyPanel.activeSelf != show) _buyPanel.SetActive(show);
@@ -1036,19 +1165,28 @@ namespace Breachline.UI
             int owned = weapon != null ? weapon.PrimaryIndex.Value : -1;
             string ownedName = owned >= 0 ? WeaponCatalog.GetByIndex(owned).Name : "aucune";
             string secName = weapon != null ? WeaponCatalog.GetByIndex(weapon.SecondaryOrSidearm).Name : "-";
+            string shopKey = Binds.KeyName(Binds.Get(BindAction.Shop));
             _buyHeader.text = $"<b>PHASE D'ACHAT</b> — départ dans <color=#F5A00A>{mgr.PrepSecondsLeft.Value}s</color>      <color=#F5C542><b>{credits} or</b></color>\n" +
                               (_buyLayout == 1
-                                  ? $"<size=12><color=#9AA4B5>[1] {ownedName}  ·  [2] {secName}\nclic : acheter  ·  {Binds.KeyName(Binds.Get(BindAction.Shop))} : fermer</color></size>"
-                                  : $"<size=13><color=#9AA4B5>[1] Principale : {ownedName}   ·   [2] Secondaire : {secName}   ·   clic : acheter   ·   {Binds.KeyName(Binds.Get(BindAction.Shop))} : fermer (vous pouvez vous déplacer dans votre camp)</color></size>");
+                                  ? $"<size=12><color=#9AA4B5>{ownedName}  ·  {secName}\nclic : acheter / revendre  ·  {shopKey} : fermer</color></size>"
+                                  : $"<size=13><color=#9AA4B5>Principale : <b>{ownedName}</b>   ·   Secondaire : <b>{secName}</b>   ·   clic : acheter, re-clic : revendre   ·   {shopKey} : fermer</color></size>");
             foreach (var b in _buyButtons)
             {
                 int price = NetworkWeapon2D.ShopPrice(b.index);
                 bool isOwned = weapon != null && weapon.Owns(b.index);
-                bool affordable = (price <= credits || isOwned) && (weapon == null || weapon.GearFits(b.index));
-                b.button.interactable = affordable && !isOwned;
+                bool fits = weapon == null || weapon.GearFits(b.index);
+                bool affordable = price <= credits && fits;
+                b.button.interactable = isOwned || affordable;
                 b.bg.color = isOwned ? new Color(0.13f, 0.38f, 0.24f) : affordable ? new Color(0.11f, 0.15f, 0.22f) : new Color(0.08f, 0.08f, 0.1f);
                 b.label.color = affordable || isOwned ? new Color(0.9f, 0.93f, 0.98f) : new Color(0.45f, 0.47f, 0.52f);
             }
+            string rebuyKey = Binds.KeyName(Binds.Get(BindAction.Rebuy));
+            int cost = LoadoutCost(weapon);
+            bool canRebuy = _lastLoadout.Count > 0 && cost > 0 && cost <= credits;
+            _rebuyButton.interactable = canRebuy;
+            _rebuyLabel.text = _lastLoadout.Count == 0 ? $"RACHETER  <size=12>({rebuyKey}) — rien à racheter</size>"
+                : cost == 0 ? $"RACHETER  <size=12>({rebuyKey}) — déjà équipé</size>"
+                : $"<b>RACHETER</b>  <size=12>({rebuyKey}) — {cost} or</size>";
         }
 
         private GameObject CreatePanel(Transform parent, string name, Color color)

@@ -580,6 +580,8 @@ namespace Breachline.Testing
         }
 
         /// <summary>Achète une arme abordable en cliquant sur le bouton de la boutique, puis vérifie or, arme et vision.</summary>
+        private bool _sellTested;
+
         private IEnumerator TestBuy(BreachlineHudAndDraftUI ui, MatchManager2v2 mgr, NetworkPlayerController2D local)
         {
             var weapon = local.Weapon;
@@ -614,11 +616,35 @@ namespace Breachline.Testing
             yield return new WaitForSecondsRealtime(0.5f);
             bool slotOk = sec ? weapon.SecondaryIndex.Value == best && (weapon.PrimaryIndex.Value >= 0 || weapon.WeaponIndex.Value == best)
                               : weapon.PrimaryIndex.Value == best && weapon.WeaponIndex.Value == best;
-            bool ok = slotOk && weapon.Credits.Value == credits - w.Price;
+            // L'arme remplacée est revendue : on peut avoir un peu plus que « or - prix »
+            bool ok = slotOk && weapon.Credits.Value >= credits - w.Price;
             if (!ok) { _buyFailures++; Warn($"Achat de {w.Name} non appliqué (principale {weapon.PrimaryIndex.Value}, secondaire {weapon.SecondaryIndex.Value}, or {weapon.Credits.Value})"); yield break; }
             _purchases++;
             if (sec) _secondaryBuys++;
             yield return BuyUtilities(ui, weapon);
+            // Revente : re-cliquer un article acheté pendant la phase le rembourse au prix fort
+            if (!_sellTested)
+            {
+                for (int k = 0; k < UtilityCatalog.Count; k++)
+                {
+                    int si = UtilityCatalog.ShopBase + k;
+                    if (!weapon.Owns(si)) continue;
+                    _sellTested = true;
+                    int before = weapon.Credits.Value;
+                    ui.ClickBuy(si);
+                    yield return new WaitForSecondsRealtime(0.4f);
+                    if (weapon.Owns(si) || weapon.Credits.Value != before + UtilityCatalog.Prices[k])
+                        Warn($"Revente de {UtilityCatalog.Names[k]} non appliquée (or {before} → {weapon.Credits.Value})");
+                    else Log($"Revente : {UtilityCatalog.Names[k]} remboursé {UtilityCatalog.Prices[k]} or");
+                    ui.ClickBuy(si); // on le rachète
+                    yield return new WaitForSecondsRealtime(0.4f);
+                    break;
+                }
+                ui.ShowTabForTest(3);
+                yield return new WaitForSecondsRealtime(0.2f);
+                yield return Capture("boutique_equipement");
+                ui.ShowTabForTest(1);
+            }
             Log($"Achat : {w.Name} ({Breachline.Combat.WeaponCatalog.CategoryLabel(w.Category)}) pour {w.Price} or, reste {weapon.Credits.Value} — vision attendue {w.VisionRange:0} u / {w.VisionAngle:0}°");
             yield return null;
             CheckVision(local, w.Name);
@@ -730,6 +756,8 @@ namespace Breachline.Testing
             if (lp != null && lp.MaxHealth != 100) Warn($"PV max {lp.MaxHealth} (attendu 100)");
             if (GearCatalog.Bought == 0) Warn("Aucun équipement (armure/accessoire) acheté");
             if (ArenaLayout.AppliedFor <= 0) Warn("Carte selon le format non appliquée");
+            Log($"Touches confirmées au tireur : {NetworkPlayerController2D.HitConfirms} ; reventes {Breachline.Combat.NetworkWeapon2D.Sold} ; rachats {BreachlineHudAndDraftUI.Rebuys} ; mini-carte {(TacticalHud.MinimapReady ? "prête" : "absente")} ({TacticalHud.MinimapDots} point(s))");
+            if (!TacticalHud.MinimapReady) Warn("Mini-carte jamais construite");
             Log($"Munitions : {Breachline.Combat.NetworkWeapon2D.Reloads} rechargement(s), {Breachline.Combat.NetworkWeapon2D.DryFires} tir(s) refusé(s) à vide ; spawns vérifiés {_spawnChecks} manche(s), hors camp {_spawnOutside}");
             if (Breachline.Combat.NetworkWeapon2D.Reloads == 0) Warn("Aucun rechargement pendant la partie");
             Log($"Charge : {MatchManager2v2.Plants} posée(s), {MatchManager2v2.Defuses} désamorcée(s), {MatchManager2v2.Explosions} explosion(s) ; mi-temps {MatchManager2v2.Halftimes} ; pings envoyés {NetworkPlayerController2D.PingsSent}, affichés {PingSystem.Shown}");

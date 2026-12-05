@@ -57,7 +57,7 @@ namespace Breachline.Player
             {
                 if (_rb == null) return 0f;
                 if (_dashTimer > 0f) return 1.4f;
-                if (_hugging) return 0f; // appuyé contre le mur : visée stable même en glissant
+                if (_hugging || _leanActive) return 0f; // appuyé contre le mur / décalé : visée stable
                 return Mathf.Clamp01(_rb.linearVelocity.magnitude / Mathf.Max(0.1f, RunSpeed));
             }
         }
@@ -304,6 +304,9 @@ namespace Breachline.Player
         private void OnAliveChanged(bool previous, bool alive)
         {
             ApplyTeamColor(TeamId.Value);
+            // Mort : le corps disparaît et ne bloque plus ni les balles ni les déplacements
+            foreach (var col in GetComponents<Collider2D>()) col.enabled = alive;
+            if (!alive && _spriteRenderer != null) _spriteRenderer.enabled = false;
             if (!alive && !Application.isBatchMode)
             {
                 bool seen = IsLocalHuman || (_spriteRenderer != null && _spriteRenderer.enabled);
@@ -402,6 +405,7 @@ namespace Breachline.Player
             InteractHeld = false; _interactSent = false;
             Breachline.Combat.UtilityFx.ClearAll();
             _hugToggle = false;
+            _leanActive = false; _leanOffset = 0f;
             transform.position = spawnPos;
             if (_rb != null) { _rb.position = spawnPos; _rb.linearVelocity = Vector2.zero; }
         }
@@ -427,6 +431,14 @@ namespace Breachline.Player
             if (headshot) HeadshotsTaken++;
             int next = Mathf.Max(0, Health.Value - rawDamage);
             Health.Value = next;
+            // Confirmation de touche pour le tireur (marqueur + dégâts au viseur)
+            if (NetworkManager != null && NetworkManager.SpawnManager.SpawnedObjects.TryGetValue(attackerClientId, out var shooterObj))
+            {
+                var shooter = shooterObj.GetComponent<NetworkPlayerController2D>();
+                if (shooter != null && !shooter.IsAi.Value)
+                    shooter.HitConfirmClientRpc(rawDamage, headshot, next <= 0,
+                        new ClientRpcParams { Send = new ClientRpcSendParams { TargetClientIds = new[] { shooter.OwnerClientId } } });
+            }
             Debug.Log($"[Match] {PlayerName.Value} touché{(headshot ? " à la tête" : "")} : -{rawDamage} PV ({next} restants)");
             if (next > 0) { SlowUntil.Value = NetNow + HitSlowSeconds; HitSlows++; } // pris à découvert : on paie son placement
             if (next <= 0)
@@ -463,6 +475,23 @@ namespace Breachline.Player
                 Debug.Log($"[Match] {killerName} élimine {PlayerName.Value}");
                 KilledClientRpc(killerName, killerTeam, killerWeapon, killerHp, killDist, lesson);
             }
+        }
+
+        /// <summary>Dernière touche confirmée par le serveur (joueur local) : dégâts, tête, mortelle, heure.</summary>
+        public static int LastHitDamage;
+        public static bool LastHitHead, LastHitKill;
+        public static float LastHitTime = -10f;
+        public static int HitConfirms;
+
+        [ClientRpc]
+        private void HitConfirmClientRpc(int damage, bool head, bool kill, ClientRpcParams p = default)
+        {
+            if (!IsOwner) return;
+            // Touches rapprochées : on cumule les dégâts affichés
+            LastHitDamage = Time.unscaledTime - LastHitTime < 0.6f ? LastHitDamage + damage : damage;
+            LastHitHead = head; LastHitKill = kill;
+            LastHitTime = Time.unscaledTime;
+            HitConfirms++;
         }
 
         /// <summary>Élimination (tueur, équipe du tueur, victime, équipe de la victime) — pour le fil des éliminations.</summary>
@@ -932,8 +961,12 @@ namespace Breachline.Player
             if (kb == null) return;
             // Physique interpolée pour son propre personnage : mouvement fluide et immédiat à l'écran
             if (_rb != null && _rb.interpolation != RigidbodyInterpolation2D.Interpolate) _rb.interpolation = RigidbodyInterpolation2D.Interpolate;
-            // Menu pause / paramètres ouvert : on lâche les commandes
-            if (Breachline.UI.SettingsMenu.IsOpen) { _moveInput = Vector2.zero; SetInteract(false); return; }
+            // Menu pause / paramètres / boutique ouverts : le personnage ne bouge plus et ne vise plus
+            if (Breachline.UI.SettingsMenu.IsOpen || Breachline.UI.BreachlineHudAndDraftUI.ShopVisible)
+            {
+                _moveInput = Vector2.zero; _leanInput = 0; _walking = false; SetInteract(false);
+                return;
+            }
 
             float x = (Breachline.UI.Binds.Held(Breachline.UI.BindAction.Right) ? 1f : 0f) - (Breachline.UI.Binds.Held(Breachline.UI.BindAction.Left) ? 1f : 0f);
             float y = (Breachline.UI.Binds.Held(Breachline.UI.BindAction.Up) ? 1f : 0f) - (Breachline.UI.Binds.Held(Breachline.UI.BindAction.Down) ? 1f : 0f);
@@ -942,6 +975,8 @@ namespace Breachline.Player
             // Se coller au mur : un appui colle (et on y reste), un autre appui décolle — comme dans Rainbow
             if (Breachline.UI.Binds.Down(Breachline.UI.BindAction.Hug)) { _hugToggle = !_hugToggle; _hugToggleTime = Time.time; }
             _hugRequested = _hugToggle;
+            // Décalage gauche / droite (maintenu) : on sort la tête rapidement, on revient en relâchant
+            _leanInput = (Breachline.UI.Binds.Held(Breachline.UI.BindAction.LeanRight) ? 1 : 0) - (Breachline.UI.Binds.Held(Breachline.UI.BindAction.LeanLeft) ? 1 : 0);
             // G maintenu : poser / désamorcer la charge (immobile)
             bool wantAct = Breachline.UI.Binds.Held(Breachline.UI.BindAction.Interact) && !Frozen;
             SetInteract(wantAct);
@@ -1013,6 +1048,9 @@ namespace Breachline.Player
                 return;
             }
 
+            int lean = UsesBotBrain ? 0 : _leanInput;
+            if ((lean != 0 || _leanActive) && LeanMove(lean)) return;
+
             bool wantHug = UsesBotBrain ? _botHug : _hugRequested;
             if (wantHug && (_hugging || TryStartHug())) { HugMove(); if (!_hugging && !UsesBotBrain) _hugToggle = false; return; }
             if (wantHug && !UsesBotBrain) { _hugToggle = false; _hugFailTime = Time.time; }
@@ -1048,7 +1086,57 @@ namespace Breachline.Player
 
         public bool IsHugging => _hugging;
         /// <summary>Décalé au bout d'un mur (partiellement à découvert).</summary>
-        public bool IsPeeking => _hugging && _hasEdge && Vector2.Dot((Vector2)transform.position - _edgeAnchor, _edgeDir) > 0.12f;
+        public bool IsPeeking => (_leanActive && _leanOffset > 0.12f) || (_hugging && _hasEdge && Vector2.Dot((Vector2)transform.position - _edgeAnchor, _edgeDir) > 0.12f);
+        public bool IsLeaning => _leanActive;
+
+        // ---- Décalage (Q / E maintenus) : glissement latéral rapide et limité, retour automatique ----
+        private int _leanInput, _leanSide;
+        private bool _leanActive;
+        private Vector2 _leanAnchor, _leanAxis;
+        private float _leanOffset;
+        private const float LeanDistance = 0.8f, LeanSpeed = 10f;
+
+        private bool LeanMove(int lean)
+        {
+            Vector2 pos = _rb.position;
+            if (lean != 0 && !_leanActive)
+            {
+                _leanActive = true;
+                _leanAnchor = pos;
+                Vector2 right = transform.right; // transform.up = direction visée
+                if (_hugging)
+                {
+                    // Collé au mur : on se décale le long du mur
+                    var tan = new Vector2(-_wallNormal.y, _wallNormal.x);
+                    _leanAxis = Vector2.Dot(tan, right) >= 0f ? tan : -tan;
+                }
+                else _leanAxis = right;
+            }
+            if (!_leanActive) return false;
+            if (lean != 0) _leanSide = lean;
+            float cur = Vector2.Dot(pos - _leanAnchor, _leanAxis);
+            float target = 0f;
+            if (lean != 0)
+            {
+                target = lean * LeanDistance;
+                // Pas à travers un obstacle
+                var hit = Physics2D.Raycast(_leanAnchor, _leanAxis * lean, LeanDistance + 0.4f, HugMask);
+                if (hit.collider != null) target = lean * Mathf.Max(0f, hit.distance - 0.4f);
+            }
+            float diff = target - cur;
+            _leanOffset = Mathf.Abs(cur);
+            if (lean == 0 && Mathf.Abs(diff) < 0.04f)
+            {
+                _leanActive = false; _leanOffset = 0f;
+                _rb.linearVelocity = _hugging ? -_wallNormal * 0.5f : Vector2.zero;
+                return true;
+            }
+            float speed = Mathf.Clamp(diff / Time.fixedDeltaTime, -LeanSpeed, LeanSpeed);
+            Vector2 vel = _leanAxis * speed;
+            if (_hugging) vel += -_wallNormal * 0.5f; // reste plaqué
+            _rb.linearVelocity = vel;
+            return true;
+        }
         public Vector2 WallNormal => _wallNormal;
 
         private int HugMask => visionCone != null ? (int)visionCone.ObstacleMask : Physics2D.DefaultRaycastLayers;
@@ -1301,6 +1389,7 @@ namespace Breachline.Player
             if (!IsLocalHuman || visionCone == null) return;
 
             UpdateSpectate();
+            if (_spriteRenderer != null) _spriteRenderer.enabled = IsAlive.Value;
             var viewer = Viewer;
             var cone = viewer != null && viewer.visionCone != null ? viewer.visionCone : visionCone;
 
@@ -1313,7 +1402,8 @@ namespace Breachline.Player
                 bool seen = cone.CanSeePoint(other.transform.position);
                 // Repéré par l'équipe (angle tenu au mur, capteur) : visible même hors de son propre champ
                 bool spottedOnly = !sameTeam && !seen && other.IsAlive.Value && other.IsSpotted;
-                bool visible = sameTeam || seen || spottedOnly;
+                // Les morts disparaissent pour tout le monde (pas de corps à travers lequel tirer)
+                bool visible = other.IsAlive.Value && (sameTeam || seen || spottedOnly);
                 other.ShowSpottedMark(spottedOnly);
                 // Ennemi qui sort du champ de vision : on garde sa dernière position connue quelques secondes
                 if (!visible && other._spriteRenderer.enabled && other.IsAlive.Value && IsAlive.Value && !Frozen && !Application.isBatchMode)

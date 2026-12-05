@@ -111,7 +111,15 @@ namespace Breachline.UI
                 bar.rectTransform.localRotation = Quaternion.Euler(0, 0, pos.x * pos.y > 0 ? 45f : -45f);
                 _hitBars.Add(bar);
             }
+            // Dégâts infligés (confirmés par le serveur), à droite du viseur
+            _hitText = Label(_crosshair, "HitDamage", "", 16, TextAnchor.MiddleLeft, Color.white, new Vector2(78, 18), new Vector2(120, 24));
+            var ho = _hitText.gameObject.AddComponent<Outline>();
+            ho.effectColor = new Color(0f, 0f, 0f, 0.9f);
         }
+
+        private Text _hitText;
+        private int _seenConfirms;
+        private Color _hitColor = Color.white;
 
         private readonly List<Image> _hitBars = new List<Image>();
         private readonly List<(RectTransform rt, Vector2 basePos)> _arms = new List<(RectTransform, Vector2)>();
@@ -266,8 +274,24 @@ namespace Breachline.UI
                 }
                 _lastHp[p] = hp;
             }
+            // Touche confirmée par le serveur (même sur un ennemi hors de vue)
+            if (NetworkPlayerController2D.HitConfirms != _seenConfirms)
+            {
+                _seenConfirms = NetworkPlayerController2D.HitConfirms;
+                bool kill = NetworkPlayerController2D.LastHitKill;
+                _hitMarkerUntil = Time.unscaledTime + (kill ? 0.35f : 0.14f);
+                _hitColor = kill ? new Color(1f, 0.3f, 0.25f) : NetworkPlayerController2D.LastHitHead ? new Color(1f, 0.82f, 0.25f) : Color.white;
+            }
+            float since = Time.unscaledTime - NetworkPlayerController2D.LastHitTime;
+            if (since < 0.9f && NetworkPlayerController2D.LastHitTime > 0f)
+            {
+                string tag = NetworkPlayerController2D.LastHitKill ? "<b>ÉLIMINÉ</b>  " : NetworkPlayerController2D.LastHitHead ? "<b>TÊTE</b>  " : "";
+                _hitText.text = tag + "-" + NetworkPlayerController2D.LastHitDamage;
+                var hc = _hitColor; hc.a = Mathf.Clamp01(1f - (since - 0.5f) / 0.4f); _hitText.color = hc;
+            }
+            else _hitText.text = "";
             float hitA = Mathf.Clamp01((_hitMarkerUntil - Time.unscaledTime) / 0.12f);
-            foreach (var bar in _hitBars) bar.color = new Color(1f, 0.3f, 0.25f, hitA);
+            foreach (var bar in _hitBars) { var bc = _hitColor; bc.a = hitA; bar.color = bc; }
             float spread = 1f + 0.25f * hitA;
             _crosshair.localScale = new Vector3(spread, spread, 1f);
 
@@ -291,7 +315,7 @@ namespace Breachline.UI
             CrosshairGap = _armOffset;
 
             // Jauge de dash
-            bool showDash = inRound;
+            bool showDash = false; // affiché dans le bloc vie du HUD tactique
             _dashFill.transform.parent.gameObject.SetActive(showDash);
             if (showDash)
             {
@@ -362,8 +386,9 @@ namespace Breachline.UI
             else if (local != null && local.IsAlive.Value && local.IsHugging)
             {
                 string hugKey = Binds.KeyName(Binds.Get(BindAction.Hug));
-                info = local.IsPeeking ? "<color=#F5C542><b>DÉCALÉ</b></color> — les ennemis vus sont signalés à l'équipe · revenez vers le mur pour vous couvrir"
-                                       : $"<b>COLLÉ AU MUR</b> — glissez le long du mur, décalez au bout · {hugKey} : se décoller";
+                string leanKeys = Binds.KeyName(Binds.Get(BindAction.LeanLeft)) + " / " + Binds.KeyName(Binds.Get(BindAction.LeanRight));
+                info = local.IsPeeking ? "<color=#F5C542><b>DÉCALÉ</b></color> — relâchez pour revenir à couvert"
+                                       : $"<b>COLLÉ AU MUR</b> — {leanKeys} (maintenir) : se décaler · {hugKey} : se décoller";
             }
             else if (local != null && local.IsAlive.Value && local.HugFailedRecently)
                 info = "<color=#9AA4B5>Aucun mur à portée</color> — approchez-vous d'un mur ou d'une caisse";

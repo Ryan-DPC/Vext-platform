@@ -14,7 +14,9 @@ namespace Breachline.Combat
         private int _damage;
         private bool _crit;
         private float _critMult = 1f, _fStart = 999f, _fEnd = 999f, _fMin = 1f;
-        private Vector2 _origin;
+        private Vector2 _origin, _prevPos;
+        private float _maxRange = 999f;
+        private bool _done;
         private ulong _attacker = ulong.MaxValue;
         /// <summary>Statistiques serveur pour l'auto-test (plombs ayant touché un ennemi).</summary>
         public static int PelletsHit;
@@ -58,9 +60,10 @@ namespace Breachline.Combat
         }
 
         /// <summary>Tir à la tête et chute des dégâts (appelé juste après InitializeServer).</summary>
-        public void SetHitModel(bool crit, float critMult, float falloffStart, float falloffEnd, float falloffMin)
+        public void SetHitModel(bool crit, float critMult, float falloffStart, float falloffEnd, float falloffMin, float maxRange = 999f)
         {
             _crit = crit; _critMult = critMult; _fStart = falloffStart; _fEnd = falloffEnd; _fMin = falloffMin;
+            _maxRange = maxRange > 0f ? maxRange : 999f;
         }
 
         public void InitializeServer(Vector2 direction, int damage, int teamId, int extraRicochets, float overrideSpeed = -1f, ulong attackerClientId = ulong.MaxValue)
@@ -69,6 +72,9 @@ namespace Breachline.Combat
             _damage = damage;
             _crit = false; _critMult = 1f; _fStart = 999f; _fEnd = 999f; _fMin = 1f;
             _origin = transform.position;
+            _prevPos = _origin;
+            _maxRange = 999f;
+            _done = false;
             _attacker = attackerClientId;
             _teamId = teamId;
             _remainingBounces = Mathf.Max(0, extraRicochets);
@@ -81,9 +87,28 @@ namespace Breachline.Combat
 
         private void FixedUpdate()
         {
-            if (!IsServer || !IsSpawned) return;
-            if (Time.time - _spawnTime >= lifetime)
+            if (!IsServer || !IsSpawned || _done) return;
+            Vector2 now = _rb.position;
+            // Balayage entre deux pas physiques : une balle rapide (sniper) ne traverse jamais sa cible
+            Vector2 seg = now - _prevPos;
+            float len = seg.magnitude;
+            if (len > 0.001f)
             {
+                var hits = Physics2D.CircleCastAll(_prevPos, 0.08f, seg / len, len, ~(1 << ProjectileLayer));
+                foreach (var h in hits)
+                {
+                    if (h.collider == null || h.collider.isTrigger) continue;
+                    var pl = h.collider.GetComponent<NetworkPlayerController2D>();
+                    if (pl != null && (pl.TeamId.Value == _teamId || !pl.IsAlive.Value)) continue;
+                    HandleHit(h.collider, h.point, h.normal);
+                    return;
+                }
+            }
+            _prevPos = now;
+            // Portée maximale de l'arme (un fusil à pompe ne touche pas à l'autre bout de la carte)
+            if ((now - _origin).sqrMagnitude > _maxRange * _maxRange || Time.time - _spawnTime >= lifetime)
+            {
+                _done = true;
                 NetworkObject.Despawn(true);
             }
         }
@@ -91,14 +116,21 @@ namespace Breachline.Combat
         private void OnCollisionEnter2D(Collision2D collision)
         {
             // Plusieurs contacts dans la même étape physique : ne pas despawn deux fois (« Object is not spawned »)
-            if (!IsServer || !IsSpawned) return;
+            if (!IsServer || !IsSpawned || _done) return;
 
             Vector2 hitPoint = collision.contactCount > 0 ? collision.GetContact(0).point : (Vector2)transform.position;
             Vector2 hitNormal = collision.contactCount > 0 ? collision.GetContact(0).normal : -_velocity.normalized;
+            HandleHit(collision.collider, hitPoint, hitNormal);
+        }
 
-            var player = collision.collider.GetComponent<NetworkPlayerController2D>();
+        private void HandleHit(Collider2D col, Vector2 hitPoint, Vector2 hitNormal)
+        {
+            if (_done) return;
+            var player = col.GetComponent<NetworkPlayerController2D>();
             if (player != null)
             {
+                // Les morts ne bloquent plus les balles
+                if (!player.IsAlive.Value) return;
                 if (player.TeamId.Value != _teamId)
                 {
                     PelletsHit++;
@@ -107,6 +139,7 @@ namespace Breachline.Combat
                     float dmgF = _damage * fall * (_crit ? _critMult : 1f);
                     player.TakeDamageServer(Mathf.Max(1, Mathf.RoundToInt(dmgF)), _attacker, _crit);
                     SpawnImpactClientRpc(hitPoint, hitNormal, true);
+                    _done = true;
                     NetworkObject.Despawn(true);
                 }
                 return;
@@ -115,11 +148,11 @@ namespace Breachline.Combat
             if (Breachline.Vext.VextBridge.Config.IsBot && Time.time >= _nextImpactLog)
             {
                 _nextImpactLog = Time.time + 5f;
-                Debug.Log($"[Projectile] impact sur {collision.collider.name} à {hitPoint}");
+                Debug.Log($"[Projectile] impact sur {col.name} à {hitPoint}");
             }
             SpawnImpactClientRpc(hitPoint, hitNormal, false);
 
-            if (_remainingBounces > 0 && collision.contactCount > 0)
+            if (_remainingBounces > 0)
             {
                 _remainingBounces--;
                 _velocity = Vector2.Reflect(_velocity, hitNormal);
@@ -128,6 +161,7 @@ namespace Breachline.Combat
                 return;
             }
 
+            _done = true;
             NetworkObject.Despawn(true);
         }
 

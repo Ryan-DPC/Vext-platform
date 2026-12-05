@@ -10,7 +10,7 @@ namespace Breachline.UI
     public enum BindAction
     {
         Up, Down, Left, Right, Walk, Hug, Dash, Interact, Reload, Ping, Shop,
-        Smoke, Flash, Sensor, Primary, Secondary
+        Smoke, Flash, Sensor, Primary, Secondary, LeanLeft, LeanRight, Rebuy
     }
 
     /// <summary>Touches (réassignables, mémorisées).</summary>
@@ -20,14 +20,14 @@ namespace Breachline.UI
         {
             "Avancer", "Reculer", "Gauche", "Droite", "Marcher (silencieux)", "Se coller au mur", "Dash",
             "Poser / désamorcer", "Recharger", "Ping d'équipe", "Boutique", "Fumigène", "Flash", "Capteur",
-            "Arme principale", "Arme secondaire"
+            "Arme principale", "Arme secondaire", "Se décaler à gauche", "Se décaler à droite", "Racheter l'équipement"
         };
 
         public static readonly Key[] Defaults =
         {
             Key.W, Key.S, Key.A, Key.D, Key.LeftShift, Key.C, Key.Space,
-            Key.G, Key.R, Key.V, Key.B, Key.Q, Key.E, Key.F,
-            Key.Digit1, Key.Digit2
+            Key.G, Key.R, Key.V, Key.B, Key.Digit3, Key.Digit4, Key.Digit5,
+            Key.Digit1, Key.Digit2, Key.Q, Key.E, Key.T
         };
 
         private static Key[] _keys;
@@ -61,6 +61,13 @@ namespace Breachline.UI
             {
                 int v = PlayerPrefs.GetInt("bind_" + (BindAction)i, -1);
                 if (v > 0 && Enum.IsDefined(typeof(Key), v)) _keys[i] = (Key)v;
+            }
+            // Anciennes touches mémorisées : une nouvelle action ne vole pas une touche déjà prise
+            for (int i = 0; i < _keys.Length; i++)
+            {
+                if (PlayerPrefs.HasKey("bind_" + (BindAction)i)) continue;
+                for (int j = 0; j < _keys.Length; j++)
+                    if (j != i && _keys[j] == _keys[i] && PlayerPrefs.HasKey("bind_" + (BindAction)j)) { _keys[i] = Key.None; break; }
             }
         }
 
@@ -96,6 +103,7 @@ namespace Breachline.UI
                 case Key.CapsLock: return "Verr. Maj";
                 case Key.Enter: return "Entrée";
                 case Key.Backspace: return "Retour";
+                case Key.None: return "—";
             }
             var kb = Keyboard.current;
             if (kb != null && k != Key.None)

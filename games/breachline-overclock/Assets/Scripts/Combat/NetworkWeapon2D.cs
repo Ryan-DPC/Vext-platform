@@ -122,9 +122,10 @@ namespace Breachline.Combat
         private float _nextFireLog;
         private float _nextThrowTime;
         private static ProjectilePool _sharedPool;
-        // Achats de la phase en cours (remboursables tant que la phase d'achat dure), par emplacement
-        private int _boughtPrimary = -1, _paidPrimary;
-        private int _boughtSecondary = -1, _paidSecondary;
+        // Achats de la phase en cours : revendus au prix fort ; le reste est revendu à moitié prix
+        private readonly System.Collections.Generic.HashSet<int> _boughtThisPhase = new System.Collections.Generic.HashSet<int>();
+        /// <summary>Reventes (auto-test).</summary>
+        public static int Sold;
 
         public const int MaxCredits = 9000;
 
@@ -196,8 +197,7 @@ namespace Breachline.Combat
         /// <summary>Début de phase d'achat : les achats précédents ne sont plus remboursables.</summary>
         public void BeginBuyPhaseServer()
         {
-            _boughtPrimary = -1; _paidPrimary = 0;
-            _boughtSecondary = -1; _paidSecondary = 0;
+            _boughtThisPhase.Clear();
         }
 
         /// <summary>Mort : on perd tout l'équipement acheté.</summary>
@@ -248,8 +248,13 @@ namespace Breachline.Combat
                 var g = GearCatalog.KindOf(shopIndex);
                 int gPrice = ShopPrice(shopIndex);
                 if (Credits.Value < gPrice || !GearCatalog.Fits(g, CarrierBase)) return false;
+                // Remplacer un accessoire du même emplacement le revend
+                for (int i = 1; i < GearCatalog.Count; i++)
+                    if (i != (int)g && GearCatalog.Slots[i] == GearCatalog.Slots[(int)g] && GearCatalog.Has(GearMask.Value, (Gear)i))
+                    { Credits.Value = Mathf.Min(MaxCredits, Credits.Value + RefundFor(GearCatalog.ShopBase + i)); _boughtThisPhase.Remove(GearCatalog.ShopBase + i); }
                 Credits.Value -= gPrice;
                 GearMask.Value = GearCatalog.ClearSlot(GearMask.Value, g) | GearCatalog.Bit(g);
+                _boughtThisPhase.Add(shopIndex);
                 GearCatalog.Bought++;
                 _magByWeapon.Remove(GearCarrier);
                 Debug.Log($"[Achat] {_player.PlayerName.Value} achète {GearCatalog.Names[(int)g]} ({gPrice} or, reste {Credits.Value})");
@@ -262,6 +267,7 @@ namespace Breachline.Combat
                 if (Credits.Value < uPrice) return false;
                 Credits.Value -= uPrice;
                 UtilityMask.Value |= 1 << (int)UtilityCatalog.KindOf(shopIndex);
+                _boughtThisPhase.Add(shopIndex);
                 Debug.Log($"[Achat] {_player.PlayerName.Value} achète {UtilityCatalog.Names[shopIndex - UtilityCatalog.ShopBase]} ({uPrice} or, reste {Credits.Value})");
                 return true;
             }
@@ -269,19 +275,78 @@ namespace Breachline.Combat
             if (!WeaponCatalog.InShop(shopIndex)) return false;
             bool secondary = IsSecondaryWeapon(shopIndex);
             var slot = secondary ? SecondaryIndex : PrimaryIndex;
-            int bought = secondary ? _boughtSecondary : _boughtPrimary;
-            // Changer d'avis pendant la phase d'achat rembourse l'achat précédent du même emplacement
-            int refund = bought >= 0 && slot.Value == bought ? (secondary ? _paidSecondary : _paidPrimary) : 0;
+            // L'arme remplacée est revendue (prix fort si achetée pendant cette phase, sinon moitié prix)
+            int old = slot.Value;
+            int refund = old >= 0 ? RefundFor(old) : 0;
             int price = WeaponCatalog.GetByIndex(shopIndex).Price;
             if (Credits.Value + refund < price) return false;
-            Credits.Value = Credits.Value + refund - price;
+            Credits.Value = Mathf.Clamp(Credits.Value + refund - price, 0, MaxCredits);
+            if (old >= 0) _boughtThisPhase.Remove(old);
             _magByWeapon.Remove(shopIndex);
             slot.Value = shopIndex;
+            _boughtThisPhase.Add(shopIndex);
             // On prend en main l'arme achetée (la secondaire seulement si on n'a pas de principale)
             if (!secondary || PrimaryIndex.Value < 0) WeaponIndex.Value = shopIndex;
-            if (secondary) { _boughtSecondary = shopIndex; _paidSecondary = price; }
-            else { _boughtPrimary = shopIndex; _paidPrimary = price; }
+            DropUnfittingGear();
             Debug.Log($"[Achat] {_player.PlayerName.Value} achète {WeaponCatalog.GetByIndex(shopIndex).Name} ({(secondary ? "secondaire" : "principale")}, {price} or, reste {Credits.Value})");
+            return true;
+        }
+
+        private int RefundFor(int shopIndex)
+        {
+            int price = ShopPrice(shopIndex);
+            return _boughtThisPhase.Contains(shopIndex) ? price : price / 2;
+        }
+
+        /// <summary>Accessoires qui ne vont pas sur la nouvelle arme porteuse : revendus automatiquement.</summary>
+        private void DropUnfittingGear()
+        {
+            var carrier = CarrierBase;
+            for (int i = 1; i < GearCatalog.Count; i++)
+            {
+                var g = (Gear)i;
+                if (!GearCatalog.Has(GearMask.Value, g) || GearCatalog.Fits(g, carrier)) continue;
+                int si = GearCatalog.ShopBase + i;
+                Credits.Value = Mathf.Min(MaxCredits, Credits.Value + RefundFor(si));
+                _boughtThisPhase.Remove(si);
+                GearMask.Value &= ~GearCatalog.Bit(g);
+                Sold++;
+            }
+        }
+
+        /// <summary>Revendre un article possédé (pendant la phase d'achat).</summary>
+        public void RequestSell(int shopIndex)
+        {
+            if (IsServer) SellServer(shopIndex);
+            else SellServerRpc(shopIndex);
+        }
+
+        [ServerRpc]
+        private void SellServerRpc(int shopIndex) => SellServer(shopIndex);
+
+        public bool SellServer(int shopIndex)
+        {
+            var mgr = Breachline.Game.MatchManager2v2.Instance;
+            if (mgr == null || !mgr.BuyPhaseActive || !_player.IsAlive.Value || !Owns(shopIndex)) return false;
+            int refund = RefundFor(shopIndex);
+            if (GearCatalog.IsGear(shopIndex)) GearMask.Value &= ~GearCatalog.Bit(GearCatalog.KindOf(shopIndex));
+            else if (UtilityCatalog.IsUtility(shopIndex)) UtilityMask.Value &= ~(1 << (int)UtilityCatalog.KindOf(shopIndex));
+            else if (shopIndex == PrimaryIndex.Value)
+            {
+                PrimaryIndex.Value = -1;
+                if (WeaponIndex.Value == shopIndex) WeaponIndex.Value = SecondaryOrSidearm;
+            }
+            else if (shopIndex == SecondaryIndex.Value)
+            {
+                SecondaryIndex.Value = -1;
+                if (WeaponIndex.Value == shopIndex) WeaponIndex.Value = PrimaryIndex.Value >= 0 ? PrimaryIndex.Value : WeaponCatalog.SidearmIndex;
+            }
+            else return false;
+            _boughtThisPhase.Remove(shopIndex);
+            Credits.Value = Mathf.Min(MaxCredits, Credits.Value + refund);
+            Sold++;
+            DropUnfittingGear();
+            Debug.Log($"[Achat] {_player.PlayerName.Value} revend l'article {shopIndex} (+{refund} or, total {Credits.Value})");
             return true;
         }
 
@@ -502,7 +567,7 @@ namespace Breachline.Combat
                 proj.InitializeServer(pelletDir, dmg, _player.TeamId.Value, bounces, weapon.ProjectileSpeed, NetworkObjectId);
                 bool crit = critChance > 0f && Random.value < critChance;
                 if (crit) CritShots++;
-                proj.SetHitModel(crit, weapon.CritMult, weapon.FalloffStart, weapon.FalloffEnd, weapon.FalloffMin);
+                proj.SetHitModel(crit, weapon.CritMult, weapon.FalloffStart, weapon.FalloffEnd, weapon.FalloffMin, weapon.Range);
             }
 
             MuzzleFlashClientRpc(origin, baseDir, weapon.Silenced);
@@ -511,8 +576,11 @@ namespace Breachline.Combat
         /// <summary>Dispersion totale (degrés) : précise à l'arrêt, imprécise en mouvement — on s'arrête pour tirer.</summary>
         public static float SpreadFor(WeaponStats weapon, float movementFactor)
         {
-            float movePenalty = (weapon.Pellets > 1 ? weapon.SpreadDegrees * 0.45f : 9f) * (weapon.MovePenaltyMult > 0f ? weapon.MovePenaltyMult : 1f);
-            return weapon.SpreadDegrees + movePenalty * movementFactor;
+            // En mouvement on tire de travers (sniper en course : ~30°) ; à l'arrêt, seule la dispersion de base compte
+            float movePenalty = (weapon.Pellets > 1 ? weapon.SpreadDegrees * 0.45f : 10f) * (weapon.MovePenaltyMult > 0f ? weapon.MovePenaltyMult : 1f);
+            float f = Mathf.Clamp(movementFactor, 0f, 1.4f);
+            // Marcher pénalise moins que courir, mais reste nettement moins précis qu'à l'arrêt
+            return weapon.SpreadDegrees + movePenalty * (f <= 0.05f ? 0f : 0.25f + 0.75f * f);
         }
 
         /// <summary>Dispersion actuelle du joueur local (pour le viseur).</summary>
