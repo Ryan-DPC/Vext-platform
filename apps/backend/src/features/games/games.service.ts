@@ -143,13 +143,18 @@ export class GamesService {
             }
         }
 
+        // Build hébergé sur Vext (publié par package-and-publish) : c'est la version de référence
+        const hosted = readHostedMeta(game.folder_name || folderName);
+        const hostedVersion = hosted?.version ? hosted.version.replace(/^v/i, '') : null;
+        const fallbackVersion = latestRelease ? latestRelease.version : game.version;
+
         const enhancedGame = {
             ...game,
-            version: latestRelease ? latestRelease.version : game.version,
-            latestVersion: latestRelease ? latestRelease.version : game.version,
+            version: hostedVersion ?? fallbackVersion,
+            latestVersion: hostedVersion ?? fallbackVersion,
             downloadUrl: latestRelease ? latestRelease.downloadUrl : game.downloadUrl,
             releaseNotes: latestRelease ? latestRelease.changelog : '',
-            publishedAt: latestRelease ? latestRelease.publishedAt : game.updated_at
+            publishedAt: hosted?.publishedAt ?? (latestRelease ? latestRelease.publishedAt : game.updated_at)
         };
 
         // 4. Save to Cache
