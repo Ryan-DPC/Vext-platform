@@ -12,6 +12,9 @@ namespace Breachline.Combat
 
         private Rigidbody2D _rb;
         private int _damage;
+        private bool _crit;
+        private float _critMult = 1f, _fStart = 999f, _fEnd = 999f, _fMin = 1f;
+        private Vector2 _origin;
         private ulong _attacker = ulong.MaxValue;
         /// <summary>Statistiques serveur pour l'auto-test (plombs ayant touché un ennemi).</summary>
         public static int PelletsHit;
@@ -54,10 +57,18 @@ namespace Breachline.Combat
             _rb.collisionDetectionMode = CollisionDetectionMode2D.Continuous;
         }
 
+        /// <summary>Tir à la tête et chute des dégâts (appelé juste après InitializeServer).</summary>
+        public void SetHitModel(bool crit, float critMult, float falloffStart, float falloffEnd, float falloffMin)
+        {
+            _crit = crit; _critMult = critMult; _fStart = falloffStart; _fEnd = falloffEnd; _fMin = falloffMin;
+        }
+
         public void InitializeServer(Vector2 direction, int damage, int teamId, int extraRicochets, float overrideSpeed = -1f, ulong attackerClientId = ulong.MaxValue)
         {
             if (!IsServer) return;
             _damage = damage;
+            _crit = false; _critMult = 1f; _fStart = 999f; _fEnd = 999f; _fMin = 1f;
+            _origin = transform.position;
             _attacker = attackerClientId;
             _teamId = teamId;
             _remainingBounces = Mathf.Max(0, extraRicochets);
@@ -91,7 +102,10 @@ namespace Breachline.Combat
                 if (player.TeamId.Value != _teamId)
                 {
                     PelletsHit++;
-                    player.TakeDamageServer(_damage, _attacker);
+                    float dist = (hitPoint - _origin).magnitude;
+                    float fall = dist <= _fStart || _fEnd <= _fStart ? 1f : Mathf.Lerp(1f, _fMin, Mathf.Clamp01((dist - _fStart) / (_fEnd - _fStart)));
+                    float dmgF = _damage * fall * (_crit ? _critMult : 1f);
+                    player.TakeDamageServer(Mathf.Max(1, Mathf.RoundToInt(dmgF)), _attacker, _crit);
                     SpawnImpactClientRpc(hitPoint, hitNormal, true);
                     NetworkObject.Despawn(true);
                 }

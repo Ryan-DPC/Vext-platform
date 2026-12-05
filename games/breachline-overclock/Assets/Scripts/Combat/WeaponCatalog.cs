@@ -49,6 +49,28 @@ namespace Breachline.Combat
         public int MagSize;
         /// <summary>Durée du rechargement (s).</summary>
         public float ReloadSeconds;
+        /// <summary>Chance de tir à la tête (immobile seulement).</summary>
+        public float CritChance;
+        /// <summary>Multiplicateur de dégâts d'un tir à la tête.</summary>
+        public float CritMult;
+        /// <summary>Chute des dégâts : pleine puissance jusqu'à FalloffStart, FalloffMin au-delà de FalloffEnd.</summary>
+        public float FalloffStart, FalloffEnd, FalloffMin;
+        /// <summary>Vitesse de déplacement arme en main (multiplicateur).</summary>
+        public float MoveSpeedMult;
+        /// <summary>Recul : dispersion ajoutée par tir (degrés), se résorbe en quelques dixièmes de seconde.</summary>
+        public float Recoil;
+        /// <summary>Multiplicateur de la pénalité de dispersion en mouvement (poignée).</summary>
+        public float MovePenaltyMult;
+        /// <summary>Tir silencieux (accessoire).</summary>
+        public bool Silenced;
+
+        /// <summary>Dégâts d'un plomb à cette distance (chute de dégâts).</summary>
+        public float FalloffAt(float distance)
+        {
+            if (distance <= FalloffStart || FalloffEnd <= FalloffStart) return 1f;
+            float k = UnityEngine.Mathf.Clamp01((distance - FalloffStart) / (FalloffEnd - FalloffStart));
+            return UnityEngine.Mathf.Lerp(1f, FalloffMin, k);
+        }
     }
 
     public enum WeaponCategory { Pistolet, Pm, Pompe, Fusil, Precision, Lourde }
@@ -98,6 +120,7 @@ namespace Breachline.Combat
                 var (cat, price) = Shop(w.Type);
                 var (range, angle) = Vision(cat, w.Type);
                 var (mag, reload) = Magazine(cat, w.Type);
+                ApplyBalance(ref w, cat);
                 w.MagSize = mag;
                 w.ReloadSeconds = reload;
                 w.Category = cat;
@@ -143,6 +166,52 @@ namespace Breachline.Combat
                 case WeaponType.ApexLmg: return (WeaponCategory.Lourde, 3200);
                 default: return (WeaponCategory.Fusil, 2500);
             }
+        }
+
+        /// <summary>
+        /// Équilibrage v0.13 (100 PV) : pistolet 6 balles, fusil 3–4, sniper 85 (+ 1 balle de pistolet = mort),
+        /// tir à la tête rare (immobile seulement), chute des dégâts à distance pour pistolets/PM/pompes.
+        /// </summary>
+        private static void ApplyBalance(ref WeaponStats w, WeaponCategory cat)
+        {
+            int dmg = w.DamagePerPellet, pellets = w.Pellets;
+            float crit = 0f, critMult = 1.5f, fs = 999f, fe = 999f, fmin = 1f, move = 1f, recoil = 0f;
+            switch (cat)
+            {
+                case WeaponCategory.Pistolet: crit = 0.03f; fs = 7f; fe = 13f; fmin = 0.7f; move = 1f; recoil = 1.2f; break;
+                case WeaponCategory.Pm: crit = 0.02f; fs = 6f; fe = 12f; fmin = 0.65f; move = 1f; recoil = 0.8f; break;
+                case WeaponCategory.Pompe: crit = 0f; fs = 3.5f; fe = 8f; fmin = 0.25f; move = 0.95f; recoil = 0f; break;
+                case WeaponCategory.Fusil: crit = 0.05f; fs = 10f; fe = 18f; fmin = 0.8f; move = 0.92f; recoil = 1.0f; break;
+                case WeaponCategory.Precision: crit = 0.08f; critMult = 2f; move = 0.85f; recoil = 0f; break;
+                case WeaponCategory.Lourde: crit = 0.02f; fs = 9f; fe = 16f; fmin = 0.75f; move = 0.8f; recoil = 0.7f; break;
+            }
+            switch (w.Type)
+            {
+                case WeaponType.RustyPistol: dmg = 17; break;
+                case WeaponType.TrainingBb: dmg = 8; break;
+                case WeaponType.BouncerNine: dmg = 20; break;
+                case WeaponType.ViperDuals: dmg = 10; pellets = 2; break;
+                case WeaponType.Smg: dmg = 15; break;
+                case WeaponType.VectorPdw: dmg = 12; break;
+                case WeaponType.ScrapBlunderbuss: dmg = 12; pellets = 9; break;
+                case WeaponType.Shotgun: dmg = 20; pellets = 5; break;
+                case WeaponType.RiotSweeper: dmg = 16; pellets = 6; break;
+                case WeaponType.FlakCannon: dmg = 12; pellets = 8; break;
+                case WeaponType.BurstRifle: dmg = 12; pellets = 3; crit = 0.04f; break;
+                case WeaponType.PulseRepeater: dmg = 27; break;
+                case WeaponType.Carbine: dmg = 34; break;
+                case WeaponType.EchoCarbine: dmg = 27; break;
+                case WeaponType.TitanSlug: dmg = 50; break;
+                case WeaponType.NeedleDmr: dmg = 45; break;
+                case WeaponType.HeliosBeam: dmg = 40; break;
+                case WeaponType.Railgun: dmg = 70; break;
+                case WeaponType.Sniper: dmg = 85; crit = 0.10f; move = 0.8f; break;
+                case WeaponType.ApexLmg: dmg = 22; break;
+            }
+            w.DamagePerPellet = dmg; w.Pellets = pellets;
+            w.CritChance = crit; w.CritMult = critMult;
+            w.FalloffStart = fs; w.FalloffEnd = fe; w.FalloffMin = fmin;
+            w.MoveSpeedMult = move; w.Recoil = recoil; w.MovePenaltyMult = 1f;
         }
 
         /// <summary>Chargeur et rechargement : armes lourdes/précises = petit chargeur, long rechargement.</summary>

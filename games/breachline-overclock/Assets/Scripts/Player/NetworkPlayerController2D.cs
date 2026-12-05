@@ -33,9 +33,11 @@ namespace Breachline.Player
         [SerializeField] private float peekDistance = 0.6f;
         [SerializeField] private int baseHealth = Breachline.Balance.BalanceSimulator.BaseHealth;
 
-        public float RunSpeed => runSpeedSlow * _modifiers.MoveSpeedMultiplier * SlowFactor;
-        public float WalkSpeed => walkSpeedSlow * _modifiers.MoveSpeedMultiplier * SlowFactor;
-        public float BaseRunSpeed => runSpeedSlow * _modifiers.MoveSpeedMultiplier;
+        public float RunSpeed => runSpeedSlow * _modifiers.MoveSpeedMultiplier * SlowFactor * WeaponMoveMult;
+        public float WalkSpeed => walkSpeedSlow * _modifiers.MoveSpeedMultiplier * SlowFactor * WeaponMoveMult;
+        public float BaseRunSpeed => runSpeedSlow * _modifiers.MoveSpeedMultiplier * WeaponMoveMult;
+        /// <summary>Arme lourde en main = plus lent (sniper 0,8 ; fusil 0,92).</summary>
+        public float WeaponMoveMult { get { var w = Weapon; if (w == null) return 1f; float m = w.CurrentWeapon.MoveSpeedMult; return m > 0f ? m : 1f; } }
         private int _dashesLeft;
         public int DashesLeft => _dashesLeft;
         public int DashesPerRound => dashesPerRound;
@@ -221,7 +223,7 @@ namespace Breachline.Player
         private Vector2 _dashDir;
 
         public PlayerModifiers Modifiers => _modifiers;
-        public int MaxHealth => Mathf.Max(25, baseHealth + _modifiers.MaxHealthBonus);
+        public int MaxHealth => Mathf.Max(25, Breachline.Balance.BalanceSimulator.BaseHealth + _modifiers.MaxHealthBonus);
 
         /// <summary>Le joueur contrôlé sur cette machine (null dans le menu).</summary>
         public static NetworkPlayerController2D Local { get; private set; }
@@ -381,7 +383,7 @@ namespace Breachline.Player
         public void ResetForRoundServer(Vector2 spawnPos)
         {
             if (!IsServer) return;
-            int maxHp = Mathf.Max(25, baseHealth + _modifiers.MaxHealthBonus);
+            int maxHp = Mathf.Max(25, Breachline.Balance.BalanceSimulator.BaseHealth + _modifiers.MaxHealthBonus);
             Health.Value = maxHp;
             IsAlive.Value = true;
             SpottedUntil.Value = 0; BlindUntil.Value = 0; SlowUntil.Value = 0;
@@ -405,15 +407,26 @@ namespace Breachline.Player
 
         public const int KillReward = 200;
 
-        public void TakeDamageServer(int rawDamage, ulong attackerClientId = ulong.MaxValue)
+        /// <summary>Compteurs (auto-test) : dégâts absorbés par l'armure, tirs à la tête reçus.</summary>
+        public static int ArmorAbsorbed, HeadshotsTaken, HeadshotKills;
+
+        public void TakeDamageServer(int rawDamage, ulong attackerClientId = ulong.MaxValue, bool headshot = false)
         {
             if (!IsServer || !IsAlive.Value) return;
             // Manche terminée : les balles encore en vol ne comptent plus
             var mgr = Breachline.Game.MatchManager2v2.Instance;
             if (mgr != null && mgr.RoundEnding.Value) return;
+            // Armure : -20 % au corps (pas à la tête)
+            if (!headshot && Weapon != null && Weapon.HasArmor)
+            {
+                int reduced = Mathf.Max(1, Mathf.RoundToInt(rawDamage * Breachline.Combat.GearCatalog.ArmorFactor));
+                ArmorAbsorbed += rawDamage - reduced;
+                rawDamage = reduced;
+            }
+            if (headshot) HeadshotsTaken++;
             int next = Mathf.Max(0, Health.Value - rawDamage);
             Health.Value = next;
-            Debug.Log($"[Match] {PlayerName.Value} touché : -{rawDamage} PV ({next} restants)");
+            Debug.Log($"[Match] {PlayerName.Value} touché{(headshot ? " à la tête" : "")} : -{rawDamage} PV ({next} restants)");
             if (next > 0) { SlowUntil.Value = NetNow + HitSlowSeconds; HitSlows++; } // pris à découvert : on paie son placement
             if (next <= 0)
             {
@@ -438,7 +451,8 @@ namespace Breachline.Player
                         killerHp = killer.Health.Value;
                         killDist = ((Vector2)(killer.transform.position - transform.position)).magnitude;
                         // Leçon de la mort (punition lisible) : pourquoi on a perdu le duel
-                        if (IsBlind) lesson = 1;                                   // aveuglé
+                        if (headshot) { lesson = 6; HeadshotKills++; }             // tir à la tête
+                        else if (IsBlind) lesson = 1;                              // aveuglé
                         else if (IsSpotted) lesson = 2;                             // repéré par leur équipe
                         else if (IsRunningObserved) lesson = 3;                     // pris en pleine course
                         else if (killer.ObservedSpeed < 0.3f) lesson = 4;           // il tenait l'angle
@@ -466,6 +480,7 @@ namespace Breachline.Player
                     3 => "vous couriez à découvert",
                     4 => "il tenait l'angle, immobile",
                     5 => "il a gagné le duel sans être inquiété",
+                    6 => "tir à la tête — il était immobile et précis",
                     _ => ""
                 };
                 string w = weapon.Length > 0 ? $" ({weapon})" : "";
@@ -543,6 +558,14 @@ namespace Breachline.Player
                 int price = Breachline.Combat.UtilityCatalog.Prices[k];
                 if (w.Credits.Value >= price + 400 && Random.value < 0.7f) w.RequestBuy(Breachline.Combat.UtilityCatalog.ShopBase + k);
             }
+            // Équipement : armure, puis un accessoire adapté à l'arme
+            if (!w.HasArmor && w.Credits.Value >= 650 && Random.value < 0.75f) w.RequestBuy(Breachline.Combat.GearCatalog.ShopBase + (int)Breachline.Combat.Gear.Armor);
+            var carrier = w.CarrierBase;
+            if (carrier.Category == Breachline.Combat.WeaponCategory.Precision && w.Credits.Value >= 750 && Random.value < 0.6f)
+                w.RequestBuy(Breachline.Combat.GearCatalog.ShopBase + (int)Breachline.Combat.Gear.Scope4);
+            else if (carrier.Category == Breachline.Combat.WeaponCategory.Fusil && w.Credits.Value >= 550 && Random.value < 0.5f)
+                w.RequestBuy(Breachline.Combat.GearCatalog.ShopBase + (int)(Random.value < 0.5f ? Breachline.Combat.Gear.Grip : Breachline.Combat.Gear.Scope2));
+            if (w.Credits.Value >= 500 && Random.value < 0.3f) w.RequestBuy(Breachline.Combat.GearCatalog.ShopBase + (int)Breachline.Combat.Gear.FastMag);
             if (w.SecondaryIndex.Value < 0 && w.Credits.Value >= 1400 && Random.value < 0.5f)
                 w.RequestBuy(Breachline.Combat.WeaponCatalog.IndexOf(Breachline.Combat.WeaponType.ViperDuals));
         }
@@ -662,7 +685,7 @@ namespace Breachline.Player
             }
 
             // Attaque : attente de son côté tant que la pose est impossible, puis exécution groupée et pose
-            Vector2 staging = new Vector2(home * 13f, site.y * 0.55f) + _botStagingOffset;
+            Vector2 staging = new Vector2(home * 13f * Breachline.Game.ArenaLayout.ScaleX, site.y * 0.55f) + _botStagingOffset;
             if (mgr != null && !mgr.SitesOpen)
             {
                 _botExecuteAt = -1f;

@@ -235,6 +235,7 @@ namespace Breachline.Game
             if (a != null) a.LockedFor = locked ? SitesLockedFor.Value : 0;
             if (b != null) b.LockedFor = locked ? SitesLockedFor.Value : 0;
             BombVisual.Sync(this);
+            if (TeamSize.Value > 0 && ArenaLayout.AppliedFor != TeamSize.Value) ArenaLayout.Apply(TeamSize.Value);
         }
 
         private void Update()
@@ -247,6 +248,7 @@ namespace Breachline.Game
                 int size = Mathf.Clamp(RequestedBotTeamSize, 1, 5);
                 RequestedBotTeamSize = 0;
                 TeamSize.Value = size;
+                ArenaLayout.Apply(size);
                 while (CountTeam(0) < size) SpawnAiServer(0);
                 while (CountTeam(1) < size) SpawnAiServer(1);
                 Debug.Log($"[Match] Partie {size}v{size} contre des bots ({_players.Count} joueurs)");
@@ -571,6 +573,7 @@ namespace Breachline.Game
             _halftimeDone = false;
             AttackingTeam.Value = 0;
             if (TeamSize.Value == 0) TeamSize.Value = Mathf.Max(CountTeam(0), CountTeam(1));
+            ArenaLayout.Apply(TeamSize.Value);
             foreach (var p in _players.Values) p.Weapon?.ResetEconomyServer(StartCredits);
             StartNextRoundServer();
         }

@@ -59,8 +59,9 @@ namespace Breachline.UI
 
             float halfH = _cam.orthographicSize;
             float halfW = halfH * _cam.aspect;
-            float maxX = Mathf.Max(0f, arenaHalfExtents.x + edgeMargin - halfW);
-            float maxY = Mathf.Max(0f, arenaHalfExtents.y + edgeMargin - halfH);
+            Vector2 he = Breachline.Game.ArenaLayout.HalfExtents ?? arenaHalfExtents;
+            float maxX = Mathf.Max(0f, he.x + edgeMargin - halfW);
+            float maxY = Mathf.Max(0f, he.y + edgeMargin - halfH);
             float targetX = Mathf.Clamp(_target.position.x, -maxX, maxX);
             float targetY = Mathf.Clamp(_target.position.y, -maxY, maxY);
             Vector3 desired = new Vector3(targetX, targetY, transform.position.z);

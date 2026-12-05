@@ -30,6 +30,7 @@ namespace Breachline.Testing
         private bool _recapShot, _plantedShot, _halfShot, _pingTested, _pingShot;
         private int _lastAttackTeam = -1;
         private bool _plantForced;
+        private int _gearBuys;
         private int _spawnChecks, _spawnOutside;
         private bool _reloadShot;
         private int _plantAttempts, _plantAttemptRound = -1;
@@ -436,7 +437,8 @@ namespace Breachline.Testing
                     {
                         Vector2 pos = p.transform.position;
                         string key = p.PlayerName.Value.ToString();
-                        if ((Mathf.Abs(pos.x) > ArenaHalf.x || Mathf.Abs(pos.y) > ArenaHalf.y) && _outOfBoundsReported.Add(key))
+                        Vector2 half = ArenaLayout.HalfExtents ?? ArenaHalf;
+                        if ((Mathf.Abs(pos.x) > half.x || Mathf.Abs(pos.y) > half.y) && _outOfBoundsReported.Add(key))
                             Warn($"{key} hors de la carte en {pos}");
                     }
                 }
@@ -628,6 +630,21 @@ namespace Breachline.Testing
                 _utilBuys++;
                 Log($"Achat : {UtilityCatalog.Names[k]} pour {price} or, reste {weapon.Credits.Value}");
             }
+            // Armure puis un accessoire compatible (même chemin qu'un joueur)
+            foreach (var g in new[] { Gear.Armor, Gear.FastMag, Gear.Grip, Gear.Scope2 })
+            {
+                int idx = GearCatalog.ShopBase + (int)g;
+                int price = GearCatalog.Prices[(int)g];
+                if (weapon.Owns(idx) || weapon.Credits.Value < price || !weapon.GearFits(idx)) continue;
+                int before = weapon.Credits.Value;
+                int magBefore = weapon.CurrentWeapon.MagSize; float relBefore = weapon.CurrentWeapon.ReloadSeconds;
+                if (!ui.ClickBuy(idx)) { _buyFailures++; Warn($"Bouton {GearCatalog.Names[(int)g]} inactif avec {before} or"); continue; }
+                yield return new WaitForSecondsRealtime(0.3f);
+                if (!weapon.Owns(idx) || weapon.Credits.Value != before - price) { _buyFailures++; Warn($"Achat de {GearCatalog.Names[(int)g]} non appliqué"); continue; }
+                _gearBuys++;
+                Log($"Achat : {GearCatalog.Names[(int)g]} pour {price} or, reste {weapon.Credits.Value} — arme en main : chargeur {magBefore}→{weapon.CurrentWeapon.MagSize}, recharge {relBefore:0.00}→{weapon.CurrentWeapon.ReloadSeconds:0.00}s");
+                break;
+            }
         }
 
         private void CheckVision(NetworkPlayerController2D p, string what)
@@ -691,6 +708,11 @@ namespace Breachline.Testing
             Log($"Utilitaires : {UtilityCatalog.Thrown} lancé(s) — fumigènes {UtilityCatalog.SmokesPopped}, flashs {UtilityCatalog.FlashesPopped} ({UtilityCatalog.PlayersBlinded} aveuglé(s)), capteurs {UtilityCatalog.SensorsPlaced} ({UtilityCatalog.SensorReveals} révélation(s)) ; achats test : {_utilBuys} utilitaire(s), {_secondaryBuys} secondaire(s)");
             Log($"Repérage : {NetworkPlayerController2D.SpotEvents} ennemi(s) repéré(s), dont {NetworkPlayerController2D.CoverSpots} depuis un mur ; ralentis après impact : {NetworkPlayerController2D.HitSlows} ; retours en vie en cours de manche : {_revives}");
             if (UtilityCatalog.Thrown == 0) Warn("Aucun utilitaire lancé pendant la partie");
+            var lp = NetworkPlayerController2D.Local;
+            Log($"Carte : {ArenaLayout.Label} (échelle {ArenaLayout.ScaleX:0.00}) ; PV max {(lp != null ? lp.MaxHealth : 0)} ; tirs à la tête {Breachline.Combat.NetworkWeapon2D.CritShots} (reçus {NetworkPlayerController2D.HeadshotsTaken}, mortels {NetworkPlayerController2D.HeadshotKills}) ; armure : {NetworkPlayerController2D.ArmorAbsorbed} dégâts absorbés ; équipement acheté {GearCatalog.Bought} (test {_gearBuys})");
+            if (lp != null && lp.MaxHealth != 100) Warn($"PV max {lp.MaxHealth} (attendu 100)");
+            if (GearCatalog.Bought == 0) Warn("Aucun équipement (armure/accessoire) acheté");
+            if (ArenaLayout.AppliedFor <= 0) Warn("Carte selon le format non appliquée");
             Log($"Munitions : {Breachline.Combat.NetworkWeapon2D.Reloads} rechargement(s), {Breachline.Combat.NetworkWeapon2D.DryFires} tir(s) refusé(s) à vide ; spawns vérifiés {_spawnChecks} manche(s), hors camp {_spawnOutside}");
             if (Breachline.Combat.NetworkWeapon2D.Reloads == 0) Warn("Aucun rechargement pendant la partie");
             Log($"Charge : {MatchManager2v2.Plants} posée(s), {MatchManager2v2.Defuses} désamorcée(s), {MatchManager2v2.Explosions} explosion(s) ; mi-temps {MatchManager2v2.Halftimes} ; pings envoyés {NetworkPlayerController2D.PingsSent}, affichés {PingSystem.Shown}");

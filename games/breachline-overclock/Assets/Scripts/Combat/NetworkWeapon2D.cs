@@ -128,7 +128,27 @@ namespace Breachline.Combat
 
         public const int MaxCredits = 9000;
 
-        public WeaponStats CurrentWeapon => WeaponCatalog.GetByIndex(WeaponIndex.Value >= 0 ? WeaponIndex.Value : WeaponCatalog.SidearmIndex);
+        /// <summary>Équipement (bits GearCatalog) : armure + accessoires de l'arme porteuse.</summary>
+        public readonly NetworkVariable<int> GearMask = new NetworkVariable<int>(
+            0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        public bool HasArmor => GearCatalog.Has(GearMask.Value, Gear.Armor);
+        /// <summary>Arme qui porte les accessoires : la principale, sinon le pistolet.</summary>
+        public int GearCarrier => PrimaryIndex.Value >= 0 ? PrimaryIndex.Value : SecondaryOrSidearm;
+        public WeaponStats CarrierBase => WeaponCatalog.GetByIndex(GearCarrier);
+
+        public WeaponStats CurrentWeapon
+        {
+            get
+            {
+                int idx = WeaponIndex.Value >= 0 ? WeaponIndex.Value : WeaponCatalog.SidearmIndex;
+                var w = WeaponCatalog.GetByIndex(idx);
+                return idx == GearCarrier ? GearCatalog.Apply(w, GearMask.Value) : w;
+            }
+        }
+
+        private float _bloom, _lastShotTime;
+        /// <summary>Compteurs (auto-test) : tirs à la tête.</summary>
+        public static int CritShots;
         public bool HoldingPrimary => PrimaryIndex.Value >= 0 && WeaponIndex.Value == PrimaryIndex.Value;
         /// <summary>Arme de l'emplacement 2 (secondaire achetée ou pistolet rouillé).</summary>
         public int SecondaryOrSidearm => SecondaryIndex.Value >= 0 ? SecondaryIndex.Value : WeaponCatalog.SidearmIndex;
@@ -159,6 +179,7 @@ namespace Breachline.Combat
         {
             if (!IsServer) return;
             Credits.Value = startCredits;
+            GearMask.Value = 0;
             PrimaryIndex.Value = -1;
             SecondaryIndex.Value = -1;
             UtilityMask.Value = 0;
@@ -187,16 +208,22 @@ namespace Breachline.Combat
             SecondaryIndex.Value = -1;
             UtilityMask.Value = 0;
             WeaponIndex.Value = WeaponCatalog.SidearmIndex;
+            GearMask.Value = 0;
             _magByWeapon.Clear();
             ReloadEnd.Value = 0;
         }
 
         /// <summary>Prix d'un article de boutique (arme ou utilitaire).</summary>
         public static int ShopPrice(int shopIndex) =>
+            GearCatalog.IsGear(shopIndex) ? GearCatalog.Prices[shopIndex - GearCatalog.ShopBase] :
             UtilityCatalog.IsUtility(shopIndex) ? UtilityCatalog.Prices[shopIndex - UtilityCatalog.ShopBase] : WeaponCatalog.GetByIndex(shopIndex).Price;
+
+        /// <summary>L'accessoire peut-il être monté sur l'arme porteuse actuelle ?</summary>
+        public bool GearFits(int shopIndex) => !GearCatalog.IsGear(shopIndex) || GearCatalog.Fits(GearCatalog.KindOf(shopIndex), CarrierBase);
 
         /// <summary>Article déjà possédé.</summary>
         public bool Owns(int shopIndex) =>
+            GearCatalog.IsGear(shopIndex) ? GearCatalog.Has(GearMask.Value, GearCatalog.KindOf(shopIndex)) :
             UtilityCatalog.IsUtility(shopIndex) ? HasUtility(UtilityCatalog.KindOf(shopIndex))
                                                 : shopIndex == PrimaryIndex.Value || shopIndex == SecondaryIndex.Value;
 
@@ -215,6 +242,19 @@ namespace Breachline.Combat
             var mgr = Breachline.Game.MatchManager2v2.Instance;
             if (mgr == null || !mgr.BuyPhaseActive || !_player.IsAlive.Value) return false;
             if (Owns(shopIndex)) return false;
+
+            if (GearCatalog.IsGear(shopIndex))
+            {
+                var g = GearCatalog.KindOf(shopIndex);
+                int gPrice = ShopPrice(shopIndex);
+                if (Credits.Value < gPrice || !GearCatalog.Fits(g, CarrierBase)) return false;
+                Credits.Value -= gPrice;
+                GearMask.Value = GearCatalog.ClearSlot(GearMask.Value, g) | GearCatalog.Bit(g);
+                GearCatalog.Bought++;
+                _magByWeapon.Remove(GearCarrier);
+                Debug.Log($"[Achat] {_player.PlayerName.Value} achète {GearCatalog.Names[(int)g]} ({gPrice} or, reste {Credits.Value})");
+                return true;
+            }
 
             if (UtilityCatalog.IsUtility(shopIndex))
             {
@@ -438,9 +478,16 @@ namespace Breachline.Combat
             int dmg = Mathf.RoundToInt(weapon.DamagePerPellet * _player.Modifiers.DamageMultiplier);
             int bounces = _player.Modifiers.ExtraRicochets + weapon.BonusRicochets;
 
+            // Recul : chaque tir ouvre la dispersion, qui se referme en ~0,4 s
+            _bloom = Mathf.Max(0f, _bloom - (Time.time - _lastShotTime) * 14f);
+            _lastShotTime = Time.time;
+            float bloomNow = _bloom;
+            _bloom = Mathf.Min(8f, _bloom + weapon.Recoil);
+            // Tir à la tête : seulement immobile (discipline)
+            float critChance = movementFactor < 0.15f ? weapon.CritChance : 0f;
             for (int i = 0; i < weapon.Pellets; i++)
             {
-                float totalSpread = SpreadFor(weapon, Mathf.Clamp(movementFactor, 0f, 1.4f));
+                float totalSpread = SpreadFor(weapon, Mathf.Clamp(movementFactor, 0f, 1.4f)) + bloomNow;
                 float spread = totalSpread > 0f ? Random.Range(-totalSpread * 0.5f, totalSpread * 0.5f) : 0f;
                 PelletsFired++;
                 Vector2 pelletDir = Quaternion.Euler(0f, 0f, spread) * baseDir;
@@ -449,30 +496,35 @@ namespace Breachline.Combat
                     ? _sharedPool.GetFromPool(origin, Quaternion.identity)
                     : Instantiate(projectilePrefab, origin, Quaternion.identity).NetworkObject;
                 netObj.Spawn(true);
-                netObj.GetComponent<NetworkProjectile2D>().InitializeServer(pelletDir, dmg, _player.TeamId.Value, bounces, weapon.ProjectileSpeed, NetworkObjectId);
+                var proj = netObj.GetComponent<NetworkProjectile2D>();
+                proj.InitializeServer(pelletDir, dmg, _player.TeamId.Value, bounces, weapon.ProjectileSpeed, NetworkObjectId);
+                bool crit = critChance > 0f && Random.value < critChance;
+                if (crit) CritShots++;
+                proj.SetHitModel(crit, weapon.CritMult, weapon.FalloffStart, weapon.FalloffEnd, weapon.FalloffMin);
             }
 
-            MuzzleFlashClientRpc(origin, baseDir);
+            MuzzleFlashClientRpc(origin, baseDir, weapon.Silenced);
         }
 
         /// <summary>Dispersion totale (degrés) : précise à l'arrêt, imprécise en mouvement — on s'arrête pour tirer.</summary>
         public static float SpreadFor(WeaponStats weapon, float movementFactor)
         {
-            float movePenalty = weapon.Pellets > 1 ? weapon.SpreadDegrees * 0.45f : 9f;
+            float movePenalty = (weapon.Pellets > 1 ? weapon.SpreadDegrees * 0.45f : 9f) * (weapon.MovePenaltyMult > 0f ? weapon.MovePenaltyMult : 1f);
             return weapon.SpreadDegrees + movePenalty * movementFactor;
         }
 
         /// <summary>Dispersion actuelle du joueur local (pour le viseur).</summary>
-        public float CurrentSpread => SpreadFor(CurrentWeapon, _player != null ? _player.MovementFactor : 0f);
+        public float CurrentSpread => SpreadFor(CurrentWeapon, _player != null ? _player.MovementFactor : 0f) + Mathf.Max(0f, _bloom - (Time.time - _lastShotTime) * 14f);
 
         /// <summary>Statistiques serveur pour l'auto-test (plombs tirés).</summary>
         public static int PelletsFired;
 
         [ClientRpc]
-        private void MuzzleFlashClientRpc(Vector2 origin, Vector2 direction)
+        private void MuzzleFlashClientRpc(Vector2 origin, Vector2 direction, bool silenced)
         {
             BulletImpactVFX.SpawnMuzzleFlash(origin, direction);
-            NoiseSystem.Emit(origin, _player.TeamId.Value, NoiseKind.Shot);
+            // Silencieux : le tir s'entend comme un bruit de pas (portée bien plus courte)
+            NoiseSystem.Emit(origin, _player.TeamId.Value, silenced ? NoiseKind.Footstep : NoiseKind.Shot);
             Breachline.Audio.Sfx.PlayAt(CurrentWeapon.Pellets > 1 ? Breachline.Audio.SfxId.ShotHeavy : Breachline.Audio.SfxId.Shot, origin);
         }
     }

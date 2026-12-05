@@ -44,7 +44,7 @@ namespace Breachline.Balance
     /// </summary>
     public static class BalanceSimulator
     {
-        public const int BaseHealth = 150; // rythme lent : on a le temps de décrocher
+        public const int BaseHealth = 100; // v0.13 : balles plus létales (sniper + pistolet = mort)
 
         public static BalanceMetrics ComputeMetrics(CombatantBuild attacker, CombatantBuild defender, float hitAccuracy = 0.78f)
         {

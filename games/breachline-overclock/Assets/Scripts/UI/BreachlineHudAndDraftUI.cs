@@ -282,6 +282,9 @@ namespace Breachline.UI
                         : ammo < 0 ? $"{mag}/{mag}"
                         : $"<color=#{(ammo == 0 ? "FF5A4F" : ammo <= mag / 4 ? "F5B041" : "E6EBF2")}>{ammo}/{mag}</color>";
                     weaponName += $" <b>{ammoTxt}</b>";
+                    string gear = GearCatalog.Describe(weapon.GearMask.Value);
+                    if (gear.Length > 0) weaponName += $" <size=12><color=#9AA4B5>[{gear}]</color></size>";
+                    if (weapon.HasArmor) weaponName += "  <color=#8FC7FF>ARMURE</color>";
                 }
                 string pName = localPlayer.PlayerName.Value.ToString();
                 float hpRatio = localPlayer.Health.Value / (float)Mathf.Max(1, localPlayer.MaxHealth);
@@ -891,7 +894,7 @@ namespace Breachline.UI
                 var w = WeaponCatalog.GetByIndex(idx);
                 int captured = idx;
                 var btn = CreateButton(gridGo.transform, $"Buy_{w.Type}",
-                    $"<b>{w.Name}</b>\n<size=12><color=#F5C542>{w.Price} or</color>  ·  {WeaponCatalog.CategoryLabel(w.Category)}</size>\n<size=11><color=#8FA3BF>vue {w.VisionRange:0}u/{w.VisionAngle:0}°  ·  dég. {w.DamagePerPellet}{(w.Pellets > 1 ? "×" + w.Pellets : "")}</color></size>",
+                    $"<b>{w.Name}</b>\n<size=12><color=#F5C542>{w.Price} or</color>  ·  {WeaponCatalog.CategoryLabel(w.Category)}</size>\n<size=11><color=#8FA3BF>dég. {w.DamagePerPellet}{(w.Pellets > 1 ? "×" + w.Pellets : "")}  ·  {(w.CritChance > 0f ? $"tête {w.CritChance * 100f:0}%" : "")}  ·  {w.MagSize} cps  ·  vue {w.VisionRange:0}</color></size>",
                     new Vector2(152, 74), new Color(0.11f, 0.14f, 0.2f), () => OnBuyClicked(captured));
                 var label = btn.GetComponentInChildren<Text>();
                 label.fontSize = 14;
@@ -905,6 +908,20 @@ namespace Breachline.UI
                 var btn = CreateButton(gridGo.transform, $"Buy_Util{k}",
                     $"<b>{UtilityCatalog.Names[k]}</b>  <color=#9FD8FF>[{UtilityCatalog.Keys[k]}]</color>\n<size=12><color=#F5C542>{UtilityCatalog.Prices[k]} or</color>  ·  utilitaire</size>\n<size=11><color=#8FA3BF>{UtilityCatalog.Descriptions[k]}</color></size>",
                     new Vector2(152, 74), new Color(0.1f, 0.16f, 0.2f), () => OnBuyClicked(captured));
+                var label = btn.GetComponentInChildren<Text>();
+                label.fontSize = 14;
+                label.supportRichText = true;
+                label.rectTransform.sizeDelta = new Vector2(-8, -6);
+                _buyButtons.Add((captured, btn.GetComponent<Button>(), btn.GetComponent<Image>(), label));
+            }
+            // Armure et accessoires (montés sur l'arme principale, sinon le pistolet)
+            for (int g = 0; g < GearCatalog.Count; g++)
+            {
+                int captured = GearCatalog.ShopBase + g;
+                string kind = GearCatalog.Slots[g] < 0 ? "équipement" : GearCatalog.SlotNames[GearCatalog.Slots[g]];
+                var btn = CreateButton(gridGo.transform, $"Buy_Gear{g}",
+                    $"<b>{GearCatalog.Names[g]}</b>\n<size=12><color=#F5C542>{GearCatalog.Prices[g]} or</color>  ·  {kind}</size>\n<size=11><color=#8FA3BF>{GearCatalog.Descriptions[g]}</color></size>",
+                    new Vector2(152, 74), new Color(0.12f, 0.13f, 0.2f), () => OnBuyClicked(captured));
                 var label = btn.GetComponentInChildren<Text>();
                 label.fontSize = 14;
                 label.supportRichText = true;
@@ -979,7 +996,7 @@ namespace Breachline.UI
             {
                 int price = NetworkWeapon2D.ShopPrice(b.index);
                 bool isOwned = weapon != null && weapon.Owns(b.index);
-                bool affordable = price <= credits || isOwned;
+                bool affordable = (price <= credits || isOwned) && (weapon == null || weapon.GearFits(b.index));
                 b.button.interactable = affordable && !isOwned;
                 b.bg.color = isOwned ? new Color(0.13f, 0.38f, 0.24f) : affordable ? new Color(0.11f, 0.15f, 0.22f) : new Color(0.08f, 0.08f, 0.1f);
                 b.label.color = affordable || isOwned ? new Color(0.9f, 0.93f, 0.98f) : new Color(0.45f, 0.47f, 0.52f);
