@@ -1,3 +1,4 @@
+using System.Collections;
 using Breachline.Player;
 using Unity.Netcode;
 using UnityEngine;
@@ -6,9 +7,10 @@ using UnityEngine.InputSystem;
 namespace Breachline.Combat
 {
     /// <summary>
-    /// Équipement du joueur : or, arme principale achetée, pistolet gratuit, arme en main.
+    /// Équipement du joueur : or, arme principale et arme secondaire achetées (pistolet rouillé gratuit par défaut),
+    /// utilitaires (fumigène, flash, capteur), arme en main.
     /// L'achat se fait pendant la phase d'achat (début de manche, joueurs immobiles).
-    /// L'arme principale est conservée si l'on survit à la manche, perdue si l'on meurt.
+    /// L'équipement est conservé si l'on survit à la manche, perdu si l'on meurt.
     /// </summary>
     [RequireComponent(typeof(NetworkPlayerController2D))]
     public class NetworkWeapon2D : NetworkBehaviour
@@ -25,22 +27,37 @@ namespace Breachline.Combat
         public readonly NetworkVariable<int> PrimaryIndex = new NetworkVariable<int>(
             -1, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
 
+        /// <summary>Arme secondaire achetée (pistolet ; -1 = pistolet rouillé gratuit).</summary>
+        public readonly NetworkVariable<int> SecondaryIndex = new NetworkVariable<int>(
+            -1, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
         /// <summary>Or disponible.</summary>
         public readonly NetworkVariable<int> Credits = new NetworkVariable<int>(
+            0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        /// <summary>Utilitaires possédés (bit 0 = fumigène, 1 = flash, 2 = capteur).</summary>
+        public readonly NetworkVariable<int> UtilityMask = new NetworkVariable<int>(
             0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
 
         private NetworkPlayerController2D _player;
         private float _nextFireTime;
         private float _nextFireLog;
+        private float _nextThrowTime;
         private static ProjectilePool _sharedPool;
-        // Achat de la phase en cours (remboursable tant que la phase d'achat dure)
-        private int _boughtThisPhase = -1;
-        private int _paidThisPhase;
+        // Achats de la phase en cours (remboursables tant que la phase d'achat dure), par emplacement
+        private int _boughtPrimary = -1, _paidPrimary;
+        private int _boughtSecondary = -1, _paidSecondary;
 
         public const int MaxCredits = 9000;
 
         public WeaponStats CurrentWeapon => WeaponCatalog.GetByIndex(WeaponIndex.Value >= 0 ? WeaponIndex.Value : WeaponCatalog.SidearmIndex);
         public bool HoldingPrimary => PrimaryIndex.Value >= 0 && WeaponIndex.Value == PrimaryIndex.Value;
+        /// <summary>Arme de l'emplacement 2 (secondaire achetée ou pistolet rouillé).</summary>
+        public int SecondaryOrSidearm => SecondaryIndex.Value >= 0 ? SecondaryIndex.Value : WeaponCatalog.SidearmIndex;
+        public bool HasUtility(UtilityKind k) => (UtilityMask.Value & (1 << (int)k)) != 0;
+
+        public static bool IsSecondaryWeapon(int index) =>
+            WeaponCatalog.InShop(index) && WeaponCatalog.GetByIndex(index).Category == WeaponCategory.Pistolet;
 
         private void Awake()
         {
@@ -65,8 +82,10 @@ namespace Breachline.Combat
             if (!IsServer) return;
             Credits.Value = startCredits;
             PrimaryIndex.Value = -1;
+            SecondaryIndex.Value = -1;
+            UtilityMask.Value = 0;
             WeaponIndex.Value = WeaponCatalog.SidearmIndex;
-            _boughtThisPhase = -1;
+            BeginBuyPhaseServer();
         }
 
         public void AddCreditsServer(int amount)
@@ -78,47 +97,74 @@ namespace Breachline.Combat
         /// <summary>Début de phase d'achat : les achats précédents ne sont plus remboursables.</summary>
         public void BeginBuyPhaseServer()
         {
-            _boughtThisPhase = -1;
-            _paidThisPhase = 0;
+            _boughtPrimary = -1; _paidPrimary = 0;
+            _boughtSecondary = -1; _paidSecondary = 0;
         }
 
-        /// <summary>Mort : on perd l'arme principale.</summary>
+        /// <summary>Mort : on perd tout l'équipement acheté.</summary>
         public void OnDeathServer()
         {
             if (!IsServer) return;
             PrimaryIndex.Value = -1;
+            SecondaryIndex.Value = -1;
+            UtilityMask.Value = 0;
             WeaponIndex.Value = WeaponCatalog.SidearmIndex;
         }
 
-        /// <summary>Achat (interface, bots). Renvoie vrai si la demande a été envoyée / acceptée.</summary>
-        public void RequestBuy(int weaponIndex)
+        /// <summary>Prix d'un article de boutique (arme ou utilitaire).</summary>
+        public static int ShopPrice(int shopIndex) =>
+            UtilityCatalog.IsUtility(shopIndex) ? UtilityCatalog.Prices[shopIndex - UtilityCatalog.ShopBase] : WeaponCatalog.GetByIndex(shopIndex).Price;
+
+        /// <summary>Article déjà possédé.</summary>
+        public bool Owns(int shopIndex) =>
+            UtilityCatalog.IsUtility(shopIndex) ? HasUtility(UtilityCatalog.KindOf(shopIndex))
+                                                : shopIndex == PrimaryIndex.Value || shopIndex == SecondaryIndex.Value;
+
+        /// <summary>Achat (interface, bots) : arme (index du catalogue) ou utilitaire (UtilityCatalog.ShopBase + type).</summary>
+        public void RequestBuy(int shopIndex)
         {
-            if (IsServer) BuyServer(weaponIndex);
-            else BuyServerRpc(weaponIndex);
+            if (IsServer) BuyServer(shopIndex);
+            else BuyServerRpc(shopIndex);
         }
 
         [ServerRpc]
-        private void BuyServerRpc(int weaponIndex) => BuyServer(weaponIndex);
+        private void BuyServerRpc(int shopIndex) => BuyServer(shopIndex);
 
-        public bool BuyServer(int weaponIndex)
+        public bool BuyServer(int shopIndex)
         {
             var mgr = Breachline.Game.MatchManager2v2.Instance;
             if (mgr == null || !mgr.BuyPhaseActive || !_player.IsAlive.Value) return false;
-            if (!WeaponCatalog.InShop(weaponIndex) || weaponIndex == PrimaryIndex.Value) return false;
-            // Changer d'avis pendant la phase d'achat rembourse l'achat précédent
-            int refund = _boughtThisPhase >= 0 && PrimaryIndex.Value == _boughtThisPhase ? _paidThisPhase : 0;
-            int price = WeaponCatalog.GetByIndex(weaponIndex).Price;
+            if (Owns(shopIndex)) return false;
+
+            if (UtilityCatalog.IsUtility(shopIndex))
+            {
+                int uPrice = ShopPrice(shopIndex);
+                if (Credits.Value < uPrice) return false;
+                Credits.Value -= uPrice;
+                UtilityMask.Value |= 1 << (int)UtilityCatalog.KindOf(shopIndex);
+                Debug.Log($"[Achat] {_player.PlayerName.Value} achète {UtilityCatalog.Names[shopIndex - UtilityCatalog.ShopBase]} ({uPrice} or, reste {Credits.Value})");
+                return true;
+            }
+
+            if (!WeaponCatalog.InShop(shopIndex)) return false;
+            bool secondary = IsSecondaryWeapon(shopIndex);
+            var slot = secondary ? SecondaryIndex : PrimaryIndex;
+            int bought = secondary ? _boughtSecondary : _boughtPrimary;
+            // Changer d'avis pendant la phase d'achat rembourse l'achat précédent du même emplacement
+            int refund = bought >= 0 && slot.Value == bought ? (secondary ? _paidSecondary : _paidPrimary) : 0;
+            int price = WeaponCatalog.GetByIndex(shopIndex).Price;
             if (Credits.Value + refund < price) return false;
             Credits.Value = Credits.Value + refund - price;
-            PrimaryIndex.Value = weaponIndex;
-            WeaponIndex.Value = weaponIndex;
-            _boughtThisPhase = weaponIndex;
-            _paidThisPhase = price;
-            Debug.Log($"[Achat] {_player.PlayerName.Value} achète {WeaponCatalog.GetByIndex(weaponIndex).Name} ({price} or, reste {Credits.Value})");
+            slot.Value = shopIndex;
+            // On prend en main l'arme achetée (la secondaire seulement si on n'a pas de principale)
+            if (!secondary || PrimaryIndex.Value < 0) WeaponIndex.Value = shopIndex;
+            if (secondary) { _boughtSecondary = shopIndex; _paidSecondary = price; }
+            else { _boughtPrimary = shopIndex; _paidPrimary = price; }
+            Debug.Log($"[Achat] {_player.PlayerName.Value} achète {WeaponCatalog.GetByIndex(shopIndex).Name} ({(secondary ? "secondaire" : "principale")}, {price} or, reste {Credits.Value})");
             return true;
         }
 
-        /// <summary>Changer d'arme : 0 = principale, 1 = pistolet.</summary>
+        /// <summary>Changer d'arme : 0 = principale, 1 = secondaire.</summary>
         public void RequestSwitch(int slot)
         {
             if (IsServer) SwitchServer(slot);
@@ -130,11 +176,107 @@ namespace Breachline.Combat
 
         private void SwitchServer(int slot)
         {
-            int target = slot == 0 && PrimaryIndex.Value >= 0 ? PrimaryIndex.Value : WeaponCatalog.SidearmIndex;
+            int target = slot == 0 && PrimaryIndex.Value >= 0 ? PrimaryIndex.Value : SecondaryOrSidearm;
             if (WeaponIndex.Value != target)
             {
                 WeaponIndex.Value = target;
                 _nextFireTime = Time.time + 0.45f; // temps de sortie de l'arme
+            }
+        }
+
+        // ---------- Utilitaires ----------
+
+        /// <summary>Lancer un utilitaire vers un point (joueur : Q / E / F vers la souris ; bots).</summary>
+        public void RequestThrow(UtilityKind kind, Vector2 target)
+        {
+            if (!HasUtility(kind)) return;
+            if (IsServer) ThrowServer(kind, target);
+            else ThrowServerRpc((int)kind, target);
+        }
+
+        [ServerRpc]
+        private void ThrowServerRpc(int kind, Vector2 target) => ThrowServer((UtilityKind)kind, target);
+
+        private void ThrowServer(UtilityKind kind, Vector2 target)
+        {
+            if (!_player.IsAlive.Value || NetworkPlayerController2D.Frozen || !HasUtility(kind) || Time.time < _nextThrowTime) return;
+            _nextThrowTime = Time.time + 0.8f;
+            UtilityMask.Value &= ~(1 << (int)kind);
+
+            Vector2 from = transform.position;
+            Vector2 dir = target - from;
+            float dist = Mathf.Clamp(dir.magnitude, 1f, UtilityCatalog.Range[(int)kind]);
+            dir = dir.sqrMagnitude > 0.0001f ? dir.normalized : (Vector2)transform.up;
+            var hit = Physics2D.CircleCast(from, 0.15f, dir, dist, _player.ObstacleMaskValue);
+            if (hit.collider != null) dist = Mathf.Max(0.3f, hit.distance - 0.2f);
+            Vector2 to = from + dir * dist;
+
+            UtilityCatalog.Thrown++;
+            Debug.Log($"[Utilitaire] {_player.PlayerName.Value} lance {UtilityCatalog.Names[(int)kind]} vers {to}");
+            ThrowClientRpc((int)kind, from, to, _player.TeamId.Value);
+            if (kind == UtilityKind.Flash) StartCoroutine(FlashServer(to));
+            else if (kind == UtilityKind.Sensor) StartCoroutine(SensorServer(to, _player.TeamId.Value));
+        }
+
+        [ClientRpc]
+        private void ThrowClientRpc(int kind, Vector2 from, Vector2 to, int team)
+        {
+            UtilityFx.Throw((UtilityKind)kind, from, to, team);
+        }
+
+        /// <summary>Flash : aveugle ceux qui la voient, selon l'angle du regard et la distance (alliés compris).</summary>
+        private IEnumerator FlashServer(Vector2 at)
+        {
+            int round = CurrentRound;
+            yield return new WaitForSeconds(UtilityCatalog.FlightSeconds);
+            if (round != CurrentRound) yield break;
+            UtilityCatalog.FlashesPopped++;
+            foreach (var p in NetworkPlayerController2D.AllPlayers)
+            {
+                if (p == null || !p.IsAlive.Value) continue;
+                Vector2 pos = p.transform.position;
+                Vector2 to = at - pos;
+                float d = to.magnitude;
+                if (d > UtilityCatalog.FlashRadius) continue;
+                if (d > 0.05f && Physics2D.Raycast(pos, to / d, d, p.ObstacleMaskValue).collider != null) continue;
+                if (SmokeField.Blocks(pos, at)) continue;
+                float ang = d > 0.05f ? Vector2.Angle(p.transform.up, to) : 0f;
+                float secs = ang < 60f ? UtilityCatalog.FlashMaxBlind : ang < 110f ? 1.1f : d < 2.5f ? 0.5f : 0f;
+                secs *= Mathf.Lerp(1f, 0.6f, d / UtilityCatalog.FlashRadius);
+                if (secs < 0.05f) continue;
+                p.BlindServer(secs);
+                UtilityCatalog.PlayersBlinded++;
+            }
+        }
+
+        /// <summary>Capteur : révèle à l'équipe les ennemis dans le rayon (à travers les murs) pendant 10 s.</summary>
+        private IEnumerator SensorServer(Vector2 at, int team)
+        {
+            int round = CurrentRound;
+            yield return new WaitForSeconds(UtilityCatalog.FlightSeconds);
+            UtilityCatalog.SensorsPlaced++;
+            float end = Time.time + UtilityCatalog.SensorSeconds;
+            while (Time.time < end && round == CurrentRound)
+            {
+                var mgr = Breachline.Game.MatchManager2v2.Instance;
+                if (mgr != null && mgr.RoundEnding.Value) yield break;
+                foreach (var p in NetworkPlayerController2D.AllPlayers)
+                {
+                    if (p == null || !p.IsAlive.Value || p.TeamId.Value == team) continue;
+                    if (((Vector2)p.transform.position - at).sqrMagnitude > UtilityCatalog.SensorRadius * UtilityCatalog.SensorRadius) continue;
+                    if (!p.IsSpotted) UtilityCatalog.SensorReveals++;
+                    p.SpotServer(0.7f);
+                }
+                yield return new WaitForSeconds(0.5f);
+            }
+        }
+
+        private static int CurrentRound
+        {
+            get
+            {
+                var mgr = Breachline.Game.MatchManager2v2.Instance;
+                return mgr != null ? mgr.CurrentRound.Value : 0;
             }
         }
 
@@ -145,7 +287,7 @@ namespace Breachline.Combat
             if (!IsOwner || !_player.IsAlive.Value) return;
             bool brain = _player.UsesBotBrain;
 
-            // Changement d'arme (joueur humain) : 1 / 2 ou molette
+            // Changement d'arme (joueur humain) : 1 / 2 ou molette ; utilitaires Q / E / F vers la souris
             if (!brain && _player.IsLocalHuman)
             {
                 var kb = Keyboard.current;
@@ -154,6 +296,16 @@ namespace Breachline.Combat
                 else if (kb != null && kb.digit2Key.wasPressedThisFrame) RequestSwitch(1);
                 else if (mouseW != null && Mathf.Abs(mouseW.scroll.ReadValue().y) > 0.1f && PrimaryIndex.Value >= 0)
                     RequestSwitch(HoldingPrimary ? 1 : 0);
+
+                if (kb != null && mouseW != null && !NetworkPlayerController2D.Frozen && Camera.main != null)
+                {
+                    int k = kb.qKey.wasPressedThisFrame ? 0 : kb.eKey.wasPressedThisFrame ? 1 : kb.fKey.wasPressedThisFrame ? 2 : -1;
+                    if (k >= 0)
+                    {
+                        Vector2 world = Camera.main.ScreenToWorldPoint(mouseW.position.ReadValue());
+                        RequestThrow((UtilityKind)k, world);
+                    }
+                }
             }
 
             if (NetworkPlayerController2D.Frozen) return;

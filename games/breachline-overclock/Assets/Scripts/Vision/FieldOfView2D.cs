@@ -71,6 +71,7 @@ namespace Breachline.Vision
             Vector3 pos = transform.position;
             float rotZ = transform.eulerAngles.z;
 
+            if (_smokeVersion != Breachline.Combat.SmokeField.Version) { _smokeVersion = Breachline.Combat.SmokeField.Version; _dirty = true; }
             if (!_dirty && (pos - _lastPos).sqrMagnitude < 0.0001f && Mathf.Abs(Mathf.DeltaAngle(rotZ, _lastRotZ)) < 0.05f)
             {
                 return;
@@ -82,12 +83,16 @@ namespace Breachline.Vision
             BuildVisionMesh();
         }
 
+        private int _smokeVersion = -1;
+
         public bool CanSeePoint(Vector2 targetWorldPos)
         {
             Vector2 origin = transform.position;
             Vector2 toTarget = targetWorldPos - origin;
             float dist = toTarget.magnitude;
             if (dist > viewDistance) return false;
+            // La fumée coupe la vue (et la perception rapprochée au-delà de ~1 u)
+            if (dist > 0.01f && Breachline.Combat.SmokeField.Clip(origin, toTarget / dist, dist) < dist - 0.01f) return false;
 
             // Perception rapprochée : on « sent » un ennemi tout proche, même derrière soi (pas à travers un mur)
             if (dist <= proximityRadius)
@@ -106,6 +111,7 @@ namespace Breachline.Vision
         {
             float angleRad = (angleDeg + 90f) * Mathf.Deg2Rad;
             Vector2 dir = new Vector2(Mathf.Cos(angleRad), Mathf.Sin(angleRad));
+            distance = Breachline.Combat.SmokeField.Clip(origin, dir, distance);
             RaycastHit2D hit = Physics2D.Raycast(origin, dir, distance, obstacleMask);
             Vector3 worldPoint = hit.collider != null ? (Vector3)hit.point : (Vector3)(origin + dir * distance);
             return transform.InverseTransformPoint(worldPoint);

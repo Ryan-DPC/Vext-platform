@@ -33,8 +33,9 @@ namespace Breachline.Player
         [SerializeField] private float peekDistance = 0.6f;
         [SerializeField] private int baseHealth = Breachline.Balance.BalanceSimulator.BaseHealth;
 
-        public float RunSpeed => runSpeedSlow * _modifiers.MoveSpeedMultiplier;
-        public float WalkSpeed => walkSpeedSlow * _modifiers.MoveSpeedMultiplier;
+        public float RunSpeed => runSpeedSlow * _modifiers.MoveSpeedMultiplier * SlowFactor;
+        public float WalkSpeed => walkSpeedSlow * _modifiers.MoveSpeedMultiplier * SlowFactor;
+        public float BaseRunSpeed => runSpeedSlow * _modifiers.MoveSpeedMultiplier;
         private int _dashesLeft;
         public int DashesLeft => _dashesLeft;
         public int DashesPerRound => dashesPerRound;
@@ -85,6 +86,47 @@ namespace Breachline.Player
         public readonly NetworkVariable<bool> IsAi = new NetworkVariable<bool>(
             false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
 
+        /// <summary>Repéré par l'équipe adverse jusqu'à (temps serveur) : visible pour toute l'équipe qui l'a repéré.</summary>
+        public readonly NetworkVariable<double> SpottedUntil = new NetworkVariable<double>(
+            0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        /// <summary>Aveuglé par une flash jusqu'à (temps serveur).</summary>
+        public readonly NetworkVariable<double> BlindUntil = new NetworkVariable<double>(
+            0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        /// <summary>Ralenti après avoir été touché jusqu'à (temps serveur).</summary>
+        public readonly NetworkVariable<double> SlowUntil = new NetworkVariable<double>(
+            0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        private double NetNow => NetworkManager != null ? NetworkManager.ServerTime.Time : 0d;
+        public bool IsSpotted => NetNow < SpottedUntil.Value;
+        public bool IsBlind => NetNow < BlindUntil.Value;
+        public bool IsSlowed => NetNow < SlowUntil.Value;
+        /// <summary>Intensité de l'aveuglement (1 = écran blanc, s'estompe sur la dernière seconde).</summary>
+        public float Blind01 => Mathf.Clamp01((float)(BlindUntil.Value - NetNow) / 0.9f);
+        private float SlowFactor => IsSlowed ? HitSlowFactor : 1f;
+
+        public const float SpotSeconds = 2f;
+        public const float HitSlowSeconds = 0.6f;
+        public const float HitSlowFactor = 0.55f;
+        /// <summary>Compteurs (auto-test).</summary>
+        public static int SpotEvents, CoverSpots, HitSlows;
+
+        public void SpotServer(float seconds)
+        {
+            if (!IsServer || !IsAlive.Value) return;
+            if (!IsSpotted) SpotEvents++;
+            SpottedUntil.Value = System.Math.Max(SpottedUntil.Value, NetNow + seconds);
+        }
+
+        public void BlindServer(float seconds)
+        {
+            if (!IsServer || !IsAlive.Value) return;
+            BlindUntil.Value = System.Math.Max(BlindUntil.Value, NetNow + seconds);
+        }
+
+        public int ObstacleMaskValue => visionCone != null ? (int)visionCone.ObstacleMask : Physics2D.DefaultRaycastLayers;
+        /// <summary>Portée de l'arme en main (pour la caméra : ne rétrécit pas quand on est aveuglé).</summary>
+        public float WeaponViewDistance => Weapon != null ? Weapon.CurrentWeapon.VisionRange : ViewDistance;
+
         /// <summary>Joueur humain contrôlé sur cette machine.</summary>
         public bool IsLocalHuman => IsOwner && !IsAi.Value;
         /// <summary>Piloté par l'IA : bot serveur, ou joueur local en pilote automatique (auto-test, bot ami).</summary>
@@ -127,7 +169,7 @@ namespace Breachline.Player
         private const int AliveSortingOrder = 4;
         private const int DeadSortingOrder = 2;
 
-        private static readonly System.Collections.Generic.List<NetworkPlayerController2D> AllPlayers =
+        internal static readonly System.Collections.Generic.List<NetworkPlayerController2D> AllPlayers =
             new System.Collections.Generic.List<NetworkPlayerController2D>();
 
         private void Awake()
@@ -281,6 +323,7 @@ namespace Breachline.Player
             int maxHp = Mathf.Max(25, baseHealth + _modifiers.MaxHealthBonus);
             Health.Value = maxHp;
             IsAlive.Value = true;
+            SpottedUntil.Value = 0; BlindUntil.Value = 0; SlowUntil.Value = 0;
             TeleportClientRpc(spawnPos);
         }
 
@@ -290,6 +333,8 @@ namespace Breachline.Player
             _dashesLeft = dashesPerRound;
             DashesUsedThisRound = 0;
             _hugging = false;
+            _botSmokeRound = _botFlashRound = _botSensorRound = -1;
+            Breachline.Combat.UtilityFx.ClearAll();
             transform.position = spawnPos;
             if (_rb != null) _rb.linearVelocity = Vector2.zero;
         }
@@ -305,6 +350,7 @@ namespace Breachline.Player
             int next = Mathf.Max(0, Health.Value - rawDamage);
             Health.Value = next;
             Debug.Log($"[Match] {PlayerName.Value} touché : -{rawDamage} PV ({next} restants)");
+            if (next > 0) { SlowUntil.Value = NetNow + HitSlowSeconds; HitSlows++; } // pris à découvert : on paie son placement
             if (next <= 0)
             {
                 IsAlive.Value = false;
@@ -374,6 +420,9 @@ namespace Breachline.Player
         private float _botNextLog;
 
         private int _botBoughtRound = -1;
+        private int _botSmokeRound = -1, _botFlashRound = -1, _botSensorRound = -1;
+        private float _botLookAwayUntil;
+        private Vector2 _botLookAway;
 
         /// <summary>
         /// Achat du bot selon son or : gros budget = fusil / précision / lourde, moyen = PM / pompe,
@@ -387,7 +436,21 @@ namespace Breachline.Player
             if (_botBoughtRound == mgr.CurrentRound.Value) return;
             if (Random.value > 0.6f * Time.deltaTime * 10f) return; // petite hésitation, pas tous à la même image
             _botBoughtRound = mgr.CurrentRound.Value;
-            if (w.PrimaryIndex.Value >= 0) return; // arme gardée de la manche précédente
+            if (w.PrimaryIndex.Value < 0) BotBuyWeapon(w);
+            // Avec l'or restant : utilitaires, puis un meilleur pistolet
+            int[] order = { 0, 1, 2 };
+            for (int i = 0; i < order.Length; i++) { int j = Random.Range(i, order.Length); (order[i], order[j]) = (order[j], order[i]); }
+            foreach (int k in order)
+            {
+                int price = Breachline.Combat.UtilityCatalog.Prices[k];
+                if (w.Credits.Value >= price + 400 && Random.value < 0.7f) w.RequestBuy(Breachline.Combat.UtilityCatalog.ShopBase + k);
+            }
+            if (w.SecondaryIndex.Value < 0 && w.Credits.Value >= 1400 && Random.value < 0.5f)
+                w.RequestBuy(Breachline.Combat.WeaponCatalog.IndexOf(Breachline.Combat.WeaponType.ViperDuals));
+        }
+
+        private void BotBuyWeapon(Breachline.Combat.NetworkWeapon2D w)
+        {
 
             int credits = w.Credits.Value;
             var choices = new System.Collections.Generic.List<int>();
@@ -518,6 +581,29 @@ namespace Breachline.Player
             _walking = false;
             BotWantsFire = false;
             _botHug = false;
+            int roundNow = Breachline.Game.MatchManager2v2.Instance != null ? Breachline.Game.MatchManager2v2.Instance.CurrentRound.Value : 0;
+            var bw = Weapon;
+
+            // Après une flash lancée : on détourne le regard
+            if (Time.time < _botLookAwayUntil)
+            {
+                transform.rotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(_botLookAway.y, _botLookAway.x) * Mathf.Rad2Deg - 90f);
+                _moveInput = Vector2.zero;
+                return;
+            }
+
+            // Ennemi repéré par l'équipe (mur tenu, capteur) : position connue
+            NetworkPlayerController2D spotted = null;
+            if (target == null)
+            {
+                float bestSpot = 16f * 16f;
+                foreach (var other in AllPlayers)
+                {
+                    if (other == null || !other.IsAlive.Value || other.TeamId.Value == TeamId.Value || !other.IsSpotted) continue;
+                    float d = ((Vector2)other.transform.position - pos).sqrMagnitude;
+                    if (d < bestSpot) { bestSpot = d; spotted = other; }
+                }
+            }
 
             if (Frozen)
             {
@@ -539,9 +625,26 @@ namespace Breachline.Player
                 }
                 else if (dist > 11f) { move = to.normalized; _walking = true; }
                 else if (dist < 3f) move = -to.normalized;
+                // Tient son angle collé au mur s'il y était (combat depuis la couverture)
+                _botHug = _hugging && dist > 4f;
                 // Tire quand il vise à peu près juste
                 BotWantsFire = Vector2.Angle(transform.up, to) < 10f;
+                // Flash sur un ennemi à moyenne distance, puis on détourne le regard
+                if (bw != null && bw.HasUtility(Breachline.Combat.UtilityKind.Flash) && _botFlashRound != roundNow
+                    && dist > 5f && dist < 11f && Random.value < 0.8f * Time.deltaTime)
+                {
+                    _botFlashRound = roundNow;
+                    bw.RequestThrow(Breachline.Combat.UtilityKind.Flash, (Vector2)target.transform.position);
+                    _botLookAway = -to.normalized;
+                    _botLookAwayUntil = Time.time + 1.0f;
+                }
                 if (_dashCooldownTimer <= 0f && _dashesLeft > 0 && dist < 5f && Random.value < 0.25f * Time.deltaTime) StartDash(new Vector2(-to.y, to.x));
+            }
+            else if (spotted != null)
+            {
+                // Repéré par un coéquipier : on se tourne vers lui et on approche en silence
+                aim = (Vector2)spotted.transform.position - pos;
+                if (aim.magnitude > 6f) { move = BotSteer(aim); _walking = true; }
             }
             else if (NoiseSystem.TryGetRecentEnemyNoise(TeamId.Value, pos, 3f, out Vector2 heard))
             {
@@ -553,6 +656,13 @@ namespace Breachline.Player
             {
                 Vector2 toObj = _botObjective - pos;
                 float dist = toObj.magnitude;
+                // Exécution d'un site : fumigène entre le site et le côté adverse
+                if (_botSneak && _botSite != null && bw != null && bw.HasUtility(Breachline.Combat.UtilityKind.Smoke) && _botSmokeRound != roundNow && dist < 9f)
+                {
+                    _botSmokeRound = roundNow;
+                    float enemySide = TeamId.Value == 0 ? 1f : -1f;
+                    bw.RequestThrow(Breachline.Combat.UtilityKind.Smoke, (Vector2)_botSite.transform.position + new Vector2(enemySide * 3.5f, 0f));
+                }
                 if (dist > 1.2f)
                 {
                     move = BotSteer(toObj);
@@ -564,6 +674,13 @@ namespace Breachline.Player
                 {
                     // Tient la position : collé au mur s'il y en a un, balaye du regard (en attente : surtout vers le centre)
                     _botHug = true;
+                    // Capteur posé devant soi pour couvrir l'angle tenu
+                    var mmS = Breachline.Game.MatchManager2v2.Instance;
+                    if (bw != null && bw.HasUtility(Breachline.Combat.UtilityKind.Sensor) && _botSensorRound != roundNow && mmS != null && mmS.SitesOpen && Random.value < 0.5f * Time.deltaTime)
+                    {
+                        _botSensorRound = roundNow;
+                        bw.RequestThrow(Breachline.Combat.UtilityKind.Sensor, pos + (Vector2)transform.up * 5f);
+                    }
                     if (Time.time >= _botNextScan)
                     {
                         _botNextScan = Time.time + Random.Range(1.2f, 2.5f);
@@ -758,6 +875,73 @@ namespace Breachline.Player
             _rb.linearVelocity = vel;
         }
 
+        // ---- Repérage d'équipe : tenir un angle collé au mur signale les ennemis vus ----
+        private float _nextSpotCheck;
+        private float _lastHugTime = -10f;
+        private float _stillSince = -1f;
+        /// <summary>Tient un angle (collé au mur ou immobile) : les ennemis vus sont signalés à l'équipe.</summary>
+        public bool IsHoldingAngle => Time.time <= _lastHugTime + 0.05f;
+
+        private void SpotFromCover()
+        {
+            // Angle tenu : collé au mur, ou à l'instant où l'on en sort pour engager (réaction au contact)
+            // ... ou immobile depuis 0,6 s (on tient l'angle patiemment)
+            if (_observedSpeed < 0.3f) { if (_stillSince < 0f) _stillSince = Time.time; } else _stillSince = -1f;
+            bool holding = _hugging || (_stillSince >= 0f && Time.time - _stillSince >= 0.6f);
+            if (holding) _lastHugTime = Time.time;
+            if (Time.time > _lastHugTime + 0.75f || IsBlind || Time.time < _nextSpotCheck) return;
+            _nextSpotCheck = Time.time + 0.1f;
+            foreach (var o in AllPlayers)
+            {
+                if (o == null || !o.IsAlive.Value || o.TeamId.Value == TeamId.Value || !CanSee(o.transform.position)) continue;
+                if (IsServer) { if (!o.IsSpotted) CoverSpots++; o.SpotServer(SpotSeconds); }
+                else SpotEnemyServerRpc(o.NetworkObjectId);
+            }
+        }
+
+        [ServerRpc]
+        private void SpotEnemyServerRpc(ulong targetId)
+        {
+            if (!IsAlive.Value || !NetworkManager.SpawnManager.SpawnedObjects.TryGetValue(targetId, out var no)) return;
+            var o = no.GetComponent<NetworkPlayerController2D>();
+            if (o == null || o.TeamId.Value == TeamId.Value) return;
+            if (((Vector2)(o.transform.position - transform.position)).magnitude > ViewDistance + 1.5f) return; // contrôle de vraisemblance
+            if (!o.IsSpotted) CoverSpots++;
+            o.SpotServer(SpotSeconds);
+        }
+
+        private TextMesh _spotMark;
+
+        /// <summary>« ! » au-dessus d'un ennemi visible seulement grâce au repérage de l'équipe.</summary>
+        private void ShowSpottedMark(bool show)
+        {
+            if (Application.isBatchMode) return;
+            if (show && _spotMark == null)
+            {
+                var go = new GameObject("SpotMark");
+                go.transform.SetParent(transform, false);
+                _spotMark = go.AddComponent<TextMesh>();
+                var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+                _spotMark.font = font;
+                _spotMark.text = "!";
+                _spotMark.fontSize = 56;
+                _spotMark.characterSize = 0.12f;
+                _spotMark.anchor = TextAnchor.MiddleCenter;
+                _spotMark.fontStyle = FontStyle.Bold;
+                _spotMark.color = new Color(1f, 0.62f, 0.15f);
+                var mr = go.GetComponent<MeshRenderer>();
+                mr.sharedMaterial = font.material;
+                mr.sortingOrder = 20;
+            }
+            if (_spotMark == null) return;
+            if (_spotMark.gameObject.activeSelf != show) _spotMark.gameObject.SetActive(show);
+            if (show)
+            {
+                _spotMark.transform.SetPositionAndRotation(transform.position + new Vector3(0f, 1.05f, 0f), Quaternion.identity);
+                var c = _spotMark.color; c.a = 0.65f + 0.35f * Mathf.Sin(Time.time * 10f); _spotMark.color = c;
+            }
+        }
+
         // ---- Spectateur : mort, on suit un coéquipier vivant (sa caméra et sa vision) ----
         /// <summary>Coéquipier suivi quand le joueur local est mort.</summary>
         public static NetworkPlayerController2D Spectated { get; private set; }
@@ -854,8 +1038,10 @@ namespace Breachline.Player
             {
                 var w = Weapon.CurrentWeapon;
                 // En courant, on regarde devant soi : le cône se resserre (on court pour se déplacer, pas pour combattre)
-                visionCone.SetProfile(w.VisionRange, w.VisionAngle * (IsRunningObserved ? 0.82f : 1f));
+                if (IsBlind) visionCone.SetProfile(0.8f, 40f); // flash : on ne voit plus rien
+                else visionCone.SetProfile(w.VisionRange, w.VisionAngle * (IsRunningObserved ? 0.82f : 1f));
             }
+            if (IsOwner && IsAlive.Value) SpotFromCover();
             if (_flashUntil > 0f && Time.time >= _flashUntil)
             {
                 _flashUntil = 0f;
@@ -874,7 +1060,11 @@ namespace Breachline.Player
                 if (other == null || other == this || other._spriteRenderer == null) continue;
 
                 bool sameTeam = other.TeamId.Value == TeamId.Value;
-                bool visible = sameTeam || cone.CanSeePoint(other.transform.position);
+                bool seen = cone.CanSeePoint(other.transform.position);
+                // Repéré par l'équipe (angle tenu au mur, capteur) : visible même hors de son propre champ
+                bool spottedOnly = !sameTeam && !seen && other.IsAlive.Value && other.IsSpotted;
+                bool visible = sameTeam || seen || spottedOnly;
+                other.ShowSpottedMark(spottedOnly);
                 // Ennemi qui sort du champ de vision : on garde sa dernière position connue quelques secondes
                 if (!visible && other._spriteRenderer.enabled && other.IsAlive.Value && IsAlive.Value && !Frozen && !Application.isBatchMode)
                     LastSeenMarker.Spawn(other._spriteRenderer, other.TeamId.Value);

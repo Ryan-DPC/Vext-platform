@@ -52,7 +52,7 @@ namespace Breachline.UI
             // Mort : on suit le coéquipier observé (sa portée de vue)
             var viewer = Breachline.Player.NetworkPlayerController2D.Viewer;
             if (viewer != null) _target = viewer.transform;
-            float reach = viewer != null ? viewer.ViewDistance : 14f;
+            float reach = viewer != null ? viewer.WeaponViewDistance : 14f;
             float wantHalfW = Mathf.Clamp(reach * 0.78f, minHalfWidth, 19f);
             float wantSize = Mathf.Max(baseOrthoSize * Mathf.Clamp(reach / 14f, 0.9f, 1.25f), wantHalfW / Mathf.Max(0.1f, _cam.aspect));
             _cam.orthographicSize = Mathf.Lerp(_cam.orthographicSize, wantSize, 1f - Mathf.Exp(-3f * Time.deltaTime));

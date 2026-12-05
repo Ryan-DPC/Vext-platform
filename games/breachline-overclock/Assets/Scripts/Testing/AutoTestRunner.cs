@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using Breachline.Combat;
 using Breachline.Game;
 using Breachline.Player;
 using Breachline.UI;
@@ -26,7 +27,10 @@ namespace Breachline.Testing
         private readonly List<string> _warnings = new List<string>();
         private float _maxRunSpeed, _maxWalkSpeed, _noSpectateTime;
         private int _maxDashes, _hugFrames, _peekFrames, _overSpeed;
-        private bool _hugShot, _specShot;
+        private bool _hugShot, _specShot, _smokeShot, _flashShot, _sensorShot, _spotShot;
+        private int _utilBuys, _secondaryBuys, _revives;
+        private readonly Dictionary<NetworkPlayerController2D, bool> _aliveState = new Dictionary<NetworkPlayerController2D, bool>();
+        private int _aliveRound = -1;
         private readonly Dictionary<NetworkPlayerController2D, int> _lastHealth = new Dictionary<NetworkPlayerController2D, int>();
         private readonly Dictionary<NetworkPlayerController2D, bool> _lastAlive = new Dictionary<NetworkPlayerController2D, bool>();
         private readonly HashSet<string> _outOfBoundsReported = new HashSet<string>();
@@ -264,7 +268,7 @@ namespace Breachline.Testing
                     if (pl.IsHugging) _hugFrames++;
                     if (pl.IsPeeking) _peekFrames++;
                 }
-                if (local != null && local.IsAlive.Value && local.GetComponent<Rigidbody2D>() is Rigidbody2D srb && local.DashCooldown01 < 0.7f && !NetworkPlayerController2D.Frozen)
+                if (local != null && local.IsAlive.Value && !local.IsSlowed && local.GetComponent<Rigidbody2D>() is Rigidbody2D srb && local.DashCooldown01 < 0.7f && !NetworkPlayerController2D.Frozen)
                 {
                     float v = local.ObservedSpeed; // déplacement réel lissé (la vélocité brute inclut les impulsions de collision)
                     if (v < local.RunSpeed * 2f) // hors dash
@@ -275,6 +279,30 @@ namespace Breachline.Testing
                     }
                 }
                 if (!_hugShot && local != null && local.IsAlive.Value && local.IsHugging) { _hugShot = true; yield return Capture("colle_mur"); }
+                // Utilitaires et repérage d'équipe
+                if (!_smokeShot && local != null && SmokeField.ActiveCount > 0 && SmokeField.NearestEdge(NetworkPlayerController2D.Viewer != null ? (Vector2)NetworkPlayerController2D.Viewer.transform.position : Vector2.zero) < 7f)
+                { _smokeShot = true; yield return new WaitForSecondsRealtime(0.6f); yield return Capture("fumigene"); }
+                if (!_flashShot && CombatHud.BlindAlpha > 0.3f) { _flashShot = true; yield return Capture("aveugle"); }
+                if (!_sensorShot && UtilityCatalog.SensorsPlaced > 0) { _sensorShot = true; yield return Capture("capteur"); }
+                if (!_spotShot && local != null && local.IsAlive.Value)
+                {
+                    foreach (var pl in players)
+                        if (pl != null && pl.IsAlive.Value && pl.TeamId.Value != local.TeamId.Value && pl.IsSpotted && !local.CanSee(pl.transform.position)) { _spotShot = true; break; }
+                    if (_spotShot) yield return Capture("repere_equipe");
+                }
+                // Une seule vie par manche : personne ne revient en cours de manche
+                if (mgr != null)
+                {
+                    if (mgr.CurrentRound.Value != _aliveRound || mgr.Phase.Value != MatchPhase.PlayingRound || mgr.BuyPhaseActive) { _aliveState.Clear(); _aliveRound = mgr.CurrentRound.Value; }
+                    else
+                        foreach (var pl in players)
+                        {
+                            if (pl == null) continue;
+                            if (_aliveState.TryGetValue(pl, out bool was) && !was && pl.IsAlive.Value)
+                            { _revives++; Warn($"{pl.PlayerName.Value} est revenu en vie pendant la manche {mgr.CurrentRound.Value}"); }
+                            _aliveState[pl] = pl.IsAlive.Value;
+                        }
+                }
                 if (local != null && !local.IsAlive.Value && mgr != null && mgr.Phase.Value == MatchPhase.PlayingRound && !mgr.RoundEnding.Value)
                 {
                     bool mateAlive = false;
@@ -496,17 +524,24 @@ namespace Breachline.Testing
             int bestScore = int.MinValue;
             for (int i = 0; i < all.Count; i++)
             {
-                if (!Breachline.Combat.WeaponCatalog.InShop(i) || all[i].Price > credits || i == weapon.PrimaryIndex.Value) continue;
+                // On garde de quoi acheter des utilitaires quand on peut
+                int budget = credits >= 1200 ? credits - 550 : credits;
+                if (!Breachline.Combat.WeaponCatalog.InShop(i) || all[i].Price > budget || weapon.Owns(i)) continue;
                 int score = ((int)all[i].Category == wantCat ? 100000 : 0) + all[i].Price;
                 if (score > bestScore) { bestScore = score; best = i; }
             }
-            if (best < 0) { Log($"Achat : rien d'abordable avec {credits} or (économie)"); yield break; }
+            if (best < 0) { Log($"Achat : rien d'abordable avec {credits} or (économie)"); yield return BuyUtilities(ui, weapon); yield break; }
             var w = all[best];
+            bool sec = NetworkWeapon2D.IsSecondaryWeapon(best);
             if (!ui.ClickBuy(best)) { _buyFailures++; Warn($"Bouton d'achat de {w.Name} inactif alors que {credits} >= {w.Price} or"); yield break; }
             yield return new WaitForSecondsRealtime(0.5f);
-            bool ok = weapon.PrimaryIndex.Value == best && weapon.WeaponIndex.Value == best && weapon.Credits.Value == credits - w.Price;
-            if (!ok) { _buyFailures++; Warn($"Achat de {w.Name} non appliqué (arme {weapon.PrimaryIndex.Value}, or {weapon.Credits.Value})"); yield break; }
+            bool slotOk = sec ? weapon.SecondaryIndex.Value == best && (weapon.PrimaryIndex.Value >= 0 || weapon.WeaponIndex.Value == best)
+                              : weapon.PrimaryIndex.Value == best && weapon.WeaponIndex.Value == best;
+            bool ok = slotOk && weapon.Credits.Value == credits - w.Price;
+            if (!ok) { _buyFailures++; Warn($"Achat de {w.Name} non appliqué (principale {weapon.PrimaryIndex.Value}, secondaire {weapon.SecondaryIndex.Value}, or {weapon.Credits.Value})"); yield break; }
             _purchases++;
+            if (sec) _secondaryBuys++;
+            yield return BuyUtilities(ui, weapon);
             Log($"Achat : {w.Name} ({Breachline.Combat.WeaponCatalog.CategoryLabel(w.Category)}) pour {w.Price} or, reste {weapon.Credits.Value} — vision attendue {w.VisionRange:0} u / {w.VisionAngle:0}°");
             yield return null;
             CheckVision(local, w.Name);
@@ -518,6 +553,23 @@ namespace Breachline.Testing
             weapon.RequestSwitch(0);
             yield return new WaitForSecondsRealtime(0.3f);
             CheckVision(local, w.Name + " (touche 1)");
+        }
+
+        /// <summary>Achète les utilitaires abordables (même chemin qu'un joueur : boutons de la boutique).</summary>
+        private IEnumerator BuyUtilities(BreachlineHudAndDraftUI ui, NetworkWeapon2D weapon)
+        {
+            for (int k = 0; k < UtilityCatalog.Count; k++)
+            {
+                int price = UtilityCatalog.Prices[k];
+                if (weapon.HasUtility((UtilityKind)k) || weapon.Credits.Value < price) continue;
+                int before = weapon.Credits.Value;
+                if (!ui.ClickBuy(UtilityCatalog.ShopBase + k)) { _buyFailures++; Warn($"Bouton {UtilityCatalog.Names[k]} inactif avec {before} or"); continue; }
+                yield return new WaitForSecondsRealtime(0.3f);
+                if (!weapon.HasUtility((UtilityKind)k) || weapon.Credits.Value != before - price)
+                { _buyFailures++; Warn($"Achat de {UtilityCatalog.Names[k]} non appliqué (or {weapon.Credits.Value})"); continue; }
+                _utilBuys++;
+                Log($"Achat : {UtilityCatalog.Names[k]} pour {price} or, reste {weapon.Credits.Value}");
+            }
         }
 
         private void CheckVision(NetworkPlayerController2D p, string what)
@@ -566,6 +618,12 @@ namespace Breachline.Testing
             if (_maxDashes > 2) Warn($"{_maxDashes} dashs dans une manche (limite 2)");
             if (_hugFrames == 0) Warn("Personne ne s'est collé au mur pendant la partie");
             if (_noSpectateTime > 2f) Warn($"Mort sans suivre de coéquipier vivant pendant {_noSpectateTime:0.0}s");
+            Log($"Utilitaires : {UtilityCatalog.Thrown} lancé(s) — fumigènes {UtilityCatalog.SmokesPopped}, flashs {UtilityCatalog.FlashesPopped} ({UtilityCatalog.PlayersBlinded} aveuglé(s)), capteurs {UtilityCatalog.SensorsPlaced} ({UtilityCatalog.SensorReveals} révélation(s)) ; achats test : {_utilBuys} utilitaire(s), {_secondaryBuys} secondaire(s)");
+            Log($"Repérage : {NetworkPlayerController2D.SpotEvents} ennemi(s) repéré(s), dont {NetworkPlayerController2D.CoverSpots} depuis un mur ; ralentis après impact : {NetworkPlayerController2D.HitSlows} ; retours en vie en cours de manche : {_revives}");
+            if (UtilityCatalog.Thrown == 0) Warn("Aucun utilitaire lancé pendant la partie");
+            if (_utilBuys == 0) Warn("Aucun utilitaire acheté par le joueur de test");
+            if (NetworkPlayerController2D.SpotEvents == 0) Warn("Aucun ennemi repéré par l'équipe (mur tenu / capteur)");
+            if (Breachline.Combat.NetworkProjectile2D.PelletsHit > 0 && NetworkPlayerController2D.HitSlows == 0) Warn("Impacts sans ralentissement");
             Log($"Viseur : écart immobile {_gapStill:0.0}px, en course {_gapMoving:0.0}px");
             if (_gapStill >= 0f && _gapMoving >= 0f && _gapMoving <= _gapStill + 2f)
                 Warn("Le viseur ne s'écarte pas en courant (pénalité de mouvement invisible)");

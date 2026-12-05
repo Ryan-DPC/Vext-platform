@@ -63,7 +63,11 @@ namespace Breachline.UI
         {
             _bannerTitle.text = title;
             _bannerTitle.color = color;
-            _bannerSub.text = subtitle;
+            // Écran vertical : sous-titre sur plusieurs lignes (sinon il déborde)
+            bool portrait = Screen.height > Screen.width;
+            _bannerSub.text = portrait ? subtitle.Replace(" — ", "\n").Replace(" · ", "\n") : subtitle;
+            _bannerSub.rectTransform.sizeDelta = portrait ? new Vector2(Mathf.Min(900f, Screen.width - 30f), 80f) : new Vector2(900f, 24f);
+            _bannerSub.rectTransform.anchoredPosition = new Vector2(0f, portrait ? -54f : -26f);
             _bannerStart = Time.unscaledTime;
             _bannerDuration = duration;
         }
@@ -263,8 +267,12 @@ namespace Breachline.UI
                 float hpRatio = localPlayer.Health.Value / (float)Mathf.Max(1, localPlayer.MaxHealth);
                 string hpHex = hpRatio > 0.6f ? "4DD98C" : hpRatio > 0.3f ? "F5B041" : "FF5A4F";
                 int credits = weapon != null ? weapon.Credits.Value : 0;
-                string slot = weapon != null && weapon.PrimaryIndex.Value >= 0 ? (weapon.HoldingPrimary ? " [1]" : " [2]") : "";
-                _hpText.text = $"{pName}  |  <color=#{hpHex}><b>PV : {localPlayer.Health.Value}</b></color>  |  {weaponName}{slot}  |  <color=#F5C542><b>{credits} or</b></color>";
+                string slot = weapon != null ? (weapon.HoldingPrimary ? " [1]" : " [2]") : "";
+                string utils = "";
+                if (weapon != null)
+                    for (int k = 0; k < UtilityCatalog.Count; k++)
+                        if (weapon.HasUtility((UtilityKind)k)) utils += $"  <color=#9FD8FF>{UtilityCatalog.Keys[k]}</color> {UtilityCatalog.Names[k]}";
+                _hpText.text = $"{pName}  |  <color=#{hpHex}><b>PV : {localPlayer.Health.Value}</b></color>  |  {weaponName}{slot}{(utils.Length > 0 ? "  |" + utils : "")}  |  <color=#F5C542><b>{credits} or</b></color>";
             }
 
             bool showDraft = mgr.Phase.Value == MatchPhase.CardDraft
@@ -871,6 +879,18 @@ namespace Breachline.UI
                 label.rectTransform.sizeDelta = new Vector2(-8, -6);
                 _buyButtons.Add((idx, btn.GetComponent<Button>(), btn.GetComponent<Image>(), label));
             }
+            for (int k = 0; k < UtilityCatalog.Count; k++)
+            {
+                int captured = UtilityCatalog.ShopBase + k;
+                var btn = CreateButton(gridGo.transform, $"Buy_Util{k}",
+                    $"<b>{UtilityCatalog.Names[k]}</b>  <color=#9FD8FF>[{UtilityCatalog.Keys[k]}]</color>\n<size=12><color=#F5C542>{UtilityCatalog.Prices[k]} or</color>  ·  utilitaire</size>\n<size=11><color=#8FA3BF>{UtilityCatalog.Descriptions[k]}</color></size>",
+                    new Vector2(152, 74), new Color(0.1f, 0.16f, 0.2f), () => OnBuyClicked(captured));
+                var label = btn.GetComponentInChildren<Text>();
+                label.fontSize = 14;
+                label.supportRichText = true;
+                label.rectTransform.sizeDelta = new Vector2(-8, -6);
+                _buyButtons.Add((captured, btn.GetComponent<Button>(), btn.GetComponent<Image>(), label));
+            }
             _buyPanel.SetActive(false);
         }
 
@@ -929,15 +949,16 @@ namespace Breachline.UI
             var weapon = local.Weapon;
             int credits = weapon != null ? weapon.Credits.Value : 0;
             int owned = weapon != null ? weapon.PrimaryIndex.Value : -1;
-            string ownedName = owned >= 0 ? WeaponCatalog.GetByIndex(owned).Name : "pistolet seul";
+            string ownedName = owned >= 0 ? WeaponCatalog.GetByIndex(owned).Name : "aucune";
+            string secName = weapon != null ? WeaponCatalog.GetByIndex(weapon.SecondaryOrSidearm).Name : "-";
             _buyHeader.text = $"<b>PHASE D'ACHAT</b> — départ dans <color=#F5A00A>{mgr.PrepSecondsLeft.Value}s</color>      <color=#F5C542><b>{credits} or</b></color>\n" +
                               (_buyLayout == 1
-                                  ? $"<size=12><color=#9AA4B5>Arme principale : {ownedName}\nclic : acheter (remboursable)  ·  B : fermer</color></size>"
-                                  : $"<size=13><color=#9AA4B5>Arme principale : {ownedName}   ·   clic : acheter (remboursé si vous changez d'avis)   ·   B : fermer</color></size>");
+                                  ? $"<size=12><color=#9AA4B5>[1] {ownedName}  ·  [2] {secName}\nclic : acheter  ·  B : fermer</color></size>"
+                                  : $"<size=13><color=#9AA4B5>[1] Principale : {ownedName}   ·   [2] Secondaire : {secName}   ·   clic : acheter (arme remboursée si vous changez d'avis)   ·   B : fermer</color></size>");
             foreach (var b in _buyButtons)
             {
-                int price = WeaponCatalog.GetByIndex(b.index).Price;
-                bool isOwned = b.index == owned;
+                int price = NetworkWeapon2D.ShopPrice(b.index);
+                bool isOwned = weapon != null && weapon.Owns(b.index);
                 bool affordable = price <= credits || isOwned;
                 b.button.interactable = affordable && !isOwned;
                 b.bg.color = isOwned ? new Color(0.13f, 0.38f, 0.24f) : affordable ? new Color(0.11f, 0.15f, 0.22f) : new Color(0.08f, 0.08f, 0.1f);

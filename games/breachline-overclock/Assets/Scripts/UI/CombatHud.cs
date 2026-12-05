@@ -20,6 +20,7 @@ namespace Breachline.UI
         public static float CrosshairGap;
         /// <summary>Texte du bandeau d'info (auto-test).</summary>
         public static string InfoText = string.Empty;
+        public static float BlindAlpha;
         private readonly List<Image> _crossParts = new List<Image>();
         private float _hitMarkerUntil;
         private Image _dashFill;
@@ -131,8 +132,20 @@ namespace Breachline.UI
 
         private Text _infoLabel;
 
+        private Image _blindOverlay;
+
         private void BuildInfo(Transform parent)
         {
+            // Flash : écran blanc qui s'estompe (sous le reste du HUD pour garder les infos lisibles)
+            var ov = new GameObject("BlindOverlay", typeof(RectTransform), typeof(Image));
+            ov.transform.SetParent(parent, false);
+            ov.transform.SetAsFirstSibling();
+            var ort = ov.GetComponent<RectTransform>();
+            ort.anchorMin = Vector2.zero; ort.anchorMax = Vector2.one; ort.offsetMin = Vector2.zero; ort.offsetMax = Vector2.zero;
+            _blindOverlay = ov.GetComponent<Image>();
+            _blindOverlay.color = new Color(1f, 1f, 0.96f, 0f);
+            _blindOverlay.raycastTarget = false;
+
             var box = Rect(parent, "InfoBox", new Vector2(0.5f, 0f), new Vector2(0, 100), new Vector2(520, 24));
             _infoLabel = Label(box, "InfoLabel", "", 14, TextAnchor.MiddleCenter, Color.white, Vector2.zero, new Vector2(520, 24));
             var outline = _infoLabel.gameObject.AddComponent<Outline>();
@@ -259,11 +272,23 @@ namespace Breachline.UI
                 else _dashLabel.text = ready ? $"<b>DASH ×{left}</b> — Espace" : $"DASH ×{left}";
             }
 
-            // Bandeau d'info : collé au mur / spectateur
+            // Flash : voile blanc
+            var viewerB = NetworkPlayerController2D.Viewer;
+            float blind = viewerB != null && viewerB.IsAlive.Value ? viewerB.Blind01 : 0f;
+            if (_blindOverlay != null) _blindOverlay.color = new Color(1f, 1f, 0.96f, blind * 0.97f);
+            BlindAlpha = blind;
+
+            // Bandeau d'info : aveuglé / collé au mur / spectateur
             string info = string.Empty;
-            if (local != null && local.IsAlive.Value && local.IsHugging)
-                info = local.IsPeeking ? "<color=#F5C542><b>DÉCALÉ</b></color> — relâchez pour revenir à couvert"
-                                       : "<b>COLLÉ AU MUR</b> — glissez le long, poussez au bout pour décaler";
+            if (local != null && local.IsAlive.Value && local.IsBlind)
+                info = "<color=#FFB000><b>AVEUGLÉ</b></color> — reculez à couvert";
+            else if (local != null && local.IsAlive.Value && local.IsHugging)
+                info = local.IsPeeking ? "<color=#F5C542><b>DÉCALÉ</b></color> — les ennemis vus sont signalés à l'équipe · relâchez pour revenir"
+                                       : "<b>COLLÉ AU MUR</b> — vous tenez l'angle : tout ennemi vu est signalé à l'équipe";
+            else if (local != null && local.IsAlive.Value && local.IsHoldingAngle && !NetworkPlayerController2D.Frozen)
+                info = "<color=#9AA4B5>ANGLE TENU</color> — tout ennemi vu est signalé à l'équipe";
+            else if (local != null && local.IsAlive.Value && local.IsSlowed)
+                info = "<color=#FF6A5A><b>TOUCHÉ</b></color> — ralenti";
             else if (local != null && !local.IsAlive.Value && NetworkPlayerController2D.Spectated != null)
                 info = $"<color=#9AA4B5>SPECTATEUR</color> — <b>{NetworkPlayerController2D.Spectated.PlayerName.Value}</b>   ·   clic : coéquipier suivant";
             _infoLabel.text = info;
