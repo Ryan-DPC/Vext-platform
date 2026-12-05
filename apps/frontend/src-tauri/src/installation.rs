@@ -215,6 +215,7 @@ pub async fn install_game(
     folder_name: String,
     game_id: String,
     game_name: String,
+    version: Option<String>,
 ) -> Result<String, String> {
     safe_folder_name(&folder_name)?;
     let client = Client::new();
@@ -326,6 +327,14 @@ pub async fn install_game(
             path: None,
         });
 
+        // Extraction dans downloading/<jeu>/staging, puis remplacement complet de l'ancienne version
+        // (mise à jour propre : les fichiers supprimés dans la nouvelle version ne traînent pas)
+        let staging_dir = download_dir.join("staging");
+        if staging_dir.exists() {
+            let _ = fs::remove_dir_all(&staging_dir);
+        }
+        fs::create_dir_all(&staging_dir).map_err(|e| e.to_string())?;
+
         let file = fs::File::open(&file_path).map_err(|e| e.to_string())?;
         let mut archive = ZipArchive::new(file).map_err(|e| e.to_string())?;
         let total_entries = archive.len().max(1);
@@ -351,7 +360,7 @@ pub async fn install_game(
             if !safe || rel_path.as_os_str().is_empty() {
                 continue;
             }
-            let outpath = game_dir.join(&rel_path);
+            let outpath = staging_dir.join(&rel_path);
 
             if is_dir {
                 fs::create_dir_all(&outpath).map_err(|e| e.to_string())?;
@@ -381,6 +390,18 @@ pub async fn install_game(
                 });
                 last_extract_emit = Instant::now();
             }
+        }
+
+        drop(archive);
+        // Remplace l'ancienne installation (échoue proprement si le jeu est encore ouvert)
+        if game_dir.exists() {
+            fs::remove_dir_all(&game_dir).map_err(|e| {
+                format!("Impossible de remplacer l'ancienne version (le jeu est-il encore ouvert ?) : {}", e)
+            })?;
+        }
+        if fs::rename(&staging_dir, &game_dir).is_err() {
+            // Autre volume : copie récursive
+            copy_dir_all(&staging_dir, &game_dir).map_err(|e| e.to_string())?;
         }
 
         // Cleanup temporary download folder
@@ -414,6 +435,12 @@ pub async fn install_game(
         m_file.write_all(manifest_content.to_string().as_bytes()).map_err(|e| e.to_string())?;
     }
 
+    // Version installée = version publiée qu'on vient de télécharger (sert à proposer les mises à jour)
+    let installed_version = version
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| read_manifest_version(&manifest_path))
+        .unwrap_or_else(|| "1.0.0".to_string());
+
     // 4. Write Steam-style appmanifest_<folder>.json inside vextapps/
     let appmanifest_path = vextapps_dir.join(format!("appmanifest_{}.json", folder_name));
     let appmanifest_content = serde_json::json!({
@@ -422,6 +449,7 @@ pub async fn install_game(
         "installdir": folder_name,
         "commonPath": game_dir.to_string_lossy(),
         "userdataPath": userdata_dir.to_string_lossy(),
+        "version": installed_version,
         "state": "installed"
     });
     let _ = fs::write(
@@ -480,6 +508,38 @@ pub fn uninstall_game(install_path: String, folder_name: String) -> Result<bool,
     }
 
     Ok(removed)
+}
+
+fn read_manifest_version(path: &Path) -> Option<String> {
+    let text = fs::read_to_string(path).ok()?;
+    let json: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+    json.get("version").and_then(|v| v.as_str()).map(|s| s.to_string())
+}
+
+fn copy_dir_all(src: &Path, dst: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let target = dst.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir_all(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
+}
+
+/// Version installée d'un jeu Vext : appmanifest (écrit à l'installation), sinon manifest.json du jeu.
+#[tauri::command]
+pub fn get_installed_version(install_path: String, folder_name: String) -> Option<String> {
+    safe_folder_name(&folder_name).ok()?;
+    let appmanifest = resolve_vextapps_dir(&install_path).join(format!("appmanifest_{}.json", folder_name));
+    if let Some(v) = read_manifest_version(&appmanifest) {
+        return Some(v);
+    }
+    let dir = resolve_existing_game_dir(&install_path, &folder_name)?;
+    read_manifest_version(&dir.join("manifest.json"))
 }
 
 #[tauri::command]

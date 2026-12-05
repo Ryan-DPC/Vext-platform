@@ -102,7 +102,7 @@ export const useDownloadStore = defineStore('download', () => {
       task.folderName || task.id,
       task.id,
       task.name,
-      task.version || '1.0.0',
+      task.version || '',
       {}
     )
     await gameStore.fetchMyGames()

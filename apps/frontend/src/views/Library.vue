@@ -16,6 +16,7 @@ import { getLibraries, getDefaultLibrary, addLibrary } from '../utils/vextLibrar
 import UserAutocomplete from '../components/UserAutocomplete.vue'
 import defaultGameImg from '@/assets/images/default-game.svg'
 import tauriAPI from '../tauri-adapter';
+import { vextUpdates, checkVextUpdate, checkAllVextUpdates, hasVextUpdate } from '../utils/vextGameUpdates'
 
 const gameStore = useGameStore()
 const categoryStore = useCategoryStore()
@@ -150,6 +151,11 @@ onMounted(async () => {
   ])
   groupStore.setupWebSocketListeners()
 
+  // Mises à jour des jeux Vext installés : au chargement, puis toutes les 10 min et au retour sur la fenêtre
+  void refreshVextUpdates()
+  vextUpdateTimer = window.setInterval(() => { void refreshVextUpdates() }, 10 * 60 * 1000)
+  window.addEventListener('focus', onWindowFocus)
+
   // Setup Tauri listeners
   // Safe to call, internal check handles it
   tauriAPI.onInstallProgress((data: any) => {
@@ -183,6 +189,7 @@ onMounted(async () => {
 
         new Notification('VEXT', { body: `✅ ${gname} installed successfully!` })
         await gameStore.fetchMyGames()
+        if (localGame?.folder_name) void checkVextUpdate(localGame.folder_name)
       } catch (error) {
         console.error('Failed to sync installation status:', error)
       }
@@ -373,9 +380,11 @@ const installGame = async (game: any) => {
     const gameId = game._id || game.folder_name
     // Adresse de téléchargement à jour (build hébergé sur le VPS), sinon celle de la fiche
     let downloadUrl = game.zipUrl
+    let version = game.version || ''
     try {
       const m = await axios.get(`/games/${game.folder_name || gameId}/manifest`)
       downloadUrl = m.data.downloadUrl || m.data.zipUrl || downloadUrl
+      version = m.data.version || version
     } catch { /* on garde l'adresse de la fiche */ }
     if (!downloadUrl) throw new Error('Aucun fichier de téléchargement disponible pour ce jeu')
 
@@ -386,7 +395,7 @@ const installGame = async (game: any) => {
       folderName: game.folder_name || String(gameId),
       installPath,
       downloadUrl,
-      version: game.version || '1.0.0'
+      version
     })
   } catch (error: any) {
     installingGameId.value = null
@@ -396,6 +405,40 @@ const installGame = async (game: any) => {
       type: 'error'
     })
   }
+}
+
+// --- Mises à jour des jeux Vext (version installée < version publiée) ---------------------------------
+let vextUpdateTimer: number | undefined
+let lastFocusCheck = 0
+const isVextGame = (g: any) => g?.platform !== 'steam' && g?.platform !== 'epic' && !g?.app_id && !g?.app_name
+const refreshVextUpdates = () => checkAllVextUpdates(
+  (gameStore.myGames || []).filter((g: any) => g.installed && isVextGame(g)).map((g: any) => g.folder_name)
+)
+const onWindowFocus = () => {
+  if (Date.now() - lastFocusCheck < 60 * 1000) return
+  lastFocusCheck = Date.now()
+  void refreshVextUpdates()
+}
+onUnmounted(() => {
+  if (vextUpdateTimer) window.clearInterval(vextUpdateTimer)
+  window.removeEventListener('focus', onWindowFocus)
+})
+const vextUpdateFor = (game: any) => isVextGame(game) && game.installed && hasVextUpdate(game.folder_name)
+
+/** Met à jour un jeu Vext : télécharge la nouvelle version et remplace l'ancienne (sur son disque). */
+const updateVextGame = async (game: any) => {
+  const folder = game.folder_name
+  const info = vextUpdates[folder] || await checkVextUpdate(folder)
+  if (!info) return
+  downloadStore.enqueue({
+    id: String(game._id || folder),
+    name: game.game_name || game.name || folder,
+    platform: 'vext',
+    folderName: folder,
+    installPath: info.installPath,
+    downloadUrl: info.downloadUrl,
+    version: info.latest
+  })
 }
 
 const installStatusText = ref('')
@@ -752,6 +795,10 @@ const openGameMenu = (event: MouseEvent, game: any) => {
   if (game.installed) {
     if (isSteam && game.update_available) {
       items.push({ label: 'Mettre à jour', icon: 'fas fa-sync-alt', disabled: busy, action: () => installSteamGame(game) })
+    } else if (vextUpdateFor(game)) {
+      const u = vextUpdates[game.folder_name]!
+      items.push({ label: `Mettre à jour (v${u.installed} → v${u.latest})`, icon: 'fas fa-sync-alt', disabled: busy, action: () => updateVextGame(game) })
+      items.push({ label: 'Jouer sans mettre à jour', icon: 'fas fa-play', action: () => launchGame(game) })
     } else {
       items.push({ label: 'Jouer', icon: 'fas fa-play', action: () => launchGame(game) })
     }
@@ -880,6 +927,7 @@ const openGameMenu = (event: MouseEvent, game: any) => {
                                 <template v-else-if="game.installed">
                                     <!-- Mise à jour requise : le bouton Mettre à jour remplace Play (on ne peut pas jouer sans la faire) -->
                                     <button v-if="game.platform === 'steam' && game.update_available" @click.stop="installSteamGame(game)" class="btn-grid-play btn-grid-update" title="Mettre à jour"><i class="fas fa-sync-alt"></i></button>
+                                    <button v-else-if="vextUpdateFor(game)" @click.stop="updateVextGame(game)" class="btn-grid-play btn-grid-update" :title="`Mettre à jour : v${vextUpdates[game.folder_name]?.installed} → v${vextUpdates[game.folder_name]?.latest}`"><i class="fas fa-sync-alt"></i></button>
                                     <button v-else @click="launchGame(game)" class="btn-grid-play" :title="game.platform === 'steam' ? 'Play on Steam' : game.platform === 'epic' ? 'Play on Epic Games' : 'Play'"><i class="fas fa-play"></i></button>
                                 </template>
                                 <template v-else>
@@ -896,7 +944,7 @@ const openGameMenu = (event: MouseEvent, game: any) => {
                                 <span v-else-if="game.platform === 'epic'" class="badge-epic"><i class="fas fa-bolt"></i> EPIC</span>
                                 <span v-if="game.installed" class="badge-installed">INSTALLED</span>
                                 <span v-else class="badge-not-installed">NOT INSTALLED</span>
-                                <span v-if="game.update_available" class="badge-update"><i class="fas fa-arrow-up"></i> UPDATE</span>
+                                <span v-if="game.update_available || vextUpdateFor(game)" class="badge-update" :title="vextUpdateFor(game) ? `v${vextUpdates[game.folder_name]?.latest} disponible` : ''"><i class="fas fa-arrow-up"></i> UPDATE</span>
                                 <span v-if="game.genre && game.genre !== 'Steam Game' && game.genre !== 'Epic Game'" class="badge-genre">{{ game.genre }}</span>
                             </div>
                         </div>

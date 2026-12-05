@@ -11,7 +11,7 @@ mod updater;
 
 use epic::{scan_epic_games, launch_epic_game, install_epic_game, uninstall_epic_game};
 use ea::scan_ea_games;
-use installation::{install_game, uninstall_game, is_game_installed, select_folder, list_drives};
+use installation::{install_game, uninstall_game, is_game_installed, get_installed_version, select_folder, list_drives};
 use launcher::launch_game;
 use steam::{
     scan_steam_games, launch_steam_game, install_steam_game, steam_install_progress, steam_running_app, uninstall_steam_game,
@@ -97,6 +97,7 @@ fn main() {
             install_game,
             uninstall_game,
             is_game_installed,
+            get_installed_version,
             launch_game,
             select_folder,
             list_drives,

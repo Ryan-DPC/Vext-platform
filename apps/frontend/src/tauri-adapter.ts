@@ -56,6 +56,7 @@ interface TauriAPI {
     listDrives: () => Promise<DriveInfo[]>;
     selectFolder: () => Promise<string | null>;
     installGame: (downloadUrl: string, installPath: string, folderName: string, gameId: string, gameName: string, version: string, manifest: any) => Promise<any>;
+    getInstalledVersion: (installPath: string, folderName: string) => Promise<string | null>;
     checkGameInstalled: (installPath: string, folderName: string) => Promise<boolean>;
     uninstallGame: (installPath: string, folderName: string) => Promise<boolean>;
     launchGame: (installPath: string, folderName: string, userData: any) => Promise<any>;
@@ -114,7 +115,7 @@ const tauriAPI: TauriAPI = {
         }
     },
 
-    installGame: async (downloadUrl, installPath, folderName, gameId, gameName, _version, _manifest) => {
+    installGame: async (downloadUrl, installPath, folderName, gameId, gameName, version, _manifest) => {
         if (!(window as any).__TAURI_INTERNALS__) throw new Error('Not running in Tauri');
         try {
             return await invoke('install_game', {
@@ -122,11 +123,17 @@ const tauriAPI: TauriAPI = {
                 installPath,
                 folderName,
                 gameId,
-                gameName
+                gameName,
+                version: version || null
             });
         } catch (e: any) {
             throw e;
         }
+    },
+
+    getInstalledVersion: (installPath: string, folderName: string): Promise<string | null> => {
+        if (!(window as any).__TAURI_INTERNALS__) return Promise.resolve(null);
+        return invoke<string | null>('get_installed_version', { installPath, folderName }).catch(() => null);
     },
 
     checkGameInstalled: (installPath, folderName) => {

@@ -12,6 +12,7 @@ import { useAlertStore } from '@/stores/alertStore';
 const userStore = useUserStore();
 const alertStore = useAlertStore();
 import tauriAPI from '../tauri-adapter';
+import { checkVextUpdate } from '../utils/vextGameUpdates';
 import InstallPathSelector from '../components/InstallPathSelector.vue';
 const pathSelector = ref<InstanceType<typeof InstallPathSelector> | null>(null)
 const route = useRoute()
@@ -111,12 +112,9 @@ const checkInstallationStatus = async () => {
     const isFolderExists = await tauriAPI.checkGameInstalled(installPath, game.value.slug)
     
     if (isFolderExists) {
-        // TODO: Read installed.json to check version
-        // For now, assume installed if folder exists
         isInstalled.value = true
-        
-        // If we could read installed.json, we would compare versions here
-        // hasUpdate.value = installedVersion.value !== game.value.version
+        // Version installée vs version publiée sur Vext
+        hasUpdate.value = !!(await checkVextUpdate(game.value.slug))
     }
 }
 
