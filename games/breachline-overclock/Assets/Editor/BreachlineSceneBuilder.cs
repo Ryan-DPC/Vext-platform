@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.IO;
 using Breachline.Combat;
 using Breachline.Game;
@@ -32,6 +33,15 @@ namespace Breachline.Editor
             Sprite crateSprite = CreateOrLoadPanelSprite("Assets/Textures/CratePanel.png",
                 new Color(0.216f, 0.259f, 0.322f, 1f), new Color(0.329f, 0.392f, 0.486f, 1f), true);
             Material fovMat = CreateVisionMaterial("Assets/Materials/VisionCone.mat");
+
+            // Garde-fou : un sprite nul donne des objets invisibles en jeu
+            var sprites = new (string name, Sprite sprite)[] {
+                ("Circle", circleSprite), ("Operator", operatorSprite), ("Square", squareSprite),
+                ("FloorGrid", gridSprite), ("WallPanel", wallSprite), ("CratePanel", crateSprite) };
+            foreach (var (name, sprite) in sprites)
+            {
+                if (sprite == null) throw new System.InvalidOperationException($"[Breachline] Sprite {name} introuvable : génération annulée.");
+            }
 
             GameObject projectilePrefab = CreateProjectilePrefab(circleSprite);
             GameObject playerPrefab = CreatePlayerPrefab(operatorSprite, projectilePrefab, fovMat);
@@ -76,6 +86,7 @@ namespace Breachline.Editor
 
             var importer = (TextureImporter)AssetImporter.GetAtPath(path);
             importer.textureType = TextureImporterType.Sprite;
+            importer.spriteImportMode = SpriteImportMode.Single; // « Multiple » sans découpe = aucun sprite chargé
             importer.spritePixelsPerUnit = 64f;
             importer.wrapMode = TextureWrapMode.Repeat;
             importer.SaveAndReimport();
@@ -108,6 +119,7 @@ namespace Breachline.Editor
 
             var importer = (TextureImporter)AssetImporter.GetAtPath(path);
             importer.textureType = TextureImporterType.Sprite;
+            importer.spriteImportMode = SpriteImportMode.Single; // « Multiple » sans découpe = aucun sprite chargé
             importer.spritePixelsPerUnit = 128f;
             importer.SaveAndReimport();
             return AssetDatabase.LoadAssetAtPath<Sprite>(path);
@@ -148,11 +160,12 @@ namespace Breachline.Editor
                 Object.DestroyImmediate(tex);
                 AssetDatabase.ImportAsset(path);
 
-                var importer = (TextureImporter)AssetImporter.GetAtPath(path);
-                importer.textureType = TextureImporterType.Sprite;
-                importer.spritePixelsPerUnit = 64f;
-                importer.SaveAndReimport();
             }
+            var importer = (TextureImporter)AssetImporter.GetAtPath(path);
+            importer.textureType = TextureImporterType.Sprite;
+            importer.spriteImportMode = SpriteImportMode.Single; // « Multiple » sans découpe = aucun sprite chargé
+            importer.spritePixelsPerUnit = 64f;
+            importer.SaveAndReimport();
             return AssetDatabase.LoadAssetAtPath<Sprite>(path);
         }
 
@@ -161,7 +174,7 @@ namespace Breachline.Editor
             const int size = 128;
             var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
             Color clear = Color.clear;
-            Color darkBody = new Color(0.28f, 0.32f, 0.38f, 1f);
+            Color darkBody = new Color(0.55f, 0.60f, 0.68f, 1f);
             Color armorTint = new Color(0.85f, 0.89f, 0.94f, 1f);
             Color helmet = Color.white;
             Color visor = new Color(0.12f, 0.16f, 0.22f, 1f);
@@ -211,6 +224,24 @@ namespace Breachline.Editor
                 }
             }
 
+            // Contour sombre de 3 px : lisibilité du joueur sur le sol sombre
+            var src = tex.GetPixels();
+            var outlined = (Color[])src.Clone();
+            Color outline = new Color(0.03f, 0.04f, 0.06f, 1f);
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    if (src[y * size + x].a > 0f) continue;
+                    bool near = false;
+                    for (int dy = -3; dy <= 3 && !near; dy++)
+                        for (int dx = -3; dx <= 3 && !near; dx++)
+                        {
+                            int sx = x + dx, sy = y + dy;
+                            if (sx >= 0 && sy >= 0 && sx < size && sy < size && dx * dx + dy * dy <= 9 && src[sy * size + sx].a > 0f) near = true;
+                        }
+                    if (near) outlined[y * size + x] = outline;
+                }
+            tex.SetPixels(outlined);
             tex.Apply();
             File.WriteAllBytes(path, tex.EncodeToPNG());
             Object.DestroyImmediate(tex);
@@ -218,10 +249,21 @@ namespace Breachline.Editor
 
             var importer = (TextureImporter)AssetImporter.GetAtPath(path);
             importer.textureType = TextureImporterType.Sprite;
-            importer.spritePixelsPerUnit = 96f;
+            importer.spriteImportMode = SpriteImportMode.Single; // « Multiple » sans découpe = aucun sprite chargé
+            importer.spritePixelsPerUnit = 70f;
             importer.SaveAndReimport();
 
             return AssetDatabase.LoadAssetAtPath<Sprite>(path);
+        }
+
+        /// <summary>Matériau enregistré comme asset (un « new Material » dans un prefab est perdu au build → magenta).</summary>
+        private static Material CreateOrLoadMaterial(string path, Color color)
+        {
+            var existing = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (existing != null) return existing;
+            var mat = new Material(Shader.Find("Sprites/Default")) { color = color };
+            AssetDatabase.CreateAsset(mat, path);
+            return mat;
         }
 
         private static Material CreateVisionMaterial(string path)
@@ -249,7 +291,7 @@ namespace Breachline.Editor
             trail.time = 0.14f;
             trail.startWidth = 0.14f;
             trail.endWidth = 0.01f;
-            trail.sharedMaterial = new Material(Shader.Find("Sprites/Default"));
+            trail.sharedMaterial = CreateOrLoadMaterial("Assets/Materials/BulletTrail.mat", Color.white);
             var grad = new Gradient();
             grad.SetKeys(
                 new[] { new GradientColorKey(new Color(1f, 0.94f, 0.72f), 0f), new GradientColorKey(new Color(0.96f, 0.62f, 0.04f), 1f) },
@@ -331,6 +373,8 @@ namespace Breachline.Editor
                 AssetDatabase.CreateAsset(list, listPath);
             }
 
+            // Régénération idempotente : on vide la liste avant de la remplir (sinon doublons de GlobalObjectIdHash)
+            foreach (var existing in new List<NetworkPrefab>(list.PrefabList)) list.Remove(existing);
             list.Add(new NetworkPrefab { Prefab = playerPrefab });
             list.Add(new NetworkPrefab { Prefab = projectilePrefab });
             EditorUtility.SetDirty(list);

@@ -1,4 +1,4 @@
-using Breachline.Cards;
+﻿using Breachline.Cards;
 using Breachline.Combat;
 using Breachline.Game;
 using Breachline.Player;
@@ -175,8 +175,8 @@ namespace Breachline.UI
             var mgr = MatchManager2v2.Instance;
             if (mgr == null) return;
 
-            _scoreText.text = $"BLUE {mgr.Team0Score.Value}   —   ROUND {mgr.CurrentRound.Value}   —   {mgr.Team1Score.Value} RED";
-            _phaseText.text = mgr.Phase.Value.ToString().ToUpperInvariant();
+            _scoreText.text = $"<color=#5AA9FF>BLEU {mgr.Team0Score.Value}</color>   —   MANCHE {mgr.CurrentRound.Value}   —   <color=#FF6B6B>{mgr.Team1Score.Value} ROUGE</color>";
+            _phaseText.text = PhaseLabel(mgr.Phase.Value);
 
             string presenceKey = $"{mgr.Phase.Value}:{mgr.CurrentRound.Value}:{mgr.Team0Score.Value}-{mgr.Team1Score.Value}";
             if (presenceKey != _lastPresenceKey)
@@ -194,7 +194,7 @@ namespace Breachline.UI
                 var weapon = localPlayer.GetComponent<NetworkWeapon2D>();
                 string weaponName = weapon != null ? weapon.CurrentWeapon.Name : "VX-4 Carbine";
                 string pName = localPlayer.PlayerName.Value.ToString();
-                _hpText.text = $"{pName}  |  TEAM {(localPlayer.TeamId.Value == 0 ? "BLUE" : "RED")}  |  HP: {localPlayer.Health.Value}  |  {weaponName}";
+                _hpText.text = $"{pName}  |  ÉQUIPE {(localPlayer.TeamId.Value == 0 ? "BLEUE" : "ROUGE")}  |  PV : {localPlayer.Health.Value}  |  {weaponName}";
             }
 
             bool showDraft = mgr.Phase.Value == MatchPhase.CardDraft
@@ -216,7 +216,7 @@ namespace Breachline.UI
             if (_addBotBtn != null)
             {
                 _addBotBtn.SetActive(nm.IsServer && !VextBridge.Config.IsBot
-                    && mgr.Phase.Value != MatchPhase.MatchOver
+                    && mgr.Phase.Value == MatchPhase.WaitingForPlayers
                     && nm.ConnectedClientsList.Count < 4);
             }
 
@@ -230,7 +230,7 @@ namespace Breachline.UI
             _matchOverPanel.SetActive(isOver);
             if (isOver)
             {
-                string winner = mgr.Team0Score.Value > mgr.Team1Score.Value ? "BLUE TEAM WINS!" : "RED TEAM WINS!";
+                string winner = mgr.Team0Score.Value > mgr.Team1Score.Value ? "VICTOIRE DE L'ÉQUIPE BLEUE !" : "VICTOIRE DE L'ÉQUIPE ROUGE !";
                 _matchOverText.text = $"{winner}\n{mgr.Team0Score.Value} - {mgr.Team1Score.Value}";
 
                 if (!_reportedResult && nm.IsServer)
@@ -239,6 +239,27 @@ namespace Breachline.UI
                     string winKey = mgr.Team0Score.Value > mgr.Team1Score.Value ? "team0" : "team1";
                     _ = VextBridge.ReportMatchResultAsync(winKey, mgr.Team0Score.Value, mgr.Team1Score.Value);
                 }
+            }
+        }
+
+        private static Color RarityColor(CardRarity rarity)
+        {
+            switch (rarity)
+            {
+                case CardRarity.Epic: return new Color(0.72f, 0.42f, 1f);
+                case CardRarity.Rare: return new Color(0.30f, 0.62f, 1f);
+                default: return new Color(0.62f, 0.68f, 0.76f);
+            }
+        }
+
+        private static string PhaseLabel(MatchPhase phase)
+        {
+            switch (phase)
+            {
+                case MatchPhase.WaitingForPlayers: return "En attente de joueurs…";
+                case MatchPhase.CardDraft: return "Draft Overclock — l'équipe perdante choisit une carte";
+                case MatchPhase.MatchOver: return "Fin de partie";
+                default: return string.Empty;
             }
         }
 
@@ -355,6 +376,9 @@ namespace Breachline.UI
             if (_menuStatusText != null) _menuStatusText.text = msg;
         }
 
+        /// <summary>Utilisé par l'auto-test : équivalent du bouton « Jouer avec un bot ».</summary>
+        public void StartBotMatch() => OnPlayWithBotClicked();
+
         /// <summary>Héberge une partie et y fait entrer un bot.</summary>
         private void OnPlayWithBotClicked()
         {
@@ -427,15 +451,36 @@ namespace Breachline.UI
                 var card = OverclockCardCatalog.GetById(cardId);
                 if (card == null) continue;
 
+                Color accent = RarityColor(card.Rarity);
+                string rarityLabel = card.Rarity == CardRarity.Epic ? "ÉPIQUE" : card.Rarity == CardRarity.Rare ? "RARE" : "COMMUNE";
+                string hex = ColorUtility.ToHtmlStringRGB(accent);
                 var btnObj = CreateButton(_cardsContainer, $"Card_{card.Id}",
-                    $"[{card.Rarity.ToString().ToUpperInvariant()}]\n{card.Title}\n\n{card.Description}",
-                    new Vector2(220, 260), new Color(0.118f, 0.145f, 0.196f, 0.98f),
+                    $"<size=12><color=#{hex}>{rarityLabel}</color></size>\n\n<size=19><b>{card.Title}</b></size>\n\n{card.Description}",
+                    new Vector2(220, 260), new Color(0.10f, 0.125f, 0.17f, 0.98f),
                     () =>
                     {
                         MatchManager2v2.Instance?.SubmitCardPickServerRpc(card.Id);
                         _draftPanel.SetActive(false);
                     });
-                btnObj.GetComponentInChildren<Text>().fontSize = 15;
+                var label = btnObj.GetComponentInChildren<Text>();
+                label.fontSize = 15;
+                label.supportRichText = true;
+                label.color = new Color(0.86f, 0.9f, 0.96f);
+                // Liseré et bandeau supérieur à la couleur de la rareté
+                var outline = btnObj.AddComponent<Outline>();
+                outline.effectColor = accent;
+                outline.effectDistance = new Vector2(3f, -3f);
+                var band = new GameObject("RarityBand", typeof(RectTransform), typeof(Image));
+                band.transform.SetParent(btnObj.transform, false);
+                var bandRt = band.GetComponent<RectTransform>();
+                bandRt.anchorMin = new Vector2(0f, 1f);
+                bandRt.anchorMax = new Vector2(1f, 1f);
+                bandRt.pivot = new Vector2(0.5f, 1f);
+                bandRt.sizeDelta = new Vector2(0f, 8f);
+                bandRt.anchoredPosition = Vector2.zero;
+                var bandImg = band.GetComponent<Image>();
+                bandImg.color = accent;
+                bandImg.raycastTarget = false;
             }
         }
 
@@ -555,13 +600,13 @@ namespace Breachline.UI
             _hudPanel = CreatePanel(_canvas.transform, "HudPanel", Color.clear);
             var topBar = CreateRect(_hudPanel.transform, "TopBar", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0, -34), new Vector2(620, 44));
             topBar.gameObject.AddComponent<Image>().color = new Color(0.082f, 0.102f, 0.137f, 0.90f);
-            _scoreText = CreateText(topBar, "ScoreText", "BLUE 0 — ROUND 0 — 0 RED", 18, TextAnchor.MiddleCenter, Color.white);
+            _scoreText = CreateText(topBar, "ScoreText", "BLEU 0 — MANCHE 0 — 0 ROUGE", 18, TextAnchor.MiddleCenter, Color.white);
             _phaseText = CreateText(CreateRect(_hudPanel.transform, "PhaseWrap", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0, -70), new Vector2(300, 24)),
                 "PhaseText", "WAITING", 13, TextAnchor.MiddleCenter, new Color(0.58f, 0.66f, 0.78f));
 
             var bottomBar = CreateRect(_hudPanel.transform, "BottomBar", new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0, 32), new Vector2(520, 36));
             bottomBar.gameObject.AddComponent<Image>().color = new Color(0.082f, 0.102f, 0.137f, 0.90f);
-            _hpText = CreateText(bottomBar, "HpText", "HP: 100", 16, TextAnchor.MiddleCenter, new Color(0.30f, 0.85f, 0.55f));
+            _hpText = CreateText(bottomBar, "HpText", "PV : 100", 16, TextAnchor.MiddleCenter, new Color(0.30f, 0.85f, 0.55f));
 
             var addBotWrap = CreateRect(_hudPanel.transform, "AddBotWrap", new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-100, -34), new Vector2(170, 40));
             _addBotBtn = CreateButton(addBotWrap, "AddBotBtn", "+ AJOUTER UN BOT", new Vector2(170, 38), new Color(0.42f, 0.25f, 0.70f, 0.95f),
@@ -572,8 +617,12 @@ namespace Breachline.UI
             _draftPanel = CreatePanel(_canvas.transform, "DraftPanel", new Color(0.05f, 0.06f, 0.09f, 0.88f));
             var draftCol = CreateVerticalGroup(_draftPanel.transform, "DraftCol", 20);
             CreateText(draftCol.transform, "DraftTitle", "OVERCLOCK DRAFT — CHOISISSEZ UNE CARTE", 24, TextAnchor.MiddleCenter, new Color(0.96f, 0.62f, 0.04f));
-            var row = new GameObject("CardsRow", typeof(RectTransform), typeof(HorizontalLayoutGroup));
+            var row = new GameObject("CardsRow", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(ContentSizeFitter));
             row.transform.SetParent(draftCol.transform, false);
+            // La rangée prend la taille de ses cartes : elle reste centrée sous le titre
+            var rowFit = row.GetComponent<ContentSizeFitter>();
+            rowFit.horizontalFit = ContentSizeFitter.FitMode.PreferredSize;
+            rowFit.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
             var hlg = row.GetComponent<HorizontalLayoutGroup>();
             hlg.spacing = 18;
             hlg.childAlignment = TextAnchor.MiddleCenter;

@@ -270,7 +270,7 @@ namespace Breachline.Player
                 BotWantsFire = false;
                 return;
             }
-            if (VextBridge.Config.IsBot)
+            if (VextBridge.Config.AutoPilot)
             {
                 BotUpdate();
                 return;

@@ -54,7 +54,7 @@ namespace Breachline.Combat
             if (!IsOwner || !_player.IsAlive.Value) return;
 
             var mouse = Mouse.current;
-            bool wantFire = Breachline.Vext.VextBridge.Config.IsBot
+            bool wantFire = Breachline.Vext.VextBridge.Config.AutoPilot
                 ? _player.BotWantsFire
                 : mouse != null && mouse.leftButton.isPressed;
             if (!wantFire) return;

@@ -51,6 +51,11 @@ namespace Breachline.Vext
         public bool BotHost;
         /// <summary>Bot : adresse de l'hôte à rejoindre (127.0.0.1 par défaut).</summary>
         public string BotJoinAddress;
+        /// <summary>Auto-test visuel : dossier des captures/rapport (--autotest &lt;dossier&gt;).</summary>
+        public string AutoTestDir;
+        public float AutoTestSeconds;
+        /// <summary>Le joueur local est piloté automatiquement (bot ou auto-test).</summary>
+        public bool AutoPilot => IsBot || !string.IsNullOrEmpty(AutoTestDir);
         public bool HasAuth => !string.IsNullOrEmpty(AuthToken);
     }
 
@@ -183,6 +188,12 @@ namespace Breachline.Vext
                             break;
                         case "--vext-username":
                             cfg.Username = args[++i];
+                            break;
+                        case "--autotest":
+                            cfg.AutoTestDir = args[++i];
+                            break;
+                        case "--autotest-seconds":
+                            if (float.TryParse(args[++i], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float secs)) cfg.AutoTestSeconds = secs;
                             break;
                         case "--bot-join":
                             cfg.IsBot = true;

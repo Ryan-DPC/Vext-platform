@@ -64,7 +64,7 @@ namespace Breachline.Cards
             {
                 Id = "ricochet_rounds",
                 Title = "Ricochet Rounds",
-                Description = "Projectiles bounce +1 time off walls.",
+                Description = "Les balles rebondissent 1 fois de plus sur les murs.",
                 Rarity = CardRarity.Rare,
                 ExtraRicochetsDelta = 1
             },
@@ -72,7 +72,7 @@ namespace Breachline.Cards
             {
                 Id = "hollow_point",
                 Title = "Hollow Point",
-                Description = "+15% weapon damage.",
+                Description = "+15 % de dégâts de l'arme.",
                 Rarity = CardRarity.Common,
                 DamageDelta = 0.15f
             },
@@ -80,7 +80,7 @@ namespace Breachline.Cards
             {
                 Id = "thermal_optics",
                 Title = "Thermal Optics",
-                Description = "+25° vision cone angle.",
+                Description = "+25° d'angle de vision.",
                 Rarity = CardRarity.Common,
                 VisionAngleDelta = 25f
             },
@@ -88,7 +88,7 @@ namespace Breachline.Cards
             {
                 Id = "adrenaline_rush",
                 Title = "Adrenaline Rush",
-                Description = "+20% movement speed.",
+                Description = "+20 % de vitesse de déplacement.",
                 Rarity = CardRarity.Common,
                 MoveSpeedDelta = 0.20f
             },
@@ -96,7 +96,7 @@ namespace Breachline.Cards
             {
                 Id = "kevlar_plating",
                 Title = "Kevlar Plating",
-                Description = "+18 max HP.",
+                Description = "+18 PV max.",
                 Rarity = CardRarity.Common,
                 MaxHealthDelta = 18
             },
@@ -104,7 +104,7 @@ namespace Breachline.Cards
             {
                 Id = "rapid_receiver",
                 Title = "Rapid Receiver",
-                Description = "+18% fire rate.",
+                Description = "+18 % de cadence de tir.",
                 Rarity = CardRarity.Rare,
                 FireRateDelta = 0.18f
             },
@@ -112,7 +112,7 @@ namespace Breachline.Cards
             {
                 Id = "blink_dash",
                 Title = "Blink Dash",
-                Description = "-35% dash cooldown.",
+                Description = "-35 % de recharge du dash.",
                 Rarity = CardRarity.Rare,
                 DashCooldownScale = 0.65f
             },
@@ -120,7 +120,7 @@ namespace Breachline.Cards
             {
                 Id = "glass_cannon",
                 Title = "Glass Cannon",
-                Description = "+50% damage, -25 max HP.",
+                Description = "+50 % de dégâts, -25 PV max.",
                 Rarity = CardRarity.Epic,
                 DamageDelta = 0.50f,
                 MaxHealthDelta = -25
