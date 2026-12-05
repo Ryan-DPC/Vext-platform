@@ -42,6 +42,8 @@ namespace Breachline.UI
         private Coroutine _joinRoutine;
 
         private Font _font;
+        private GameObject _menuWrap;
+        private Transform _menuRow, _profileCol;
         private bool _reportedResult;
         private int _selectedWeaponIdx;
         private int _selectedSkinIdx;
@@ -630,7 +632,11 @@ namespace Breachline.UI
         // ---- Filet de sécurité pour les clics ----
         // Si le module d'entrée UI ne transmet pas le clic (cas observé sur certains PC),
         // on fait nous-mêmes le raycast UI au relâchement du bouton gauche.
-        private int _clickHandledFrame = -1;
+        private static int _clickHandledFrame = -1;
+        /// <summary>Un bouton d'un autre menu a déjà traité le clic (évite le double déclenchement du filet de sécurité).</summary>
+        public static void NoteClick() => _clickHandledFrame = Time.frameCount;
+        /// <summary>Boutique affichée (curseur visible, pas de tir).</summary>
+        public static bool ShopVisible;
         private bool _pressStarted;
 
         private void LateUpdate()
@@ -681,6 +687,10 @@ namespace Breachline.UI
             if (mode == _layoutMode) return;
             _layoutMode = mode;
             _scaler.referenceResolution = portrait ? new Vector2(720, 1280) : new Vector2(1280, 720);
+            if (_menuWrap != null) _menuWrap.transform.localScale = Vector3.one * (portrait ? 0.78f : 1f);
+            // Écran vertical : le profil passe sous le bloc « Jouer » au lieu d'être à côté
+            if (_profileCol != null && _menuRow != null && _menuWrap != null)
+                _profileCol.SetParent(portrait ? _menuWrap.transform : _menuRow, false);
         }
 
         private void BuildCanvas()
@@ -697,31 +707,59 @@ namespace Breachline.UI
             ApplyScalerForAspect();
 
             // 1. Menu Panel
-            _menuPanel = CreatePanel(_canvas.transform, "MenuPanel", new Color(0.067f, 0.082f, 0.110f, 0.96f));
-            var menuCol = CreateVerticalGroup(_menuPanel.transform, "MenuCol", 10);
-            CreateText(menuCol.transform, "Title", "BREACHLINE: OVERCLOCK", 34, TextAnchor.MiddleCenter, new Color(0.95f, 0.97f, 1f));
-            _vextBadgeText = CreateText(menuCol.transform, "VextBadge", "", 14, TextAnchor.MiddleCenter, new Color(0.58f, 0.78f, 1f));
+            _menuPanel = CreatePanel(_canvas.transform, "MenuPanel", new Color(0.045f, 0.055f, 0.08f, 0.98f));
+            // Bandeau d'accent en haut
+            var accent = CreateRect(_menuPanel.transform, "Accent", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0, -2), new Vector2(0, 4));
+            accent.gameObject.AddComponent<Image>().color = new Color(0.96f, 0.62f, 0.04f, 0.9f);
+            _menuWrap = CreateVerticalGroup(_menuPanel.transform, "MenuWrap", 14);
+            var title = CreateText(_menuWrap.transform, "Title", "<b>BREACHLINE</b>", 58, TextAnchor.MiddleCenter, new Color(0.96f, 0.97f, 1f));
+            title.supportRichText = true;
+            title.rectTransform.sizeDelta = new Vector2(900, 70);
+            var sub = CreateText(_menuWrap.transform, "Subtitle", "OVERCLOCK  ·  tactique 2D en équipe  ·  posez la charge, tenez les angles", 15, TextAnchor.MiddleCenter, new Color(0.96f, 0.62f, 0.04f));
+            sub.rectTransform.sizeDelta = new Vector2(900, 26);
+            var rowGo = new GameObject("MenuRow", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(ContentSizeFitter));
+            rowGo.transform.SetParent(_menuWrap.transform, false);
+            var hl = rowGo.GetComponent<HorizontalLayoutGroup>();
+            hl.spacing = 28; hl.childAlignment = TextAnchor.UpperCenter; hl.childControlWidth = false; hl.childControlHeight = false;
+            var rcsf = rowGo.GetComponent<ContentSizeFitter>();
+            rcsf.horizontalFit = ContentSizeFitter.FitMode.PreferredSize; rcsf.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+            var menuCol = CreateVerticalGroup(rowGo.transform, "PlayCol", 10);
+            var profileCol = CreateVerticalGroup(rowGo.transform, "ProfileCol", 8);
+            foreach (var col in new[] { menuCol, profileCol })
+            {
+                col.AddComponent<Image>().color = new Color(0.075f, 0.09f, 0.125f, 0.95f);
+                var vl = col.GetComponent<VerticalLayoutGroup>();
+                vl.padding = new RectOffset(18, 18, 14, 16);
+            }
+            _menuRow = rowGo.transform; _profileCol = profileCol.transform;
+            _layoutMode = -1; ApplyScalerForAspect();
+            var playHead = CreateText(menuCol.transform, "PlayHead", "<b>JOUER</b>", 18, TextAnchor.MiddleLeft, new Color(0.96f, 0.62f, 0.04f));
+            playHead.supportRichText = true; playHead.rectTransform.sizeDelta = new Vector2(420, 30);
+            var profHead = CreateText(profileCol.transform, "ProfileHead", "<b>PROFIL VEXT</b>", 18, TextAnchor.MiddleLeft, new Color(0.96f, 0.62f, 0.04f));
+            profHead.supportRichText = true; profHead.rectTransform.sizeDelta = new Vector2(340, 30);
+            _vextBadgeText = CreateText(profileCol.transform, "VextBadge", "", 14, TextAnchor.MiddleCenter, new Color(0.58f, 0.78f, 1f));
+            _vextBadgeText.rectTransform.sizeDelta = new Vector2(340, 32);
 
-            _vextLoginBox = CreateVerticalGroup(menuCol.transform, "VextLoginBox", 6);
+            _vextLoginBox = CreateVerticalGroup(profileCol.transform, "VextLoginBox", 6);
             _vextEmailInput = CreateInputField(_vextLoginBox.transform, "Email Vext");
             _vextPasswordInput = CreateInputField(_vextLoginBox.transform, "Mot de passe");
             _vextPasswordInput.contentType = InputField.ContentType.Password;
             CreateButton(_vextLoginBox.transform, "VextLoginBtn", "CONNEXION VEXT", new Vector2(260, 36), new Color(0.18f, 0.50f, 0.42f), OnVextLoginClicked);
             RefreshVextBadge();
 
-            var friendsTitle = CreateText(menuCol.transform, "FriendsTitle", "AMIS VEXT", 13, TextAnchor.MiddleCenter, new Color(0.75f, 0.8f, 0.9f));
-            friendsTitle.rectTransform.sizeDelta = new Vector2(560, 22);
-            _friendsList = CreateVerticalGroup(menuCol.transform, "FriendsList", 2).transform;
+            var friendsTitle = CreateText(profileCol.transform, "FriendsTitle", "AMIS VEXT", 13, TextAnchor.MiddleCenter, new Color(0.75f, 0.8f, 0.9f));
+            friendsTitle.rectTransform.sizeDelta = new Vector2(340, 22);
+            _friendsList = CreateVerticalGroup(profileCol.transform, "FriendsList", 2).transform;
             RebuildFriendsList();
 
-            var skinBtn = CreateButton(menuCol.transform, "SkinBtn",
+            var skinBtn = CreateButton(profileCol.transform, "SkinBtn",
                 $"SKIN: {OperatorSkins.GetByIndex(_selectedSkinIdx).Name}",
                 new Vector2(260, 40), new Color(0.16f, 0.20f, 0.27f), CycleSkin);
             _skinLabel = skinBtn.GetComponentInChildren<Text>();
 
             CreateButton(menuCol.transform, "HostBtn", "HÉBERGER UNE PARTIE (LAN)", new Vector2(300, 44), new Color(0.145f, 0.388f, 0.922f), OnHostClicked);
             var botLabel = CreateText(menuCol.transform, "BotLabel", "Jouer contre des bots :", 13, TextAnchor.MiddleCenter, new Color(0.6f, 0.65f, 0.75f));
-            botLabel.rectTransform.sizeDelta = new Vector2(560, 22);
+            botLabel.rectTransform.sizeDelta = new Vector2(420, 22);
             var botRow = new GameObject("BotRow", typeof(RectTransform), typeof(HorizontalLayoutGroup));
             botRow.transform.SetParent(menuCol.transform, false);
             botRow.GetComponent<RectTransform>().sizeDelta = new Vector2(420, 40);
@@ -738,7 +776,7 @@ namespace Breachline.UI
 
             // Rejoindre en direct : l'adresse IP de l'ami qui héberge (même réseau / LAN)
             var ipLabel = CreateText(menuCol.transform, "IpLabel", "Rejoindre un ami en LAN — adresse IP de l'hôte :", 13, TextAnchor.MiddleCenter, new Color(0.6f, 0.65f, 0.75f));
-            ipLabel.rectTransform.sizeDelta = new Vector2(560, 22);
+            ipLabel.rectTransform.sizeDelta = new Vector2(420, 22);
             var joinRow = new GameObject("JoinRow", typeof(RectTransform), typeof(HorizontalLayoutGroup));
             joinRow.transform.SetParent(menuCol.transform, false);
             joinRow.GetComponent<RectTransform>().sizeDelta = new Vector2(420, 40);
@@ -752,7 +790,14 @@ namespace Breachline.UI
             CreateButton(joinRow.transform, "JoinBtn", "REJOINDRE", new Vector2(150, 40), new Color(0.20f, 0.255f, 0.333f), OnJoinClicked);
 
             _menuStatusText = CreateText(menuCol.transform, "MenuStatus", "", 13, TextAnchor.MiddleCenter, new Color(1f, 0.75f, 0.4f));
-            _menuStatusText.rectTransform.sizeDelta = new Vector2(560, 22);
+            _menuStatusText.rectTransform.sizeDelta = new Vector2(420, 22);
+            var sysRow = new GameObject("SysRow", typeof(RectTransform), typeof(HorizontalLayoutGroup));
+            sysRow.transform.SetParent(menuCol.transform, false);
+            sysRow.GetComponent<RectTransform>().sizeDelta = new Vector2(420, 40);
+            var sr2 = sysRow.GetComponent<HorizontalLayoutGroup>();
+            sr2.spacing = 8; sr2.childAlignment = TextAnchor.MiddleCenter; sr2.childControlWidth = false; sr2.childControlHeight = false;
+            CreateButton(sysRow.transform, "SettingsBtn", "PARAMÈTRES", new Vector2(200, 40), new Color(0.2f, 0.25f, 0.33f), () => SettingsMenu.Instance?.OpenSettings());
+            CreateButton(sysRow.transform, "QuitGameBtn", "QUITTER", new Vector2(130, 40), new Color(0.45f, 0.16f, 0.22f), Application.Quit);
 
             // 2. HUD Panel
             _hudPanel = CreatePanel(_canvas.transform, "HudPanel", Color.clear);
@@ -792,6 +837,7 @@ namespace Breachline.UI
             CombatHud = Breachline.UI.CombatHud.Build(_hudPanel.GetComponent<RectTransform>(), (RectTransform)_canvas.transform, _font);
 
             BuildBuyMenu();
+            SettingsMenu.Create(_canvas.transform, _font);
 
             // 3. Draft Panel
             _draftPanel = CreatePanel(_canvas.transform, "DraftPanel", new Color(0.05f, 0.06f, 0.09f, 0.88f));
@@ -970,16 +1016,18 @@ namespace Breachline.UI
         private void UpdateBuyMenu(MatchManager2v2 mgr, NetworkPlayerController2D local)
         {
             bool buyPhase = mgr.BuyPhaseActive && local != null && local.IsAlive.Value && !VextBridge.Config.IsBot;
+            if (!buyPhase) ShopVisible = false;
             if (mgr.CurrentRound.Value != _buyMenuRound && buyPhase)
             {
                 _buyMenuRound = mgr.CurrentRound.Value;
                 _buyMenuWanted = true; // s'ouvre à chaque phase d'achat
             }
             var kb = UnityEngine.InputSystem.Keyboard.current;
-            if (buyPhase && kb != null && kb.bKey.wasPressedThisFrame) _buyMenuWanted = !_buyMenuWanted;
+            if (buyPhase && !SettingsMenu.IsOpen && Binds.Down(BindAction.Shop)) _buyMenuWanted = !_buyMenuWanted;
 
-            bool show = buyPhase && _buyMenuWanted;
+            bool show = buyPhase && _buyMenuWanted && !SettingsMenu.IsOpen;
             if (_buyPanel.activeSelf != show) _buyPanel.SetActive(show);
+            ShopVisible = show;
             if (!show) return;
             LayoutBuyMenu();
 
@@ -990,8 +1038,8 @@ namespace Breachline.UI
             string secName = weapon != null ? WeaponCatalog.GetByIndex(weapon.SecondaryOrSidearm).Name : "-";
             _buyHeader.text = $"<b>PHASE D'ACHAT</b> — départ dans <color=#F5A00A>{mgr.PrepSecondsLeft.Value}s</color>      <color=#F5C542><b>{credits} or</b></color>\n" +
                               (_buyLayout == 1
-                                  ? $"<size=12><color=#9AA4B5>[1] {ownedName}  ·  [2] {secName}\nclic : acheter  ·  B : fermer</color></size>"
-                                  : $"<size=13><color=#9AA4B5>[1] Principale : {ownedName}   ·   [2] Secondaire : {secName}   ·   clic : acheter (arme remboursée si vous changez d'avis)   ·   B : fermer</color></size>");
+                                  ? $"<size=12><color=#9AA4B5>[1] {ownedName}  ·  [2] {secName}\nclic : acheter  ·  {Binds.KeyName(Binds.Get(BindAction.Shop))} : fermer</color></size>"
+                                  : $"<size=13><color=#9AA4B5>[1] Principale : {ownedName}   ·   [2] Secondaire : {secName}   ·   clic : acheter   ·   {Binds.KeyName(Binds.Get(BindAction.Shop))} : fermer (vous pouvez vous déplacer dans votre camp)</color></size>");
             foreach (var b in _buyButtons)
             {
                 int price = NetworkWeapon2D.ShopPrice(b.index);

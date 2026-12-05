@@ -414,15 +414,17 @@ namespace Breachline.Combat
             {
                 var kb = Keyboard.current;
                 var mouseW = Mouse.current;
-                if (kb != null && kb.rKey.wasPressedThisFrame && !NetworkPlayerController2D.Frozen) RequestReload();
-                if (kb != null && kb.digit1Key.wasPressedThisFrame) RequestSwitch(0);
-                else if (kb != null && kb.digit2Key.wasPressedThisFrame) RequestSwitch(1);
+                bool menu = Breachline.UI.SettingsMenu.IsOpen;
+                if (!menu && Breachline.UI.Binds.Down(Breachline.UI.BindAction.Reload) && !NetworkPlayerController2D.Frozen) RequestReload();
+                if (menu) { }
+                else if (Breachline.UI.Binds.Down(Breachline.UI.BindAction.Primary)) RequestSwitch(0);
+                else if (Breachline.UI.Binds.Down(Breachline.UI.BindAction.Secondary)) RequestSwitch(1);
                 else if (mouseW != null && Mathf.Abs(mouseW.scroll.ReadValue().y) > 0.1f && PrimaryIndex.Value >= 0)
                     RequestSwitch(HoldingPrimary ? 1 : 0);
 
-                if (kb != null && mouseW != null && !NetworkPlayerController2D.Frozen && Camera.main != null)
+                if (!menu && mouseW != null && !NetworkPlayerController2D.Frozen && Camera.main != null)
                 {
-                    int k = kb.qKey.wasPressedThisFrame ? 0 : kb.eKey.wasPressedThisFrame ? 1 : kb.fKey.wasPressedThisFrame ? 2 : -1;
+                    int k = Breachline.UI.Binds.Down(Breachline.UI.BindAction.Smoke) ? 0 : Breachline.UI.Binds.Down(Breachline.UI.BindAction.Flash) ? 1 : Breachline.UI.Binds.Down(Breachline.UI.BindAction.Sensor) ? 2 : -1;
                     if (k >= 0)
                     {
                         Vector2 world = Camera.main.ScreenToWorldPoint(mouseW.position.ReadValue());
@@ -436,7 +438,7 @@ namespace Breachline.Combat
             bool wantFire = brain ? _player.BotWantsFire : mouse != null && mouse.leftButton.isPressed;
             if (!wantFire) return;
             // Pas de tir à travers l'interface d'achat
-            if (!brain && Breachline.UI.BreachlineHudAndDraftUI.PointerOverUi) return;
+            if (!brain && (Breachline.UI.BreachlineHudAndDraftUI.PointerOverUi || Breachline.UI.SettingsMenu.IsOpen || Breachline.UI.BreachlineHudAndDraftUI.ShopVisible)) return;
 
             var weapon = CurrentWeapon;
             float interval = 1f / Mathf.Max(0.5f, weapon.FireRate * _player.Modifiers.FireRateMultiplier);
@@ -476,7 +478,7 @@ namespace Breachline.Combat
             var weapon = CurrentWeapon;
             Vector2 baseDir = direction.normalized;
             int dmg = Mathf.RoundToInt(weapon.DamagePerPellet * _player.Modifiers.DamageMultiplier);
-            int bounces = _player.Modifiers.ExtraRicochets + weapon.BonusRicochets;
+            int bounces = 0; // pas de rebond : une balle s'arrête au premier mur
 
             // Recul : chaque tir ouvre la dispersion, qui se referme en ~0,4 s
             _bloom = Mathf.Max(0f, _bloom - (Time.time - _lastShotTime) * 14f);

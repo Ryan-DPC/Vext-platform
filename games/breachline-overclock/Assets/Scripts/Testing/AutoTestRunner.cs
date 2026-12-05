@@ -196,6 +196,17 @@ namespace Breachline.Testing
             float duration = VextBridge.Config.AutoTestSeconds > 0 ? VextBridge.Config.AutoTestSeconds : 45f;
             yield return new WaitForSecondsRealtime(2.5f);
             yield return Capture("menu");
+            // Paramètres : s'ouvrent et se ferment sans erreur
+            if (SettingsMenu.Instance != null)
+            {
+                SettingsMenu.Instance.OpenSettings();
+                yield return new WaitForSecondsRealtime(0.4f);
+                if (!SettingsMenu.IsOpen) Warn("Le menu des paramètres ne s'ouvre pas");
+                yield return Capture("parametres");
+                SettingsMenu.Instance.CloseForTest();
+                yield return new WaitForSecondsRealtime(0.2f);
+            }
+            else Warn("Menu des paramètres absent");
 
             var ui = FindFirstObjectByType<BreachlineHudAndDraftUI>();
             if (ui == null) { Log("ERREUR: UI introuvable"); yield return Finish(); yield break; }
@@ -257,8 +268,14 @@ namespace Breachline.Testing
                     if (!_prepShot && mgr.PrepSecondsLeft.Value > 0 && mgr.PrepSecondsLeft.Value <= 3)
                     {
                         _prepShot = true;
-                        if (local != null && local.GetComponent<Rigidbody2D>() is Rigidbody2D rb && rb.linearVelocity.sqrMagnitude > 0.05f)
-                            Warn("Le joueur bouge pendant la préparation (gel inactif ?)");
+                        // Phase d'achat : déplacement libre mais limité au camp
+                        var cbp = local != null ? MatchManager2v2.CampBounds(local.TeamId.Value) : null;
+                        if (cbp != null)
+                        {
+                            var bbp = cbp.Value; bbp.Expand(new Vector3(0.3f, 0.3f, 100f));
+                            Vector3 lpp = local.transform.position;
+                            if (!bbp.Contains(new Vector3(lpp.x, lpp.y, bbp.center.z))) Warn($"Joueur sorti de son camp pendant la phase d'achat ({(Vector2)lpp})");
+                        }
                         yield return Capture("preparation");
                     }
                     // Charge : pose, charge posée, désamorçage

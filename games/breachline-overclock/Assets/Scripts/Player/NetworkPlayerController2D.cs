@@ -401,8 +401,9 @@ namespace Breachline.Player
             if (this == Local) DeathRecap = string.Empty;
             InteractHeld = false; _interactSent = false;
             Breachline.Combat.UtilityFx.ClearAll();
+            _hugToggle = false;
             transform.position = spawnPos;
-            if (_rb != null) _rb.linearVelocity = Vector2.zero;
+            if (_rb != null) { _rb.position = spawnPos; _rb.linearVelocity = Vector2.zero; }
         }
 
         public const int KillReward = 200;
@@ -929,22 +930,29 @@ namespace Breachline.Player
             var kb = Keyboard.current;
             var mouse = Mouse.current;
             if (kb == null) return;
+            // Physique interpolée pour son propre personnage : mouvement fluide et immédiat à l'écran
+            if (_rb != null && _rb.interpolation != RigidbodyInterpolation2D.Interpolate) _rb.interpolation = RigidbodyInterpolation2D.Interpolate;
+            // Menu pause / paramètres ouvert : on lâche les commandes
+            if (Breachline.UI.SettingsMenu.IsOpen) { _moveInput = Vector2.zero; SetInteract(false); return; }
 
-            float x = (kb.dKey.isPressed ? 1f : 0f) - (kb.aKey.isPressed ? 1f : 0f);
-            float y = (kb.wKey.isPressed ? 1f : 0f) - (kb.sKey.isPressed ? 1f : 0f);
+            float x = (Breachline.UI.Binds.Held(Breachline.UI.BindAction.Right) ? 1f : 0f) - (Breachline.UI.Binds.Held(Breachline.UI.BindAction.Left) ? 1f : 0f);
+            float y = (Breachline.UI.Binds.Held(Breachline.UI.BindAction.Up) ? 1f : 0f) - (Breachline.UI.Binds.Held(Breachline.UI.BindAction.Down) ? 1f : 0f);
             _moveInput = new Vector2(x, y).normalized;
-            _walking = kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed;
-            _hugRequested = kb.leftCtrlKey.isPressed || kb.cKey.isPressed;
+            _walking = Breachline.UI.Binds.Held(Breachline.UI.BindAction.Walk);
+            // Se coller au mur : un appui colle (et on y reste), un autre appui décolle — comme dans Rainbow
+            if (Breachline.UI.Binds.Down(Breachline.UI.BindAction.Hug)) { _hugToggle = !_hugToggle; _hugToggleTime = Time.time; }
+            _hugRequested = _hugToggle;
             // G maintenu : poser / désamorcer la charge (immobile)
-            bool wantAct = kb.gKey.isPressed && !Frozen;
+            bool wantAct = Breachline.UI.Binds.Held(Breachline.UI.BindAction.Interact) && !Frozen;
             SetInteract(wantAct);
             if (wantAct && ActionKind.Value != 0) _moveInput = Vector2.zero;
 
             if (_dashCooldownTimer > 0f) _dashCooldownTimer -= Time.deltaTime;
             if (_dashTimer > 0f) _dashTimer -= Time.deltaTime;
 
-            if (!Frozen && kb.spaceKey.wasPressedThisFrame && _dashCooldownTimer <= 0f && _dashesLeft > 0 && _moveInput.sqrMagnitude > 0.01f)
+            if (!Frozen && Breachline.UI.Binds.Down(Breachline.UI.BindAction.Dash) && _dashCooldownTimer <= 0f && _dashesLeft > 0 && _moveInput.sqrMagnitude > 0.01f)
             {
+                _hugToggle = false;
                 StartDash(_moveInput);
             }
 
@@ -960,13 +968,44 @@ namespace Breachline.Player
             }
         }
 
+        /// <summary>Phase d'achat : on peut se déplacer, mais seulement dans la zone de son camp.</summary>
+        private static bool InBuyPhase => Breachline.Game.MatchManager2v2.Instance != null
+                                          && Breachline.Game.MatchManager2v2.Instance.PrepSecondsLeft.Value > 0
+                                          && !Breachline.Game.MatchManager2v2.Instance.RoundEnding.Value;
+
+        // Réactivité : vitesse atteinte en ~0,1 s, arrêt quasi immédiat
+        private const float RunAccel = 34f, WalkAccel = 40f, StopDecel = 48f;
+
         private void FixedUpdate()
         {
-            if (!IsOwner || !IsAlive.Value || Frozen)
+            bool buyPhase = InBuyPhase;
+            if (!IsOwner || !IsAlive.Value || (Frozen && !buyPhase))
             {
                 if (IsOwner) _rb.linearVelocity = Vector2.zero;
                 return;
             }
+            MoveStep();
+            if (buyPhase) ClampToCamp();
+        }
+
+        /// <summary>Reste dans le rectangle de son camp pendant la phase d'achat.</summary>
+        private void ClampToCamp()
+        {
+            var cb = Breachline.Game.MatchManager2v2.CampBounds(TeamId.Value);
+            if (cb == null) return;
+            var b = cb.Value;
+            float m = 0.45f;
+            Vector2 p = _rb.position, v = _rb.linearVelocity;
+            Vector2 next = p + v * Time.fixedDeltaTime;
+            if (next.x < b.min.x + m && v.x < 0f || next.x > b.max.x - m && v.x > 0f) v.x = 0f;
+            if (next.y < b.min.y + m && v.y < 0f || next.y > b.max.y - m && v.y > 0f) v.y = 0f;
+            _rb.linearVelocity = v;
+            var c = new Vector2(Mathf.Clamp(p.x, b.min.x + m, b.max.x - m), Mathf.Clamp(p.y, b.min.y + m, b.max.y - m));
+            if ((c - p).sqrMagnitude > 0.0001f) _rb.position = c;
+        }
+
+        private void MoveStep()
+        {
 
             if (_dashTimer > 0f)
             {
@@ -975,15 +1014,16 @@ namespace Breachline.Player
             }
 
             bool wantHug = UsesBotBrain ? _botHug : _hugRequested;
-            if (wantHug && (_hugging || TryStartHug())) { HugMove(); return; }
+            if (wantHug && (_hugging || TryStartHug())) { HugMove(); if (!_hugging && !UsesBotBrain) _hugToggle = false; return; }
+            if (wantHug && !UsesBotBrain) { _hugToggle = false; _hugFailTime = Time.time; }
             _hugging = false;
 
-            // Inertie : la course met un instant à lancer et à freiner, la marche est plus précise
+            // Réponse immédiate aux touches (légère montée en vitesse pour rester lisible)
             Vector2 target = _moveInput * (_walking ? WalkSpeed : RunSpeed);
-            float accel = target.sqrMagnitude < 0.01f ? stopDecel : _walking ? walkAccel : runAccel;
+            float accel = target.sqrMagnitude < 0.01f ? StopDecel : _walking ? WalkAccel : RunAccel;
             Vector2 v = Vector2.MoveTowards(_rb.linearVelocity, target, accel * Time.fixedDeltaTime);
             // Jamais plus vite que la course (sortie de dash, poussées entre joueurs)
-            float cap = _walking ? Mathf.Max(WalkSpeed, Mathf.Min(RunSpeed, v.magnitude - stopDecel * Time.fixedDeltaTime)) : RunSpeed;
+            float cap = _walking ? Mathf.Max(WalkSpeed, Mathf.Min(RunSpeed, v.magnitude - StopDecel * Time.fixedDeltaTime)) : RunSpeed;
             if (v.magnitude > cap) v = v.normalized * cap;
             _rb.linearVelocity = v;
         }
@@ -992,6 +1032,13 @@ namespace Breachline.Player
         // On se plaque contre le mur le plus proche, on glisse le long (en silence, visée stable),
         // et au bout du mur on « décale » juste assez pour voir l'angle, puis on revient à couvert.
         private bool _hugRequested;
+        private bool _hugToggle;
+        private float _hugToggleTime = -10f;
+        /// <summary>Appui sur « coller au mur » sans mur à portée (info HUD).</summary>
+        public bool HugFailedRecently => !_hugging && Time.time - _hugFailTime < 1.5f;
+        private float _hugFailTime = -10f;
+        private float _wallDist;
+        private const float HugReach = 1.7f;
         private bool _botHug;
         private bool _hugging;
         private Vector2 _wallNormal;
@@ -1015,7 +1062,7 @@ namespace Breachline.Player
             {
                 float a = i * Mathf.PI * 2f / 16f;
                 var dir = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
-                var hit = Physics2D.Raycast(pos, dir, hugRange, HugMask);
+                var hit = Physics2D.Raycast(pos, dir, Mathf.Max(hugRange, HugReach), HugMask);
                 if (hit.collider != null && hit.distance < best) { best = hit.distance; normal = hit.normal; }
             }
             if (normal == Vector2.zero) return false;
@@ -1023,10 +1070,11 @@ namespace Breachline.Player
             _wallNormal = Mathf.Abs(normal.x) > Mathf.Abs(normal.y) ? new Vector2(Mathf.Sign(normal.x), 0f) : new Vector2(0f, Mathf.Sign(normal.y));
             _hugging = true;
             _hasEdge = false;
+            _wallDist = best;
             return true;
         }
 
-        private bool WallBehind(Vector2 at) => Physics2D.Raycast(at, -_wallNormal, hugRange, HugMask).collider != null;
+        private bool WallBehind(Vector2 at) => Physics2D.Raycast(at, -_wallNormal, Mathf.Max(hugRange, HugReach), HugMask).collider != null;
 
         private void HugMove()
         {
@@ -1069,8 +1117,11 @@ namespace Breachline.Player
                     vel = Vector2.Dot(_moveInput, -_edgeDir) > 0.1f ? -_edgeDir * WalkSpeed * 0.9f : Vector2.zero;
                 }
             }
-            // Légère pression contre le mur pour rester plaqué
-            vel += -_wallNormal * 0.5f;
+            // On se plaque contre le mur (aspiré s'il est encore à distance), puis légère pression pour y rester
+            var wh = Physics2D.Raycast(pos, -_wallNormal, Mathf.Max(hugRange, HugReach), HugMask);
+            _wallDist = wh.collider != null ? wh.distance : _wallDist;
+            float pull = Mathf.Clamp((_wallDist - 0.5f) * 7f, 0.5f, 4.5f);
+            vel += -_wallNormal * pull;
             _rb.linearVelocity = vel;
         }
 

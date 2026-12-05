@@ -40,7 +40,7 @@ namespace Breachline.Audio
         }
 
         /// <summary>Joue un son « dans l'interface » (ni distance, ni panoramique).</summary>
-        public static void PlayUi(SfxId id, float volume = 1f) => PlayInternal(id, volume, 0f, 1f);
+        public static void PlayUi(SfxId id, float volume = 1f) => PlayInternal(id, volume * Breachline.UI.GameSettings.Interface, 0f, 1f);
 
         /// <summary>Joue un son situé dans le monde (atténué avec la distance à la caméra).</summary>
         public static void PlayAt(SfxId id, Vector2 worldPos, float volume = 1f)
@@ -53,7 +53,10 @@ namespace Breachline.Audio
             if (dist > maxDist) return;
             float att = 1f - dist / maxDist;
             float pan = Mathf.Clamp(d.x / 14f, -0.85f, 0.85f);
-            PlayInternal(id, volume * (0.25f + 0.75f * att * att), pan, Random.Range(0.94f, 1.06f));
+            // Sortie : casque = gauche/droite plus marqués, mono = centré
+            int mode = Breachline.UI.GameSettings.AudioMode;
+            pan = mode == 1 ? Mathf.Clamp(pan * 1.3f, -1f, 1f) : mode == 2 ? 0f : pan;
+            PlayInternal(id, volume * Breachline.UI.GameSettings.Effects * (0.25f + 0.75f * att * att), pan, Random.Range(0.94f, 1.06f));
         }
 
         private static void PlayInternal(SfxId id, float volume, float pan, float pitch)

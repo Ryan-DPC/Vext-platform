@@ -234,8 +234,10 @@ namespace Breachline.UI
             }
 
             // Viseur : à la souris (joueur humain) ou au point visé (pilote auto)
-            _crosshair.gameObject.SetActive(inRound);
-            bool hideCursor = inRound && !VextBridge.Config.AutoPilot;
+            // Boutique ou menu ouvert : curseur visible pour choisir, viseur masqué
+            bool uiOpen = BreachlineHudAndDraftUI.ShopVisible || SettingsMenu.IsOpen;
+            _crosshair.gameObject.SetActive(inRound && !uiOpen);
+            bool hideCursor = inRound && !uiOpen && !VextBridge.Config.AutoPilot;
             if (hideCursor != _cursorHidden) { Cursor.visible = !hideCursor; _cursorHidden = hideCursor; }
             if (inRound)
             {
@@ -358,8 +360,13 @@ namespace Breachline.UI
             else if (wR != null && !wR.IsReloading && wR.Ammo.Value >= 0 && wR.Ammo.Value <= wR.CurrentWeapon.MagSize / 4)
                 info = wR.Ammo.Value == 0 ? "<color=#FF5A4F><b>CHARGEUR VIDE</b></color> — R : recharger" : "<color=#F5B041>Munitions faibles</color> — R : recharger";
             else if (local != null && local.IsAlive.Value && local.IsHugging)
-                info = local.IsPeeking ? "<color=#F5C542><b>DÉCALÉ</b></color> — les ennemis vus sont signalés à l'équipe · relâchez pour revenir"
-                                       : "<b>COLLÉ AU MUR</b> — vous tenez l'angle : tout ennemi vu est signalé à l'équipe";
+            {
+                string hugKey = Binds.KeyName(Binds.Get(BindAction.Hug));
+                info = local.IsPeeking ? "<color=#F5C542><b>DÉCALÉ</b></color> — les ennemis vus sont signalés à l'équipe · revenez vers le mur pour vous couvrir"
+                                       : $"<b>COLLÉ AU MUR</b> — glissez le long du mur, décalez au bout · {hugKey} : se décoller";
+            }
+            else if (local != null && local.IsAlive.Value && local.HugFailedRecently)
+                info = "<color=#9AA4B5>Aucun mur à portée</color> — approchez-vous d'un mur ou d'une caisse";
             else if (local != null && local.IsAlive.Value && local.IsHoldingAngle && !NetworkPlayerController2D.Frozen)
                 info = "<color=#9AA4B5>ANGLE TENU</color> — tout ennemi vu est signalé à l'équipe";
             else if (local != null && local.IsAlive.Value && local.IsSlowed)

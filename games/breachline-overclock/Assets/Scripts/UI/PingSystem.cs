@@ -178,16 +178,16 @@ namespace Breachline.UI
             var local = NetworkPlayerController2D.Local;
             var kb = Keyboard.current;
             var mouse = Mouse.current;
-            if (local == null || kb == null || mouse == null || local.UsesBotBrain || Camera.main == null) { Close(); return; }
+            if (local == null || kb == null || mouse == null || local.UsesBotBrain || Camera.main == null || SettingsMenu.IsOpen) { Close(); return; }
 
-            if (kb.vKey.wasPressedThisFrame)
+            if (Binds.Down(BindAction.Ping))
             {
                 _pressedAt = Time.unscaledTime;
                 _centerScreen = mouse.position.ReadValue();
                 _world = Camera.main.ScreenToWorldPoint(_centerScreen);
                 _selected = -1;
             }
-            if (kb.vKey.isPressed)
+            if (Binds.Held(BindAction.Ping))
             {
                 // Maintenu : on ouvre la roue autour du point visé
                 if (!_open && Time.unscaledTime - _pressedAt > 0.18f) Open();
@@ -209,7 +209,7 @@ namespace Breachline.UI
                     }
                 }
             }
-            if (kb.vKey.wasReleasedThisFrame)
+            if (Binds.Up(BindAction.Ping))
             {
                 if (!_open) local.RequestPing(0, _world);                 // appui court : ennemi ici
                 else if (_selected >= 0) local.RequestPing(_selected, _world);
