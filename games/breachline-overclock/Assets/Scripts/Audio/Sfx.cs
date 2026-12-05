@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace Breachline.Audio
 {
-    public enum SfxId { Shot, ShotHeavy, HitFlesh, Ricochet, Death, Dash, RoundStart, RoundWin, RoundLose, CardPick }
+    public enum SfxId { Shot, ShotHeavy, HitFlesh, Ricochet, Death, Dash, RoundStart, RoundWin, RoundLose, CardPick, Footstep }
 
     /// <summary>
     /// Sons générés par code (aucun fichier audio) : tirs, impacts, mort, dash, manches.
@@ -117,6 +117,8 @@ namespace Breachline.Audio
                 case SfxId.RoundWin: return Tones(new[] { 523f, 659f, 784f, 1047f }, 0.11f, 0.03f);
                 case SfxId.RoundLose: return Tones(new[] { 392f, 330f, 262f }, 0.16f, 0.03f);
                 case SfxId.CardPick: return Tones(new[] { 880f, 1320f }, 0.07f, 0.02f);
+                case SfxId.Footstep: return Render(0.09f, (t, i) =>
+                    (Noise() * 0.6f + Mathf.Sin(2f * Mathf.PI * 120f * t) * 0.5f) * Env(t, 0.002f, 0.025f), lowpass: 0.18f);
                 default: return new float[1];
             }
         }

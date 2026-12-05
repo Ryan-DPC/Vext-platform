@@ -80,11 +80,17 @@ namespace Breachline.Combat
         /// <summary>Arme de poing gratuite, toujours en deuxième emplacement.</summary>
         public static int SidearmIndex => IndexOf(WeaponType.RustyPistol);
 
+        /// <summary>Rythme lent : cadence de tir et vitesse des balles réduites pour toutes les armes.</summary>
+        public const float FireRateScale = 0.6f;
+        public const float ProjectileSpeedScale = 0.75f;
+
         static WeaponCatalog()
         {
             for (int i = 0; i < Weapons.Count; i++)
             {
                 var w = Weapons[i];
+                w.FireRate *= FireRateScale;
+                w.ProjectileSpeed *= ProjectileSpeedScale;
                 var (cat, price) = Shop(w.Type);
                 var (range, angle) = Vision(cat, w.Type);
                 w.Category = cat;

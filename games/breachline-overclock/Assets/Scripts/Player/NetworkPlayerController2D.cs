@@ -1,4 +1,4 @@
-using Breachline.Cards;
+﻿using Breachline.Cards;
 using Breachline.Vext;
 using Breachline.Vision;
 using Unity.Collections;
@@ -14,15 +14,32 @@ namespace Breachline.Player
         // Rythme tactique (lent) : on court pour se déplacer, on marche (Maj) pour rester silencieux,
         // et on s'arrête pour tirer juste.
         [Header("Movement")]
-        [SerializeField] private float runSpeed = 4.4f;
-        [SerializeField] private float walkSpeed = 2.4f;
-        [SerializeField] private float dashSpeed = 13f;
-        [SerializeField] private float dashDuration = 0.16f;
-        [SerializeField] private float dashCooldown = 5f;
+        // Vue du dessus = jeu lent : on traverse la carte en ~20 s en courant, la marche est deux fois plus lente.
+        [SerializeField] private float runSpeedSlow = 3.1f;
+        [SerializeField] private float walkSpeedSlow = 1.5f;
+        [Tooltip("Accélération (u/s²) : la course a de l'inertie, la marche répond plus vite")]
+        [SerializeField] private float runAccel = 7f;
+        [SerializeField] private float walkAccel = 12f;
+        [SerializeField] private float stopDecel = 16f;
+        [SerializeField] private float dashSpeed = 11f;
+        [SerializeField] private float dashDuration = 0.18f;
+        [Tooltip("Délai entre deux dashs")]
+        [SerializeField] private float dashCooldown = 2.5f;
+        [Tooltip("Dashs disponibles par manche")]
+        [SerializeField] private int dashesPerRound = 2;
+        [Header("Coller au mur")]
+        [SerializeField] private float hugRange = 1.05f;
+        [Tooltip("Distance de décalage au bout d'un mur (on dépasse juste assez pour voir)")]
+        [SerializeField] private float peekDistance = 0.6f;
         [SerializeField] private int baseHealth = Breachline.Balance.BalanceSimulator.BaseHealth;
 
-        public float RunSpeed => runSpeed * _modifiers.MoveSpeedMultiplier;
-        public float WalkSpeed => walkSpeed * _modifiers.MoveSpeedMultiplier;
+        public float RunSpeed => runSpeedSlow * _modifiers.MoveSpeedMultiplier;
+        public float WalkSpeed => walkSpeedSlow * _modifiers.MoveSpeedMultiplier;
+        private int _dashesLeft;
+        public int DashesLeft => _dashesLeft;
+        public int DashesPerRound => dashesPerRound;
+        /// <summary>Dashs utilisés dans la manche (auto-test).</summary>
+        public int DashesUsedThisRound { get; private set; }
         private bool _walking;
 
         /// <summary>Phase de préparation : on peut viser mais ni bouger ni tirer.</summary>
@@ -37,6 +54,7 @@ namespace Breachline.Player
             {
                 if (_rb == null) return 0f;
                 if (_dashTimer > 0f) return 1.4f;
+                if (_hugging) return 0f; // appuyé contre le mur : visée stable même en glissant
                 return Mathf.Clamp01(_rb.linearVelocity.magnitude / Mathf.Max(0.1f, RunSpeed));
             }
         }
@@ -269,6 +287,9 @@ namespace Breachline.Player
         [ClientRpc]
         private void TeleportClientRpc(Vector2 spawnPos)
         {
+            _dashesLeft = dashesPerRound;
+            DashesUsedThisRound = 0;
+            _hugging = false;
             transform.position = spawnPos;
             if (_rb != null) _rb.linearVelocity = Vector2.zero;
         }
@@ -327,6 +348,10 @@ namespace Breachline.Player
 
         private void StartDash(Vector2 dir)
         {
+            if (_dashesLeft <= 0) return;
+            _dashesLeft--;
+            DashesUsedThisRound++;
+            _hugging = false;
             _dashDir = dir.normalized;
             _dashTimer = dashDuration;
             _dashCooldownTimer = dashCooldown * _modifiers.DashCooldownMultiplier;
@@ -492,6 +517,7 @@ namespace Breachline.Player
             Vector2 move = Vector2.zero;
             _walking = false;
             BotWantsFire = false;
+            _botHug = false;
 
             if (Frozen)
             {
@@ -515,7 +541,7 @@ namespace Breachline.Player
                 else if (dist < 3f) move = -to.normalized;
                 // Tire quand il vise à peu près juste
                 BotWantsFire = Vector2.Angle(transform.up, to) < 10f;
-                if (_dashCooldownTimer <= 0f && dist < 5f && Random.value < 0.4f * Time.deltaTime) StartDash(new Vector2(-to.y, to.x));
+                if (_dashCooldownTimer <= 0f && _dashesLeft > 0 && dist < 5f && Random.value < 0.25f * Time.deltaTime) StartDash(new Vector2(-to.y, to.x));
             }
             else if (NoiseSystem.TryGetRecentEnemyNoise(TeamId.Value, pos, 3f, out Vector2 heard))
             {
@@ -536,7 +562,8 @@ namespace Breachline.Player
                 }
                 else
                 {
-                    // Tient la position : balaye du regard (en attente : surtout vers le centre de l'arène)
+                    // Tient la position : collé au mur s'il y en a un, balaye du regard (en attente : surtout vers le centre)
+                    _botHug = true;
                     if (Time.time >= _botNextScan)
                     {
                         _botNextScan = Time.time + Random.Range(1.2f, 2.5f);
@@ -564,7 +591,7 @@ namespace Breachline.Player
             if (aim.sqrMagnitude > 0.001f)
             {
                 float angle = Mathf.Atan2(aim.y, aim.x) * Mathf.Rad2Deg - 90f;
-                transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.Euler(0f, 0f, angle), 360f * Time.deltaTime);
+                transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.Euler(0f, 0f, angle), 220f * Time.deltaTime);
             }
 
             if (Time.time >= _botNextLog)
@@ -595,11 +622,12 @@ namespace Breachline.Player
             float y = (kb.wKey.isPressed ? 1f : 0f) - (kb.sKey.isPressed ? 1f : 0f);
             _moveInput = new Vector2(x, y).normalized;
             _walking = kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed;
+            _hugRequested = kb.leftCtrlKey.isPressed || kb.cKey.isPressed;
 
             if (_dashCooldownTimer > 0f) _dashCooldownTimer -= Time.deltaTime;
             if (_dashTimer > 0f) _dashTimer -= Time.deltaTime;
 
-            if (!Frozen && kb.spaceKey.wasPressedThisFrame && _dashCooldownTimer <= 0f && _moveInput.sqrMagnitude > 0.01f)
+            if (!Frozen && kb.spaceKey.wasPressedThisFrame && _dashCooldownTimer <= 0f && _dashesLeft > 0 && _moveInput.sqrMagnitude > 0.01f)
             {
                 StartDash(_moveInput);
             }
@@ -627,17 +655,158 @@ namespace Breachline.Player
             if (_dashTimer > 0f)
             {
                 _rb.linearVelocity = _dashDir * dashSpeed;
+                return;
             }
-            else
+
+            bool wantHug = UsesBotBrain ? _botHug : _hugRequested;
+            if (wantHug && (_hugging || TryStartHug())) { HugMove(); return; }
+            _hugging = false;
+
+            // Inertie : la course met un instant à lancer et à freiner, la marche est plus précise
+            Vector2 target = _moveInput * (_walking ? WalkSpeed : RunSpeed);
+            float accel = target.sqrMagnitude < 0.01f ? stopDecel : _walking ? walkAccel : runAccel;
+            Vector2 v = Vector2.MoveTowards(_rb.linearVelocity, target, accel * Time.fixedDeltaTime);
+            // Jamais plus vite que la course (sortie de dash, poussées entre joueurs)
+            float cap = _walking ? Mathf.Max(WalkSpeed, Mathf.Min(RunSpeed, v.magnitude - stopDecel * Time.fixedDeltaTime)) : RunSpeed;
+            if (v.magnitude > cap) v = v.normalized * cap;
+            _rb.linearVelocity = v;
+        }
+
+        // ---- Coller au mur (Ctrl / C) ----
+        // On se plaque contre le mur le plus proche, on glisse le long (en silence, visée stable),
+        // et au bout du mur on « décale » juste assez pour voir l'angle, puis on revient à couvert.
+        private bool _hugRequested;
+        private bool _botHug;
+        private bool _hugging;
+        private Vector2 _wallNormal;
+        private bool _hasEdge;
+        private Vector2 _edgeAnchor;
+        private Vector2 _edgeDir;
+
+        public bool IsHugging => _hugging;
+        /// <summary>Décalé au bout d'un mur (partiellement à découvert).</summary>
+        public bool IsPeeking => _hugging && _hasEdge && Vector2.Dot((Vector2)transform.position - _edgeAnchor, _edgeDir) > 0.12f;
+        public Vector2 WallNormal => _wallNormal;
+
+        private int HugMask => visionCone != null ? (int)visionCone.ObstacleMask : Physics2D.DefaultRaycastLayers;
+
+        private bool TryStartHug()
+        {
+            Vector2 pos = transform.position;
+            float best = float.MaxValue;
+            Vector2 normal = Vector2.zero;
+            for (int i = 0; i < 16; i++)
             {
-                _rb.linearVelocity = _moveInput * (_walking ? WalkSpeed : RunSpeed);
+                float a = i * Mathf.PI * 2f / 16f;
+                var dir = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
+                var hit = Physics2D.Raycast(pos, dir, hugRange, HugMask);
+                if (hit.collider != null && hit.distance < best) { best = hit.distance; normal = hit.normal; }
             }
+            if (normal == Vector2.zero) return false;
+            // Normale alignée sur les axes (murs droits) : glisse propre
+            _wallNormal = Mathf.Abs(normal.x) > Mathf.Abs(normal.y) ? new Vector2(Mathf.Sign(normal.x), 0f) : new Vector2(0f, Mathf.Sign(normal.y));
+            _hugging = true;
+            _hasEdge = false;
+            return true;
+        }
+
+        private bool WallBehind(Vector2 at) => Physics2D.Raycast(at, -_wallNormal, hugRange, HugMask).collider != null;
+
+        private void HugMove()
+        {
+            Vector2 pos = transform.position;
+            Vector2 tangent = new Vector2(-_wallNormal.y, _wallNormal.x);
+            float along = Vector2.Dot(_moveInput, tangent);
+            // S'écarter franchement du mur = se décoller
+            if (Vector2.Dot(_moveInput, _wallNormal) > 0.7f) { _hugging = false; return; }
+
+            if (!_hasEdge)
+            {
+                if (!WallBehind(pos)) { _hugging = false; return; }
+                // Bout du mur juste devant ? on mémorise l'angle
+                if (Mathf.Abs(along) > 0.1f && !WallBehind(pos + tangent * Mathf.Sign(along) * 0.45f))
+                {
+                    _hasEdge = true;
+                    _edgeAnchor = pos;
+                    _edgeDir = tangent * Mathf.Sign(along);
+                }
+            }
+
+            Vector2 vel = tangent * along * WalkSpeed * 0.9f;
+            if (_hasEdge)
+            {
+                float out_ = Vector2.Dot(pos - _edgeAnchor, _edgeDir);
+                bool pushingOut = Vector2.Dot(_moveInput, _edgeDir) > 0.1f;
+                if (pushingOut)
+                {
+                    // Décalage limité : on dépasse de peekDistance, pas plus
+                    vel = out_ < peekDistance ? _edgeDir * WalkSpeed * 0.8f : Vector2.zero;
+                }
+                else if (out_ > 0.02f)
+                {
+                    vel = -_edgeDir * WalkSpeed; // retour à couvert
+                }
+                else
+                {
+                    // Revenu à l'angle : on peut repartir le long du mur
+                    if (Vector2.Dot(_moveInput, -_edgeDir) > 0.1f) _hasEdge = false;
+                    vel = Vector2.Dot(_moveInput, -_edgeDir) > 0.1f ? -_edgeDir * WalkSpeed * 0.9f : Vector2.zero;
+                }
+            }
+            // Légère pression contre le mur pour rester plaqué
+            vel += -_wallNormal * 0.5f;
+            _rb.linearVelocity = vel;
+        }
+
+        // ---- Spectateur : mort, on suit un coéquipier vivant (sa caméra et sa vision) ----
+        /// <summary>Coéquipier suivi quand le joueur local est mort.</summary>
+        public static NetworkPlayerController2D Spectated { get; private set; }
+        /// <summary>Joueur dont on voit la vision : soi-même vivant, sinon le coéquipier suivi.</summary>
+        public static NetworkPlayerController2D Viewer =>
+            Local == null ? null : Local.IsAlive.Value || Spectated == null ? Local : Spectated;
+        public float VisionAngle => visionCone != null ? visionCone.CurrentFovAngle : 90f;
+
+        private void SetConeShown(bool shown)
+        {
+            if (visionCone != null && visionCone.gameObject.activeSelf != shown) visionCone.gameObject.SetActive(shown);
+        }
+
+        private void UpdateSpectate()
+        {
+            if (IsAlive.Value)
+            {
+                if (Spectated != null) { Spectated.SetConeShown(false); Spectated = null; }
+                SetConeShown(true);
+                return;
+            }
+            SetConeShown(false);
+            bool next = !UsesBotBrain && Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame;
+            if (Spectated != null && Spectated.IsAlive.Value && !next) return;
+
+            // Coéquipier vivant suivant (dans l'ordre de la liste)
+            NetworkPlayerController2D pick = null;
+            int start = Spectated != null ? AllPlayers.IndexOf(Spectated) : -1;
+            for (int k = 1; k <= AllPlayers.Count; k++)
+            {
+                var c = AllPlayers[((start + k) % AllPlayers.Count + AllPlayers.Count) % AllPlayers.Count];
+                if (c != null && c != this && c.IsAlive.Value && c.TeamId.Value == TeamId.Value) { pick = c; break; }
+            }
+            if (pick == Spectated) return;
+            if (Spectated != null) Spectated.SetConeShown(false);
+            Spectated = pick;
+            if (Spectated != null) Spectated.SetConeShown(true);
         }
 
         // ---- Bruits de pas (calculés sur chaque client à partir des positions synchronisées) ----
         private Vector2 _lastStepPos;
         private float _stepDistance;
+        private float _walkStepDistance;
         private bool _stepInit;
+        private float _observedSpeed, _winDist, _winTime;
+
+        /// <summary>Court (vu de n'importe quel client) : bruyant, et le cône de vision se resserre.</summary>
+        public bool IsRunningObserved => _observedSpeed > (WalkSpeed + RunSpeed) * 0.5f;
+        public float ObservedSpeed => _observedSpeed;
 
         private void TrackFootsteps()
         {
@@ -647,17 +816,34 @@ namespace Breachline.Player
             _lastStepPos = p;
             if (moved > 3f) { _stepDistance = 0f; return; } // téléportation (début de manche)
             float speed = Time.deltaTime > 0f ? moved / Time.deltaTime : 0f;
+            // Vitesse mesurée sur une fenêtre de 0,25 s : la physique (50 Hz, sans interpolation) avance par à-coups
+            _winDist += moved; _winTime += Time.deltaTime;
+            if (_winTime >= 0.25f) { _observedSpeed = _winDist / _winTime; _winDist = 0f; _winTime = 0f; }
             // Course = bruit ; marche (Maj) = silencieux
-            if (speed > (walkSpeed + runSpeed) * 0.5f * _modifiers.MoveSpeedMultiplier)
+            if (IsRunningObserved)
             {
                 _stepDistance += moved;
-                if (_stepDistance >= 1.7f)
+                if (_stepDistance >= 1.5f)
                 {
                     _stepDistance = 0f;
                     NoiseSystem.Emit(p, TeamId.Value, NoiseKind.Footstep);
+                    if (IsLocalHuman && !Application.isBatchMode) Breachline.Audio.Sfx.PlayAt(Breachline.Audio.SfxId.Footstep, p, 0.35f);
                 }
             }
-            else _stepDistance = 0f;
+            else
+            {
+                _stepDistance = 0f;
+                // Marche : pas feutrés, audibles seulement pour soi (sensation de discrétion)
+                if (IsLocalHuman && _observedSpeed > 0.4f && !Application.isBatchMode)
+                {
+                    _walkStepDistance += moved;
+                    if (_walkStepDistance >= 1.1f)
+                    {
+                        _walkStepDistance = 0f;
+                        Breachline.Audio.Sfx.PlayAt(Breachline.Audio.SfxId.Footstep, p, 0.07f);
+                    }
+                }
+            }
         }
 
         private void LateUpdate()
@@ -667,7 +853,8 @@ namespace Breachline.Player
             if (visionCone != null && Weapon != null)
             {
                 var w = Weapon.CurrentWeapon;
-                visionCone.SetProfile(w.VisionRange, w.VisionAngle);
+                // En courant, on regarde devant soi : le cône se resserre (on court pour se déplacer, pas pour combattre)
+                visionCone.SetProfile(w.VisionRange, w.VisionAngle * (IsRunningObserved ? 0.82f : 1f));
             }
             if (_flashUntil > 0f && Time.time >= _flashUntil)
             {
@@ -677,13 +864,17 @@ namespace Breachline.Player
 
             if (!IsLocalHuman || visionCone == null) return;
 
+            UpdateSpectate();
+            var viewer = Viewer;
+            var cone = viewer != null && viewer.visionCone != null ? viewer.visionCone : visionCone;
+
             for (int i = 0; i < AllPlayers.Count; i++)
             {
                 var other = AllPlayers[i];
                 if (other == null || other == this || other._spriteRenderer == null) continue;
 
                 bool sameTeam = other.TeamId.Value == TeamId.Value;
-                bool visible = sameTeam || visionCone.CanSeePoint(other.transform.position);
+                bool visible = sameTeam || cone.CanSeePoint(other.transform.position);
                 // Ennemi qui sort du champ de vision : on garde sa dernière position connue quelques secondes
                 if (!visible && other._spriteRenderer.enabled && other.IsAlive.Value && IsAlive.Value && !Frozen && !Application.isBatchMode)
                     LastSeenMarker.Spawn(other._spriteRenderer, other.TeamId.Value);

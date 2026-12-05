@@ -1,4 +1,4 @@
-using System.Collections;
+﻿using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -24,6 +24,9 @@ namespace Breachline.Testing
         private readonly StringBuilder _report = new StringBuilder();
         private readonly List<string> _errors = new List<string>();
         private readonly List<string> _warnings = new List<string>();
+        private float _maxRunSpeed, _maxWalkSpeed, _noSpectateTime;
+        private int _maxDashes, _hugFrames, _peekFrames, _overSpeed;
+        private bool _hugShot, _specShot;
         private readonly Dictionary<NetworkPlayerController2D, int> _lastHealth = new Dictionary<NetworkPlayerController2D, int>();
         private readonly Dictionary<NetworkPlayerController2D, bool> _lastAlive = new Dictionary<NetworkPlayerController2D, bool>();
         private readonly HashSet<string> _outOfBoundsReported = new HashSet<string>();
@@ -252,6 +255,33 @@ namespace Breachline.Testing
                 // Repères d'information (bruit entendu, dernière position connue)
                 if (!_noiseShot && NoiseSystem.MarkerCount > 0) { _noiseShot = true; yield return Capture("repere_bruit"); }
                 if (!_lastSeenShot && LastSeenMarker.Active > 0) { _lastSeenShot = true; yield return Capture("derniere_position"); }
+
+                // Rythme lent : vitesses, dashs limités, collé au mur, spectateur
+                foreach (var pl in players)
+                {
+                    if (pl == null || !pl.IsAlive.Value) continue;
+                    _maxDashes = Mathf.Max(_maxDashes, pl.DashesUsedThisRound);
+                    if (pl.IsHugging) _hugFrames++;
+                    if (pl.IsPeeking) _peekFrames++;
+                }
+                if (local != null && local.IsAlive.Value && local.GetComponent<Rigidbody2D>() is Rigidbody2D srb && local.DashCooldown01 < 0.7f && !NetworkPlayerController2D.Frozen)
+                {
+                    float v = local.ObservedSpeed; // déplacement réel lissé (la vélocité brute inclut les impulsions de collision)
+                    if (v < local.RunSpeed * 2f) // hors dash
+                    {
+                        if (local.IsRunningObserved) _maxRunSpeed = Mathf.Max(_maxRunSpeed, v);
+                        else _maxWalkSpeed = Mathf.Max(_maxWalkSpeed, v);
+                        if (v > local.RunSpeed * 1.1f && ++_overSpeed == 1) Log($"Survitesse : {v:0.00} u/s (vel {srb.linearVelocity.magnitude:0.00}, collé {local.IsHugging}, dashs {local.DashesUsedThisRound})");
+                    }
+                }
+                if (!_hugShot && local != null && local.IsAlive.Value && local.IsHugging) { _hugShot = true; yield return Capture("colle_mur"); }
+                if (local != null && !local.IsAlive.Value && mgr != null && mgr.Phase.Value == MatchPhase.PlayingRound && !mgr.RoundEnding.Value)
+                {
+                    bool mateAlive = false;
+                    foreach (var pl in players) if (pl != null && pl != local && pl.IsAlive.Value && pl.TeamId.Value == local.TeamId.Value) mateAlive = true;
+                    if (mateAlive && NetworkPlayerController2D.Spectated == null) _noSpectateTime += Time.unscaledDeltaTime;
+                    if (!_specShot && NetworkPlayerController2D.Spectated != null) { _specShot = true; yield return Capture("spectateur"); }
+                }
 
                 // Viseur : écart immobile vs en mouvement
                 if (local != null && local.IsAlive.Value && local.GetComponent<Rigidbody2D>() is Rigidbody2D lrb)
@@ -531,6 +561,11 @@ namespace Breachline.Testing
             Log($"Saccades (>100 ms hors captures) : {_hitches}");
             if (_hitches > 3) Warn($"{_hitches} saccades de plus de 100 ms pendant la partie");
             if (_killsDuringPause > 0) Warn($"{_killsDuringPause} élimination(s) pendant la pause de fin de manche");
+            Log($"Vitesses max : course {_maxRunSpeed:0.00} u/s, marche {_maxWalkSpeed:0.00} u/s ; dashs max par manche {_maxDashes} ; images collé au mur {_hugFrames}, décalé {_peekFrames} ; sans spectateur {_noSpectateTime:0.0}s");
+            if (_overSpeed > 10) Warn($"Vitesse au-delà de la course ({_overSpeed} images) : ralentissement non appliqué ?");
+            if (_maxDashes > 2) Warn($"{_maxDashes} dashs dans une manche (limite 2)");
+            if (_hugFrames == 0) Warn("Personne ne s'est collé au mur pendant la partie");
+            if (_noSpectateTime > 2f) Warn($"Mort sans suivre de coéquipier vivant pendant {_noSpectateTime:0.0}s");
             Log($"Viseur : écart immobile {_gapStill:0.0}px, en course {_gapMoving:0.0}px");
             if (_gapStill >= 0f && _gapMoving >= 0f && _gapMoving <= _gapStill + 2f)
                 Warn("Le viseur ne s'écarte pas en courant (pénalité de mouvement invisible)");

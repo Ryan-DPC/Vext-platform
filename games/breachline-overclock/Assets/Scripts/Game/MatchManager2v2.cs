@@ -48,7 +48,7 @@ namespace Breachline.Game
 
         // ---- Rythme stratégique ----
         [Header("Manche (rythme lent)")]
-        [SerializeField] private float roundSeconds = 120f;
+        [SerializeField] private float roundLength = 180f;
         [Tooltip("Phase d'achat : on choisit son arme, personne ne bouge")]
         [SerializeField] private float buySeconds = 20f;
         [Tooltip("Cartes Overclock entre les manches (en pause : remplacées par l'économie)")]
@@ -75,7 +75,7 @@ namespace Breachline.Game
         public bool BuyPhaseActive => Phase.Value == MatchPhase.PlayingRound && PrepSecondsLeft.Value > 0 && !RoundEnding.Value;
         public float BuySeconds => buySeconds;
         [Tooltip("Secondes de présence seule sur un site pour le capturer")]
-        [SerializeField] private float captureTime = 20f;
+        [SerializeField] private float captureDuration = 25f;
         [Tooltip("Secondes après la préparation avant que les sites s'ouvrent (phase de placement / reconnaissance)")]
         [SerializeField] private float siteUnlockSeconds = 30f;
         private float _sitesOpenAt;
@@ -126,7 +126,7 @@ namespace Breachline.Game
 
         private float RoundDuration => Breachline.Vext.VextBridge.Config.RoundSeconds > 0f
             ? Breachline.Vext.VextBridge.Config.RoundSeconds
-            : roundSeconds;
+            : roundLength;
         private int _pendingLoser;
         private bool _pendingMatchOver;
 
@@ -269,7 +269,7 @@ namespace Breachline.Game
             if (contested.Value != isContested) contested.Value = isContested;
 
             float v = progress.Value;
-            float step = Time.deltaTime / Mathf.Max(1f, captureTime);
+            float step = Time.deltaTime / Mathf.Max(1f, captureDuration);
             if (isContested) { }
             else if (blue > 0) v += v < 0f ? step * 2f : step;   // neutraliser l'adversaire va deux fois plus vite
             else if (red > 0) v -= v > 0f ? step * 2f : step;

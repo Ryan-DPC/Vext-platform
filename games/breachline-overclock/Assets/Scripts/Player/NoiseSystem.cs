@@ -38,6 +38,8 @@ namespace Breachline.Player
             var local = NetworkPlayerController2D.Local;
             if (local == null || team == local.TeamId.Value || !local.IsAlive.Value) return;
             if ((pos - (Vector2)local.transform.position).magnitude > HearingRadius(kind)) return;
+            // Pas ennemis audibles : on entend quelqu'un courir dans le coin
+            if (kind == NoiseKind.Footstep) Breachline.Audio.Sfx.PlayAt(Breachline.Audio.SfxId.Footstep, pos, 0.5f);
             if (local.CanSee(pos)) return; // déjà visible : pas besoin de repère
             MarkerCount++;
             NoiseMarker.Spawn(pos, kind);

@@ -93,7 +93,7 @@ namespace Breachline.UI
             else if (round != _lastRoundSeen && mgr.Phase.Value == MatchPhase.PlayingRound)
             {
                 _lastRoundSeen = round;
-                ShowBanner($"MANCHE {round}", "Capturez un site (A/B) ou éliminez l'équipe adverse — Maj : marche silencieuse, immobile = tir précis",
+                ShowBanner($"MANCHE {round}", "Capturez un site (A/B) ou éliminez l'équipe adverse — Maj : marche silencieuse · Ctrl : coller au mur · 2 dashs par manche",
                     new Color(0.96f, 0.62f, 0.04f), 2.2f);
                 Breachline.Audio.Sfx.PlayUi(Breachline.Audio.SfxId.RoundStart, 0.7f);
             }

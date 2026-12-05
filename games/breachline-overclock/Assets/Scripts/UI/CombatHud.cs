@@ -18,6 +18,8 @@ namespace Breachline.UI
         private RectTransform _crosshair;
         /// <summary>Écart actuel des branches du viseur (px), pour l'auto-test.</summary>
         public static float CrosshairGap;
+        /// <summary>Texte du bandeau d'info (auto-test).</summary>
+        public static string InfoText = string.Empty;
         private readonly List<Image> _crossParts = new List<Image>();
         private float _hitMarkerUntil;
         private Image _dashFill;
@@ -38,6 +40,7 @@ namespace Breachline.UI
             hud.BuildCrosshair(hudPanel);
             hud.BuildDash(hudPanel);
             hud.BuildFeed(hudPanel);
+            hud.BuildInfo(hudPanel);
             NetworkPlayerController2D.OnKill += hud.OnKill;
             return hud;
         }
@@ -124,6 +127,16 @@ namespace Breachline.UI
             _dashFill = fillRt.gameObject.AddComponent<Image>();
             _dashFill.raycastTarget = false;
             _dashLabel = Label(box, "DashLabel", "DASH", 13, TextAnchor.MiddleCenter, Color.white, Vector2.zero, new Vector2(240, 20));
+        }
+
+        private Text _infoLabel;
+
+        private void BuildInfo(Transform parent)
+        {
+            var box = Rect(parent, "InfoBox", new Vector2(0.5f, 0f), new Vector2(0, 100), new Vector2(520, 24));
+            _infoLabel = Label(box, "InfoLabel", "", 14, TextAnchor.MiddleCenter, Color.white, Vector2.zero, new Vector2(520, 24));
+            var outline = _infoLabel.gameObject.AddComponent<Outline>();
+            outline.effectColor = new Color(0f, 0f, 0f, 0.85f);
         }
 
         private void BuildFeed(Transform parent)
@@ -237,8 +250,24 @@ namespace Breachline.UI
                 _dashFill.rectTransform.sizeDelta = new Vector2(236f * (1f - cd), 16f);
                 bool ready = cd <= 0f;
                 _dashFill.color = ready ? new Color(0.3f, 0.85f, 1f, 0.95f) : new Color(0.35f, 0.42f, 0.55f, 0.95f);
-                _dashLabel.text = ready ? "<b>DASH PRÊT</b> — Espace" : "DASH";
+                int left = local.DashesLeft;
+                if (left <= 0)
+                {
+                    _dashFill.rectTransform.sizeDelta = new Vector2(0f, 16f);
+                    _dashLabel.text = "DASH épuisé pour la manche";
+                }
+                else _dashLabel.text = ready ? $"<b>DASH ×{left}</b> — Espace" : $"DASH ×{left}";
             }
+
+            // Bandeau d'info : collé au mur / spectateur
+            string info = string.Empty;
+            if (local != null && local.IsAlive.Value && local.IsHugging)
+                info = local.IsPeeking ? "<color=#F5C542><b>DÉCALÉ</b></color> — relâchez pour revenir à couvert"
+                                       : "<b>COLLÉ AU MUR</b> — glissez le long, poussez au bout pour décaler";
+            else if (local != null && !local.IsAlive.Value && NetworkPlayerController2D.Spectated != null)
+                info = $"<color=#9AA4B5>SPECTATEUR</color> — <b>{NetworkPlayerController2D.Spectated.PlayerName.Value}</b>   ·   clic : coéquipier suivant";
+            _infoLabel.text = info;
+            InfoText = info;
         }
     }
 }
