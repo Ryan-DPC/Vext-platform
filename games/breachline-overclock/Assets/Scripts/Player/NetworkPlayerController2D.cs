@@ -96,6 +96,67 @@ namespace Breachline.Player
         public readonly NetworkVariable<double> SlowUntil = new NetworkVariable<double>(
             0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
 
+        /// <summary>Action en cours (serveur) : 0 = rien, 1 = pose de la charge, 2 = désamorçage ; progression 0..1.</summary>
+        public readonly NetworkVariable<int> ActionKind = new NetworkVariable<int>(
+            0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        public readonly NetworkVariable<float> ActionProgress = new NetworkVariable<float>(
+            0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        /// <summary>Touche d'action maintenue (connu du serveur).</summary>
+        public bool InteractHeld { get; private set; }
+        private bool _interactSent;
+
+        /// <summary>Progression exacte (serveur) ; la variable réseau n'est mise à jour que par pas de 1 %.</summary>
+        public float ActionProgressServer { get; private set; }
+
+        public void SetActionServer(int kind, float progress)
+        {
+            if (!IsServer) return;
+            ActionProgressServer = kind == 0 ? 0f : Mathf.Max(0f, progress);
+            if (ActionKind.Value != kind) ActionKind.Value = kind;
+            if (progress <= 0f) { if (ActionProgress.Value != 0f) ActionProgress.Value = 0f; }
+            else if (Mathf.Abs(ActionProgress.Value - progress) >= 0.01f) ActionProgress.Value = progress;
+        }
+
+        /// <summary>Maintenir / relâcher la touche d'action (G) : poser ou désamorcer.</summary>
+        public void SetInteract(bool held)
+        {
+            if (IsServer) { InteractHeld = held; return; }
+            if (held == _interactSent) return;
+            _interactSent = held;
+            SetInteractServerRpc(held);
+        }
+
+        [ServerRpc]
+        private void SetInteractServerRpc(bool held) => InteractHeld = held;
+
+        // ---- Pings d'équipe ----
+        private float _nextPingTime;
+        public static int PingsSent;
+
+        public void RequestPing(int kind, Vector2 pos)
+        {
+            if (IsServer) PingServer(kind, pos);
+            else PingServerRpc(kind, pos);
+        }
+
+        [ServerRpc]
+        private void PingServerRpc(int kind, Vector2 pos) => PingServer(kind, pos);
+
+        public void PingServer(int kind, Vector2 pos)
+        {
+            if (!IsServer || Time.time < _nextPingTime) return;
+            _nextPingTime = Time.time + 0.5f;
+            PingsSent++;
+            PingClientRpc(Mathf.Clamp(kind, 0, Breachline.UI.PingSystem.KindCount - 1), pos, TeamId.Value);
+        }
+
+        [ClientRpc]
+        private void PingClientRpc(int kind, Vector2 pos, int team)
+        {
+            if (Local == null || Local.TeamId.Value != team) return; // seulement pour l'équipe
+            Breachline.UI.PingSystem.Show(kind, pos, PlayerName.Value.ToString());
+        }
+
         private double NetNow => NetworkManager != null ? NetworkManager.ServerTime.Time : 0d;
         public bool IsSpotted => NetNow < SpottedUntil.Value;
         public bool IsBlind => NetNow < BlindUntil.Value;
@@ -334,6 +395,8 @@ namespace Breachline.Player
             DashesUsedThisRound = 0;
             _hugging = false;
             _botSmokeRound = _botFlashRound = _botSensorRound = -1;
+            if (this == Local) DeathRecap = string.Empty;
+            InteractHeld = false; _interactSent = false;
             Breachline.Combat.UtilityFx.ClearAll();
             transform.position = spawnPos;
             if (_rb != null) _rb.linearVelocity = Vector2.zero;
@@ -357,6 +420,10 @@ namespace Breachline.Player
                 Weapon?.OnDeathServer();
                 string killerName = "?";
                 int killerTeam = -1;
+                string killerWeapon = "";
+                int killerHp = 0;
+                float killDist = 0f;
+                int lesson = 0;
                 // attackerClientId = NetworkObjectId du tireur (bots serveur compris)
                 if (NetworkManager != null && NetworkManager.SpawnManager.SpawnedObjects.TryGetValue(attackerClientId, out var killerObj))
                 {
@@ -366,10 +433,19 @@ namespace Breachline.Player
                         killerName = killer.PlayerName.Value.ToString();
                         killerTeam = killer.TeamId.Value;
                         if (killerTeam != TeamId.Value) killer.Weapon?.AddCreditsServer(KillReward);
+                        killerWeapon = killer.Weapon != null ? killer.Weapon.CurrentWeapon.Name : "";
+                        killerHp = killer.Health.Value;
+                        killDist = ((Vector2)(killer.transform.position - transform.position)).magnitude;
+                        // Leçon de la mort (punition lisible) : pourquoi on a perdu le duel
+                        if (IsBlind) lesson = 1;                                   // aveuglé
+                        else if (IsSpotted) lesson = 2;                             // repéré par leur équipe
+                        else if (IsRunningObserved) lesson = 3;                     // pris en pleine course
+                        else if (killer.ObservedSpeed < 0.3f) lesson = 4;           // il tenait l'angle
+                        else if (killer.Health.Value >= killer.MaxHealth * 0.8f) lesson = 5; // il a gagné le duel facilement
                     }
                 }
                 Debug.Log($"[Match] {killerName} élimine {PlayerName.Value}");
-                KilledClientRpc(killerName, killerTeam);
+                KilledClientRpc(killerName, killerTeam, killerWeapon, killerHp, killDist, lesson);
             }
         }
 
@@ -377,10 +453,30 @@ namespace Breachline.Player
         public static event System.Action<string, int, string, int> OnKill;
 
         [ClientRpc]
-        private void KilledClientRpc(FixedString64Bytes killerName, int killerTeam)
+        private void KilledClientRpc(FixedString64Bytes killerName, int killerTeam, FixedString64Bytes weapon, int killerHp, float distance, int lesson)
         {
             OnKill?.Invoke(killerName.ToString(), killerTeam, PlayerName.Value.ToString(), TeamId.Value);
+            if (this == Local)
+            {
+                string why = lesson switch
+                {
+                    1 => "vous étiez aveuglé",
+                    2 => "vous aviez été repéré par leur équipe",
+                    3 => "vous couriez à découvert",
+                    4 => "il tenait l'angle, immobile",
+                    5 => "il a gagné le duel sans être inquiété",
+                    _ => ""
+                };
+                string w = weapon.Length > 0 ? $" ({weapon})" : "";
+                DeathRecap = $"<color=#FF6A5A><b>ÉLIMINÉ</b></color> par <b>{killerName}</b>{w} à {distance:0} m — il lui restait {killerHp} PV" +
+                             (why.Length > 0 ? $"\n<color=#F5C542>{why}</color>" : "");
+                DeathRecapCount++;
+            }
         }
+
+        /// <summary>Récapitulatif de la dernière mort du joueur local (affiché en spectateur).</summary>
+        public static string DeathRecap = string.Empty;
+        public static int DeathRecapCount;
 
         /// <summary>Recharge du dash restante, de 1 (vient d'être utilisé) à 0 (prêt). Joueur local uniquement.</summary>
         public float DashCooldown01
@@ -412,6 +508,7 @@ namespace Breachline.Player
         private Vector2 _botObjective;
         private int _botObjectiveRound = -1;
         private string _botObjectiveName = "-";
+        public string BotObjectiveName => _botObjectiveName;
         private float _botAvoidSign = 1f;
         private float _botNextScan;
         private float _botScanAngle;
@@ -477,20 +574,47 @@ namespace Breachline.Player
         /// <summary>Vrai quand le bot veut tirer (lu par NetworkWeapon2D).</summary>
         public bool BotWantsFire { get; private set; }
 
+        /// <summary>Auto-test : impose le site visé par le pilote automatique pour la manche en cours.</summary>
+        internal void TestForceSite(Breachline.Game.ControlZone zone)
+        {
+            BotPickObjective();
+            _botSite = zone;
+            _botExecuteAt = 0f;
+        }
+
         private void BotPickObjective()
         {
             var mgr = Breachline.Game.MatchManager2v2.Instance;
             int round = mgr != null ? mgr.CurrentRound.Value : 0;
             if (round == _botObjectiveRound) return;
             _botObjectiveRound = round;
-            var zones = Breachline.Game.ControlZone.All;
-            _botSite = zones.Count > 0 ? zones[Random.Range(0, zones.Count)] : null;
+            var zones = new System.Collections.Generic.List<Breachline.Game.ControlZone>(Breachline.Game.ControlZone.All);
+            zones.Sort((a, b) => string.CompareOrdinal(a.Label, b.Label));
+            bool attacker = mgr == null || mgr.IsAttacker(TeamId.Value);
+            if (zones.Count == 0) _botSite = null;
+            else if (attacker)
+            {
+                // Attaque groupée : toute l'équipe vise le même site (varie selon la manche)
+                int pick = Mathf.Abs(round * 7919 + 13) % 977 % zones.Count;
+                _botSite = zones[pick];
+            }
+            else
+            {
+                // Défense répartie sur les deux sites
+                _botSite = zones[(int)(NetworkObjectId % (ulong)zones.Count)];
+            }
             _botSiteOffset = Random.insideUnitCircle * 0.5f;
             _botStagingOffset = new Vector2(Random.Range(-2.5f, 2.5f), Random.Range(-4.5f, 4.5f)); // on s'étale en équipe
+            _botDefendOffset = Random.insideUnitCircle * 2.2f;
+            _botPostPlantOffset = Random.insideUnitCircle.normalized * Random.Range(3f, 5f);
+            _botExecuteAt = -1f;
         }
 
         private Breachline.Game.ControlZone _botSite;
-        private Vector2 _botSiteOffset, _botStagingOffset;
+        private Vector2 _botSiteOffset, _botStagingOffset, _botDefendOffset, _botPostPlantOffset;
+        private bool _botInteract;
+        private float _botNextPing;
+        private static readonly float[] TeamNextPing = new float[2];
         private float _botExecuteAt = -1f;
         private bool _botSneak;
 
@@ -501,10 +625,42 @@ namespace Breachline.Player
         private void BotUpdateObjective(Vector2 pos)
         {
             var mgr = Breachline.Game.MatchManager2v2.Instance;
+            _botInteract = false;
+            _botSneak = false;
             if (_botSite == null) { _botObjective = Vector2.zero; _botObjectiveName = "centre"; return; }
+            bool attacker = mgr == null || mgr.IsAttacker(TeamId.Value);
             float home = TeamId.Value == 0 ? -1f : 1f;
             Vector2 site = _botSite.transform.position;
-            _botSneak = false;
+
+            // Charge posée : les attaquants la gardent, les défenseurs vont la désamorcer
+            if (mgr != null && mgr.Bomb.Value == Breachline.Game.MatchManager2v2.BombPhase.Planted)
+            {
+                Vector2 bomb = mgr.BombPos.Value;
+                if (attacker)
+                {
+                    _botObjective = bomb + _botPostPlantOffset;
+                    _botObjectiveName = "garde la charge";
+                }
+                else
+                {
+                    _botObjective = bomb;
+                    _botObjectiveName = "désamorçage";
+                    _botSneak = true;
+                    if ((pos - bomb).magnitude < Breachline.Game.MatchManager2v2.DefuseRadius * 0.8f) _botInteract = true;
+                }
+                return;
+            }
+
+            if (!attacker)
+            {
+                // Défense : on s'installe sur son site dès le départ
+                _botObjective = site + _botDefendOffset;
+                _botObjectiveName = $"défense {_botSite.Label}";
+                _botSneak = (pos - site).magnitude < 8f;
+                return;
+            }
+
+            // Attaque : attente de son côté tant que la pose est impossible, puis exécution groupée et pose
             Vector2 staging = new Vector2(home * 13f, site.y * 0.55f) + _botStagingOffset;
             if (mgr != null && !mgr.SitesOpen)
             {
@@ -513,26 +669,17 @@ namespace Breachline.Player
                 _botObjectiveName = $"attente {_botSite.Label}";
                 return;
             }
-            // Défense prioritaire : un site penche vers l'adversaire et on n'y est pas
-            float enemySign = TeamId.Value == 0 ? -1f : 1f;
-            foreach (var z in Breachline.Game.ControlZone.All)
-            {
-                if (z.Contains(pos) || z.Progress * enemySign < 0.1f) continue;
-                _botObjective = (Vector2)z.transform.position + _botSiteOffset;
-                _botObjectiveName = $"défense {z.Label}";
-                return;
-            }
-            // Timing d'exécution variable : on ne fonce pas tous à l'ouverture
-            if (_botExecuteAt < 0f) _botExecuteAt = Time.time + Random.Range(3f, 14f);
+            if (_botExecuteAt < 0f) _botExecuteAt = Time.time + Random.Range(1f, 4f);
             if (Time.time < _botExecuteAt)
             {
                 _botObjective = staging;
                 _botObjectiveName = $"timing {_botSite.Label}";
                 return;
             }
-            _botSneak = true;
-            _botObjective = site + _botSiteOffset * _botSite.Radius;
-            _botObjectiveName = _botSite.Label;
+            _botSneak = (pos - site).magnitude < 7f; // on court jusqu'aux abords du site, puis on marche
+            _botObjective = site + _botSiteOffset * _botSite.Radius * 0.5f;
+            _botObjectiveName = $"pose {_botSite.Label}";
+            if (_botSite.Contains(pos)) _botInteract = true;
         }
 
         /// <summary>Direction vers la cible en contournant les obstacles proches (essais à ±30°, ±60°…).</summary>
@@ -613,6 +760,14 @@ namespace Breachline.Player
             }
             else if (target != null)
             {
+                // Ennemi vu : on le signale à l'équipe (limité pour ne pas inonder)
+                int tIdx = Mathf.Clamp(TeamId.Value, 0, 1);
+                if (IsServer && Time.time >= _botNextPing && Time.time >= TeamNextPing[tIdx])
+                {
+                    _botNextPing = Time.time + 8f;
+                    TeamNextPing[tIdx] = Time.time + 2.5f;
+                    PingServer(0, target.transform.position);
+                }
                 // Combat : on s'arrête pour tirer juste ; petit pas de côté de temps en temps
                 Vector2 to = (Vector2)target.transform.position - pos;
                 aim = to;
@@ -640,13 +795,13 @@ namespace Breachline.Player
                 }
                 if (_dashCooldownTimer <= 0f && _dashesLeft > 0 && dist < 5f && Random.value < 0.25f * Time.deltaTime) StartDash(new Vector2(-to.y, to.x));
             }
-            else if (spotted != null)
+            else if (spotted != null && !_botInteract)
             {
                 // Repéré par un coéquipier : on se tourne vers lui et on approche en silence
                 aim = (Vector2)spotted.transform.position - pos;
                 if (aim.magnitude > 6f) { move = BotSteer(aim); _walking = true; }
             }
-            else if (NoiseSystem.TryGetRecentEnemyNoise(TeamId.Value, pos, 3f, out Vector2 heard))
+            else if (!_botInteract && NoiseSystem.TryGetRecentEnemyNoise(TeamId.Value, pos, 3f, out Vector2 heard))
             {
                 // Bruit ennemi : on se tourne et on avance prudemment (en marchant)
                 aim = heard - pos;
@@ -663,7 +818,12 @@ namespace Breachline.Player
                     float enemySide = TeamId.Value == 0 ? 1f : -1f;
                     bw.RequestThrow(Breachline.Combat.UtilityKind.Smoke, (Vector2)_botSite.transform.position + new Vector2(enemySide * 3.5f, 0f));
                 }
-                if (dist > 1.2f)
+                if (_botInteract)
+                {
+                    // Pose / désamorçage : immobile, on surveille les alentours
+                    aim = Quaternion.Euler(0f, 0f, Time.time * 40f) * Vector2.up;
+                }
+                else if (dist > 1.2f)
                 {
                     move = BotSteer(toObj);
                     // Course seulement pour se replacer de son côté ; approche des sites en silence
@@ -675,11 +835,21 @@ namespace Breachline.Player
                     // Tient la position : collé au mur s'il y en a un, balaye du regard (en attente : surtout vers le centre)
                     _botHug = true;
                     // Capteur posé devant soi pour couvrir l'angle tenu
+                    // Capteur : jeté vers le côté adverse, sur le passage probable des ennemis
+                    // Attaque : sur le site visé (révèle les défenseurs) ; défense : sur l'accès adverse à son site
                     var mmS = Breachline.Game.MatchManager2v2.Instance;
-                    if (bw != null && bw.HasUtility(Breachline.Combat.UtilityKind.Sensor) && _botSensorRound != roundNow && mmS != null && mmS.SitesOpen && Random.value < 0.5f * Time.deltaTime)
+                    if (bw != null && _botSite != null && mmS != null && mmS.PrepSecondsLeft.Value == 0 && bw.HasUtility(Breachline.Combat.UtilityKind.Sensor) && _botSensorRound != roundNow)
                     {
-                        _botSensorRound = roundNow;
-                        bw.RequestThrow(Breachline.Combat.UtilityKind.Sensor, pos + (Vector2)transform.up * 5f);
+                        float enemySideS = TeamId.Value == 0 ? 1f : -1f;
+                        Vector2 siteS = _botSite.transform.position;
+                        bool atkS = mmS.IsAttacker(TeamId.Value);
+                        Vector2 toward = atkS ? siteS : siteS + new Vector2(enemySideS * 5f, 0f);
+                        float dS = (toward - pos).magnitude;
+                        if (dS < 11f && dS > 3f && Random.value < 1.2f * Time.deltaTime)
+                        {
+                            _botSensorRound = roundNow;
+                            bw.RequestThrow(Breachline.Combat.UtilityKind.Sensor, toward);
+                        }
                     }
                     if (Time.time >= _botNextScan)
                     {
@@ -696,6 +866,7 @@ namespace Breachline.Player
                 }
             }
             _moveInput = move.sqrMagnitude > 0.0001f ? move.normalized : Vector2.zero;
+            SetInteract(_botInteract && target == null && !Frozen);
 
             // Bloqué contre un mur : on change de côté de contournement
             if (_rb != null && _moveInput.sqrMagnitude > 0.01f && _rb.linearVelocity.sqrMagnitude < 0.2f)
@@ -740,6 +911,10 @@ namespace Breachline.Player
             _moveInput = new Vector2(x, y).normalized;
             _walking = kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed;
             _hugRequested = kb.leftCtrlKey.isPressed || kb.cKey.isPressed;
+            // G maintenu : poser / désamorcer la charge (immobile)
+            bool wantAct = kb.gKey.isPressed && !Frozen;
+            SetInteract(wantAct);
+            if (wantAct && ActionKind.Value != 0) _moveInput = Vector2.zero;
 
             if (_dashCooldownTimer > 0f) _dashCooldownTimer -= Time.deltaTime;
             if (_dashTimer > 0f) _dashTimer -= Time.deltaTime;

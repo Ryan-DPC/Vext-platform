@@ -27,8 +27,14 @@ namespace Breachline.Testing
         private readonly List<string> _warnings = new List<string>();
         private float _maxRunSpeed, _maxWalkSpeed, _noSpectateTime;
         private int _maxDashes, _hugFrames, _peekFrames, _overSpeed;
+        private bool _recapShot, _plantedShot, _halfShot, _pingTested, _pingShot;
+        private int _lastAttackTeam = -1;
+        private bool _plantForced;
+        private int _plantAttempts, _plantAttemptRound = -1;
+        private float _plantDiagUntil, _plantDiagNext;
         private bool _hugShot, _specShot, _smokeShot, _flashShot, _sensorShot, _spotShot;
-        private int _utilBuys, _secondaryBuys, _revives;
+        private int _utilBuys, _secondaryBuys, _revives, _deathsLocal;
+        private bool _wasLocalAlive = true;
         private readonly Dictionary<NetworkPlayerController2D, bool> _aliveState = new Dictionary<NetworkPlayerController2D, bool>();
         private int _aliveRound = -1;
         private readonly Dictionary<NetworkPlayerController2D, int> _lastHealth = new Dictionary<NetworkPlayerController2D, int>();
@@ -252,9 +258,56 @@ namespace Breachline.Testing
                             Warn("Le joueur bouge pendant la préparation (gel inactif ?)");
                         yield return Capture("preparation");
                     }
-                    float capMax = Mathf.Max(Mathf.Abs(mgr.CaptureA.Value), Mathf.Abs(mgr.CaptureB.Value));
-                    if (!_siteShot && capMax >= 0.5f) { _siteShot = true; yield return Capture("site_capture"); }
-                    if (!_contestShot && (mgr.ContestedA.Value || mgr.ContestedB.Value)) { _contestShot = true; yield return Capture("site_conteste"); }
+                    // Charge : pose, charge posée, désamorçage
+                    int actKind = 0;
+                    foreach (var pa in players) if (pa != null && pa.IsAlive.Value && pa.ActionKind.Value != 0) { actKind = pa.ActionKind.Value; break; }
+                    if (!_siteShot && actKind == 1) { _siteShot = true; yield return Capture("pose_charge"); }
+                    if (!_plantedShot && mgr.Bomb.Value == MatchManager2v2.BombPhase.Planted) { _plantedShot = true; Log($"Charge posée sur {mgr.BombSite.Value} (attaque : équipe {mgr.AttackingTeam.Value})"); yield return new WaitForSecondsRealtime(0.4f); yield return Capture("charge_posee"); }
+                    if (!_contestShot && actKind == 2) { _contestShot = true; yield return Capture("desamorcage"); }
+                    if (_lastAttackTeam >= 0 && _lastAttackTeam != mgr.AttackingTeam.Value && !_halfShot) { _halfShot = true; Log($"Mi-temps : l'équipe {mgr.AttackingTeam.Value} passe en attaque (manche {mgr.CurrentRound.Value})"); yield return Capture("mi_temps"); }
+                    _lastAttackTeam = mgr.AttackingTeam.Value;
+                    // Pose vérifiée : si aucune charge n'a été posée naturellement, le joueur de test (attaquant) est placé sur un site
+                    if (_plantAttempts < 3 && _plantAttemptRound != mgr.CurrentRound.Value && _rounds.Count >= 1 && MatchManager2v2.Plants == 0 && mgr.SitesOpen && mgr.PrepSecondsLeft.Value == 0
+                        && mgr.Bomb.Value == MatchManager2v2.BombPhase.None && !mgr.RoundEnding.Value && local != null && local.IsServer && local.IsAlive.Value && mgr.IsAttacker(local.TeamId.Value))
+                    {
+                        // Point d'un site qu'aucun ennemi vivant ne voit (et pas trop proche d'eux)
+                        ControlZone bestZ = null; int bestN = 1; Vector2 bestP = Vector2.zero;
+                        foreach (var z in ControlZone.All)
+                        {
+                            if (z == null || bestZ != null) continue;
+                            for (int k = 0; k < 16 && bestZ == null; k++)
+                            {
+                                Vector2 cand = (Vector2)z.transform.position + Random.insideUnitCircle * z.Radius * 0.8f;
+                                if (!z.Contains(cand) || Physics2D.OverlapCircle(cand, 0.5f, 1 << 8) != null) continue;
+                                bool seen = false;
+                                foreach (var pe in players)
+                                    if (pe != null && pe.IsAlive.Value && pe.TeamId.Value != local.TeamId.Value
+                                        && (((Vector2)pe.transform.position - cand).magnitude < 3f || pe.CanSee(cand))) { seen = true; break; }
+                                if (!seen) { bestZ = z; bestN = 0; bestP = cand; }
+                            }
+                        }                        if (bestZ != null && bestN == 0)
+                        {
+                            _plantForced = true; _plantAttempts++; _plantAttemptRound = mgr.CurrentRound.Value;
+                            local.TestForceSite(bestZ);
+                            var prb = local.GetComponent<Rigidbody2D>();
+                            Vector2 to = bestP;
+                            if (prb != null) { prb.position = to; prb.linearVelocity = Vector2.zero; }
+                            local.transform.position = to;
+                            Log($"Test : joueur placé sur le site {bestZ.Label} pour vérifier la pose ({bestN} défenseur(s) proche(s))");
+                            _plantDiagUntil = Time.unscaledTime + 10f; _plantDiagNext = 0f;
+                        }
+                    }
+                    if (local != null && Time.unscaledTime < _plantDiagUntil && Time.unscaledTime >= _plantDiagNext)
+                    {
+                        _plantDiagNext = Time.unscaledTime + 1f;
+                        Vector2 lpd = local.transform.position;
+                        var sz = MatchManager2v2.SiteAt(lpd);
+                        Log($"  pose ? vivant {local.IsAlive.Value}, site {(sz != null ? sz.Label : "-")}, G {local.InteractHeld}, action {local.ActionKind.Value} {local.ActionProgress.Value:0.00}, vitesse {local.ObservedSpeed:0.00}, tir {local.BotWantsFire}, collé {local.IsHugging}, objectif {local.BotObjectiveName}");
+                    }
+                    // Ping du joueur de test (chemin humain : RequestPing → serveur → équipe)
+                    if (!_pingTested && local != null && local.IsAlive.Value && mgr.PrepSecondsLeft.Value == 0 && !NetworkPlayerController2D.Frozen)
+                    { _pingTested = true; local.RequestPing(3, (Vector2)(local.transform.position + local.transform.up * 3f)); }
+                    if (!_pingShot && PingMarker.Active > 0) { _pingShot = true; yield return Capture("ping"); }
                 }
                 // Repères d'information (bruit entendu, dernière position connue)
                 if (!_noiseShot && NoiseSystem.MarkerCount > 0) { _noiseShot = true; yield return Capture("repere_bruit"); }
@@ -275,10 +328,11 @@ namespace Breachline.Testing
                     {
                         if (local.IsRunningObserved) _maxRunSpeed = Mathf.Max(_maxRunSpeed, v);
                         else _maxWalkSpeed = Mathf.Max(_maxWalkSpeed, v);
-                        if (v > local.RunSpeed * 1.1f && ++_overSpeed == 1) Log($"Survitesse : {v:0.00} u/s (vel {srb.linearVelocity.magnitude:0.00}, collé {local.IsHugging}, dashs {local.DashesUsedThisRound})");
+                        if (v > local.RunSpeed * 1.1f && srb.linearVelocity.magnitude > local.RunSpeed * 1.1f && ++_overSpeed == 1) Log($"Survitesse : {v:0.00} u/s (vel {srb.linearVelocity.magnitude:0.00}, collé {local.IsHugging}, dashs {local.DashesUsedThisRound})");
                     }
                 }
                 if (!_hugShot && local != null && local.IsAlive.Value && local.IsHugging) { _hugShot = true; yield return Capture("colle_mur"); }
+                if (!_recapShot && local != null && !local.IsAlive.Value && NetworkPlayerController2D.DeathRecap.Length > 0) { _recapShot = true; Log("Récap de mort : " + NetworkPlayerController2D.DeathRecap.Replace("\n", " / ")); yield return Capture("recap_mort"); }
                 // Utilitaires et repérage d'équipe
                 if (!_smokeShot && local != null && SmokeField.ActiveCount > 0 && SmokeField.NearestEdge(NetworkPlayerController2D.Viewer != null ? (Vector2)NetworkPlayerController2D.Viewer.transform.position : Vector2.zero) < 7f)
                 { _smokeShot = true; yield return new WaitForSecondsRealtime(0.6f); yield return Capture("fumigene"); }
@@ -290,6 +344,7 @@ namespace Breachline.Testing
                         if (pl != null && pl.IsAlive.Value && pl.TeamId.Value != local.TeamId.Value && pl.IsSpotted && !local.CanSee(pl.transform.position)) { _spotShot = true; break; }
                     if (_spotShot) yield return Capture("repere_equipe");
                 }
+                if (local != null) { if (_wasLocalAlive && !local.IsAlive.Value) _deathsLocal++; _wasLocalAlive = local.IsAlive.Value; }
                 // Une seule vie par manche : personne ne revient en cours de manche
                 if (mgr != null)
                 {
@@ -600,7 +655,8 @@ namespace Breachline.Testing
                 if (p.IsAlive.Value) CheckVision(p, "début de manche");
             }
             Log($"Manche {mgr.CurrentRound.Value} — bots armés {armed}/{ai} : {names.ToString().TrimEnd(',', ' ')}");
-            if (mgr.CurrentRound.Value >= 2 && ai > 0 && armed == 0) Warn($"Aucun bot n'a acheté d'arme à la manche {mgr.CurrentRound.Value}");
+            bool pistolRound = mgr.CurrentRound.Value == mgr.HalfRounds + 1; // or remis à zéro après la mi-temps
+            if (mgr.CurrentRound.Value >= 2 && !pistolRound && ai > 0 && armed == 0) Warn($"Aucun bot n'a acheté d'arme à la manche {mgr.CurrentRound.Value}");
         }
 
         private void ReportPacing()
@@ -621,6 +677,15 @@ namespace Breachline.Testing
             Log($"Utilitaires : {UtilityCatalog.Thrown} lancé(s) — fumigènes {UtilityCatalog.SmokesPopped}, flashs {UtilityCatalog.FlashesPopped} ({UtilityCatalog.PlayersBlinded} aveuglé(s)), capteurs {UtilityCatalog.SensorsPlaced} ({UtilityCatalog.SensorReveals} révélation(s)) ; achats test : {_utilBuys} utilitaire(s), {_secondaryBuys} secondaire(s)");
             Log($"Repérage : {NetworkPlayerController2D.SpotEvents} ennemi(s) repéré(s), dont {NetworkPlayerController2D.CoverSpots} depuis un mur ; ralentis après impact : {NetworkPlayerController2D.HitSlows} ; retours en vie en cours de manche : {_revives}");
             if (UtilityCatalog.Thrown == 0) Warn("Aucun utilitaire lancé pendant la partie");
+            Log($"Charge : {MatchManager2v2.Plants} posée(s), {MatchManager2v2.Defuses} désamorcée(s), {MatchManager2v2.Explosions} explosion(s) ; mi-temps {MatchManager2v2.Halftimes} ; pings envoyés {NetworkPlayerController2D.PingsSent}, affichés {PingSystem.Shown}");
+            var mgrH = MatchManager2v2.Instance;
+            if (mgrH != null && _rounds.Count > mgrH.HalfRounds && MatchManager2v2.Halftimes == 0) Warn($"Aucun changement de camp après {_rounds.Count} manches (mi-temps prévue après {mgrH.HalfRounds})");
+            if (MatchManager2v2.Plants == 0 && (_plantForced || _rounds.Count >= 3)) Warn("Aucune charge posée en " + _rounds.Count + " manches" + (_plantForced ? " (même avec le joueur de test sur un site)" : ""));
+            else if (_plantForced) Log("Pose de la charge vérifiée via le joueur de test");
+            if (NetworkPlayerController2D.PingsSent == 0) Warn("Aucun ping envoyé");
+            else if (PingSystem.Shown == 0) Warn("Pings envoyés mais jamais affichés");
+            if (UtilityCatalog.SensorsPlaced > 0 && UtilityCatalog.SensorReveals == 0) Warn($"{UtilityCatalog.SensorsPlaced} capteur(s) posé(s) sans jamais révéler d'ennemi");
+            if (_recapShot == false && _deathsLocal > 0) Warn("Joueur mort sans récapitulatif de mort");
             if (_utilBuys == 0) Warn("Aucun utilitaire acheté par le joueur de test");
             if (NetworkPlayerController2D.SpotEvents == 0) Warn("Aucun ennemi repéré par l'équipe (mur tenu / capteur)");
             if (Breachline.Combat.NetworkProjectile2D.PelletsHit > 0 && NetworkPlayerController2D.HitSlows == 0) Warn("Impacts sans ralentissement");

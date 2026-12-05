@@ -85,11 +85,13 @@ namespace Breachline.UI
                 bool iWon = myTeam == (blueWon ? 0 : 1);
                 string title = myTeam < 0 ? $"MANCHE POUR L'ÉQUIPE {(blueWon ? "BLEUE" : "ROUGE")}" : iWon ? "MANCHE REMPORTÉE" : "MANCHE PERDUE";
                 Color col = myTeam < 0 ? Color.white : iWon ? new Color(0.45f, 0.95f, 0.6f) : new Color(1f, 0.42f, 0.42f);
-                string how = mgr.LastRoundEnd.Value == MatchManager2v2.RoundEndReason.Capture
-                    ? $"Site {mgr.LastCapturedSite.Value} capturé   ·   "
-                    : mgr.LastRoundEnd.Value == MatchManager2v2.RoundEndReason.Timeout
-                        ? "Temps écoulé — avantage aux sites puis aux PV   ·   "
-                        : "Équipe adverse éliminée   ·   ";
+                string how = mgr.LastRoundEnd.Value switch
+                {
+                    MatchManager2v2.RoundEndReason.BombExploded => $"Charge explosée sur le site {mgr.BombSite.Value}   ·   ",
+                    MatchManager2v2.RoundEndReason.BombDefused => "Charge désamorcée   ·   ",
+                    MatchManager2v2.RoundEndReason.Timeout => "Temps écoulé — la défense tient   ·   ",
+                    _ => "Équipe adverse éliminée   ·   "
+                };
                 string sub = $"{how}BLEU {s0} — {s1} ROUGE";
                 ShowBanner(title, sub, col, 2.4f);
                 Breachline.Audio.Sfx.PlayUi(myTeam < 0 || iWon ? Breachline.Audio.SfxId.RoundWin : Breachline.Audio.SfxId.RoundLose, 0.8f);
@@ -97,8 +99,17 @@ namespace Breachline.UI
             else if (round != _lastRoundSeen && mgr.Phase.Value == MatchPhase.PlayingRound)
             {
                 _lastRoundSeen = round;
-                ShowBanner($"MANCHE {round}", "Capturez un site (A/B) ou éliminez l'équipe adverse — Maj : marche silencieuse · Ctrl : coller au mur · 2 dashs par manche",
-                    new Color(0.96f, 0.62f, 0.04f), 2.2f);
+                bool swapped = _lastAttackSeen >= 0 && _lastAttackSeen != mgr.AttackingTeam.Value;
+                _lastAttackSeen = mgr.AttackingTeam.Value;
+                bool atk = localPlayer != null && mgr.IsAttacker(localPlayer.TeamId.Value);
+                string role = localPlayer == null ? "" : atk
+                    ? "ATTAQUE — posez la charge sur A ou B (G maintenu) — "
+                    : "DÉFENSE — empêchez la pose, désamorcez la charge (G) — ";
+                if (swapped)
+                    ShowBanner("MI-TEMPS — CHANGEMENT DE CAMP", $"{role}or remis à zéro · V : ping d'équipe", new Color(0.55f, 0.8f, 1f), 3.2f);
+                else
+                    ShowBanner($"MANCHE {round}", $"{role}Maj : marche · Ctrl : coller au mur · V : ping",
+                        new Color(0.96f, 0.62f, 0.04f), 2.4f);
                 Breachline.Audio.Sfx.PlayUi(Breachline.Audio.SfxId.RoundStart, 0.7f);
             }
 
@@ -106,6 +117,7 @@ namespace Breachline.UI
             float a = t < 0.15f ? t / 0.15f : t > _bannerDuration - 0.4f ? Mathf.Clamp01((_bannerDuration - t) / 0.4f) : 1f;
             _bannerGroup.alpha = t > _bannerDuration ? 0f : a;
         }
+        private int _lastAttackSeen = -1;
         private bool _botPickedThisDraft;
         private float _nextSocialRefresh = 20f;
 
@@ -244,7 +256,7 @@ namespace Breachline.UI
                 ? $"   <color=#{(secs <= 10 ? "FF5A4F" : "C9D1DE")}>{secs / 60}:{secs % 60:00}</color>"
                 : string.Empty;
             _scoreText.text = $"<color=#5AA9FF>BLEU {mgr.Team0Score.Value}</color>   —   MANCHE {mgr.CurrentRound.Value}{clock}   —   <color=#FF6B6B>{mgr.Team1Score.Value} ROUGE</color>";
-            _phaseText.text = mgr.Phase.Value == MatchPhase.PlayingRound ? RoundStatus(mgr) : PhaseLabel(mgr.Phase.Value);
+            _phaseText.text = mgr.Phase.Value == MatchPhase.PlayingRound ? RoundStatus(mgr, NetworkPlayerController2D.Local) : PhaseLabel(mgr.Phase.Value);
 
             string presenceKey = $"{mgr.Phase.Value}:{mgr.CurrentRound.Value}:{mgr.Team0Score.Value}-{mgr.Team1Score.Value}";
             if (presenceKey != _lastPresenceKey)
@@ -339,21 +351,21 @@ namespace Breachline.UI
         }
 
         /// <summary>Pendant la manche : compte à rebours de préparation, puis état des sites.</summary>
-        private static string RoundStatus(MatchManager2v2 mgr)
+        private static string RoundStatus(MatchManager2v2 mgr, NetworkPlayerController2D local)
         {
+            bool atk = local != null && mgr.IsAttacker(local.TeamId.Value);
+            string role = local == null ? "" : atk ? "<color=#FF9A4F>ATTAQUE</color>   ·   " : "<color=#5AA9FF>DÉFENSE</color>   ·   ";
+            if (mgr.Bomb.Value == MatchManager2v2.BombPhase.Planted)
+            {
+                int bl = mgr.BombSecondsLeft.Value;
+                string goal = atk ? "protégez-la" : "désamorcez-la (G maintenu, 7 s)";
+                return $"{role}<color=#FF5A4F><b>CHARGE POSÉE sur {mgr.BombSite.Value} — {bl}s</b></color>   ·   {goal}";
+            }
             if (mgr.PrepSecondsLeft.Value > 0)
                 return $"<color=#F5A00A>Phase d'achat — départ dans {mgr.PrepSecondsLeft.Value}s</color>   ·   B : boutique   ·   1 / 2 : changer d'arme";
             if (!mgr.SitesOpen)
-                return $"<color=#C9D1DE>Sites ouverts dans {mgr.SitesLockedFor.Value}s</color>   ·   placez-vous, repérez l'adversaire";
-            return $"{SiteStatus("A", mgr.CaptureA.Value, mgr.ContestedA.Value)}      {SiteStatus("B", mgr.CaptureB.Value, mgr.ContestedB.Value)}";
-        }
-
-        private static string SiteStatus(string label, float progress, bool contested)
-        {
-            if (contested) return $"<color=#FFCC33>SITE {label} : CONTESTÉ</color>";
-            if (Mathf.Abs(progress) < 0.005f) return $"<color=#C9D1DE>SITE {label} : neutre</color>";
-            string col = progress > 0f ? "5AA9FF" : "FF6B6B";
-            return $"<color=#{col}>SITE {label} : {Mathf.Abs(progress) * 100f:0}%</color>";
+                return $"{role}<color=#C9D1DE>Pose possible dans {mgr.SitesLockedFor.Value}s</color>   ·   placez-vous, repérez l'adversaire";
+            return atk ? $"{role}Posez la charge sur A ou B (G maintenu, 4 s)" : $"{role}Tenez les sites A et B — aucune charge posée";
         }
 
         private static string PhaseLabel(MatchPhase phase)

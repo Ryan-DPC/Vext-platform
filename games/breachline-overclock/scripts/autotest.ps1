@@ -70,5 +70,5 @@ function Invoke-Pass([string]$Name, [int]$Width, [int]$Height, [string]$Extra = 
     if (Test-Path "$dir\report.txt") { Get-Content "$dir\report.txt" -Encoding UTF8 } else { Write-Host "Pas de report.txt (le jeu a planté ?) — voir player.log" }
 }
 
-if ($Mode -eq "Both" -or $Mode -eq "Paysage") { Invoke-Pass "paysage" 1060 596 "--team-size 5" }
-if ($Mode -eq "Both" -or $Mode -eq "Portrait") { Invoke-Pass "portrait" 600 1000 "--team-size 3 --round-seconds 30" ([Math]::Min($Seconds, 110)) }
+if ($Mode -eq "Both" -or $Mode -eq "Paysage") { Invoke-Pass "paysage" 1060 596 "--team-size 5 --half-rounds 2" }
+if ($Mode -eq "Both" -or $Mode -eq "Portrait") { Invoke-Pass "portrait" 600 1000 "--team-size 3 --round-seconds 30 --half-rounds 1" ([Math]::Min($Seconds, 110)) }

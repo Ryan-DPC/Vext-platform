@@ -21,7 +21,8 @@ namespace Breachline.Game
     public class MatchManager2v2 : NetworkBehaviour
     {
         [Header("Match Settings")]
-        [SerializeField] private int roundsToWin = 3;
+        [Tooltip("Manches à gagner (changement de camp à la mi-temps)")]
+        [SerializeField] private int roundsToWinMatch = 5;
         [SerializeField] private float cardDraftTimeoutSeconds = 15f;
         [SerializeField] private Transform[] team0Spawns;
         [SerializeField] private Transform[] team1Spawns;
@@ -85,7 +86,7 @@ namespace Breachline.Game
             0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
         public bool SitesOpen => SitesLockedFor.Value <= 0;
         /// <summary>Ouverture des sites : au plus un quart de la manche (manches courtes de test).</summary>
-        private float UnlockDelay => Mathf.Min(siteUnlockSeconds, RoundDuration * 0.25f);
+        private float UnlockDelay => Mathf.Min(Mathf.Min(12f, siteUnlockSeconds), RoundDuration * 0.15f); // mode charge : courte attente avant la pose
         private float _roundDeadline;
         private float _prepEnd;
         private float _roundStartTime;
@@ -96,7 +97,7 @@ namespace Breachline.Game
         public readonly NetworkVariable<bool> RoundEnding = new NetworkVariable<bool>(
             false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
 
-        public enum RoundEndReason { Elimination = 0, Timeout = 1, Capture = 2 }
+        public enum RoundEndReason { Elimination = 0, Timeout = 1, Capture = 2, BombExploded = 3, BombDefused = 4 }
 
         /// <summary>Secondes restantes dans la manche (mis à jour par le serveur chaque seconde).</summary>
         public readonly NetworkVariable<int> RoundSecondsLeft = new NetworkVariable<int>(
@@ -123,6 +124,43 @@ namespace Breachline.Game
             false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
         public readonly NetworkVariable<bool> ContestedB = new NetworkVariable<bool>(
             false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        // ---- Attaque / défense : charge à poser (attaquants) et à désamorcer (défenseurs) ----
+        public const float PlantSeconds = 4f;
+        public const float DefuseSeconds = 7f;
+        public const float BombSeconds = 40f;
+        public const float DefuseRadius = 1.5f;
+        public const int PlantReward = 300;
+        public const int DefuseReward = 300;
+        public enum BombPhase { None = 0, Planted = 1, Defused = 2, Exploded = 3 }
+
+        /// <summary>Équipe qui attaque (pose la charge) ; l'autre défend. Change à la mi-temps.</summary>
+        public readonly NetworkVariable<int> AttackingTeam = new NetworkVariable<int>(
+            0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        public readonly NetworkVariable<BombPhase> Bomb = new NetworkVariable<BombPhase>(
+            BombPhase.None, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        public readonly NetworkVariable<Vector2> BombPos = new NetworkVariable<Vector2>(
+            Vector2.zero, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        public readonly NetworkVariable<FixedString32Bytes> BombSite = new NetworkVariable<FixedString32Bytes>(
+            "", NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        public readonly NetworkVariable<int> BombSecondsLeft = new NetworkVariable<int>(
+            0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        private float _bombExplodeAt;
+        private bool _halftimeDone;
+
+        /// <summary>Manches avant le changement de camp.</summary>
+        public int HalfRounds => Breachline.Vext.VextBridge.Config.HalfRounds > 0 ? Breachline.Vext.VextBridge.Config.HalfRounds : roundsToWinMatch - 1;
+        public int RoundsToWin => roundsToWinMatch;
+        public bool IsAttacker(int team) => team == AttackingTeam.Value;
+        /// <summary>Compteurs (auto-test).</summary>
+        public static int Plants, Defuses, Explosions, Halftimes;
+
+        /// <summary>Site (zone) contenant ce point, ou null.</summary>
+        public static ControlZone SiteAt(Vector2 pos)
+        {
+            foreach (var z in ControlZone.All) if (z != null && z.Contains(pos)) return z;
+            return null;
+        }
 
         private float RoundDuration => Breachline.Vext.VextBridge.Config.RoundSeconds > 0f
             ? Breachline.Vext.VextBridge.Config.RoundSeconds
@@ -196,6 +234,7 @@ namespace Breachline.Game
             bool locked = Phase.Value == MatchPhase.PlayingRound && SitesLockedFor.Value > 0;
             if (a != null) a.LockedFor = locked ? SitesLockedFor.Value : 0;
             if (b != null) b.LockedFor = locked ? SitesLockedFor.Value : 0;
+            BombVisual.Sync(this);
         }
 
         private void Update()
@@ -235,18 +274,35 @@ namespace Breachline.Game
                 if (PrepSecondsLeft.Value != prep) PrepSecondsLeft.Value = prep;
                 if (prep > 0) return;
 
+                TrackFirstContact();
+                if (Bomb.Value == BombPhase.Planted)
+                {
+                    // Charge posée : son minuteur remplace le chrono de manche
+                    int bl = Mathf.Max(0, Mathf.CeilToInt(_bombExplodeAt - Time.time));
+                    if (BombSecondsLeft.Value != bl) BombSecondsLeft.Value = bl;
+                    if (RoundSecondsLeft.Value != bl) RoundSecondsLeft.Value = bl;
+                    UpdateInteractions();
+                    if (_roundEndAt > 0f) return;
+                    if (Time.time >= _bombExplodeAt) { ExplodeBomb(); return; }
+                    // Après la pose, éliminer les attaquants ne suffit pas : il faut désamorcer
+                    if (!HasAlivePlayer(1 - AttackingTeam.Value)) DeclareRoundWinner(AttackingTeam.Value, RoundEndReason.Elimination);
+                    return;
+                }
+
                 int left = Mathf.Max(0, Mathf.CeilToInt(_roundDeadline - Time.time));
                 if (RoundSecondsLeft.Value != left) RoundSecondsLeft.Value = left;
-                TrackFirstContact();
                 if (left <= 0) { EndRoundOnTimeout(); return; }
                 int locked = Mathf.Max(0, Mathf.CeilToInt(_sitesOpenAt - Time.time));
                 if (SitesLockedFor.Value != locked)
                 {
                     SitesLockedFor.Value = locked;
-                    if (locked == 0) Debug.Log("[Match] Sites ouverts");
+                    if (locked == 0) Debug.Log("[Match] Pose de la charge possible");
                 }
-                if (locked > 0) { CheckRoundElimination(); return; }
-                if (UpdateCapture(ZoneA, CaptureA, ContestedA) || UpdateCapture(ZoneB, CaptureB, ContestedB)) return;
+                if (locked == 0)
+                {
+                    UpdateInteractions();
+                    if (_roundEndAt > 0f || Bomb.Value == BombPhase.Planted) return;
+                }
                 CheckRoundElimination();
             }
             else if (Phase.Value == MatchPhase.CardDraft && Time.time >= _draftEndTime)
@@ -301,25 +357,87 @@ namespace Breachline.Game
                 }
         }
 
-        /// <summary>
-        /// Chrono écoulé : l'équipe la plus avancée sur les sites gagne ; sinon celle qui a le plus de PV (en %) ;
-        /// égalité parfaite = manche rejouée.
-        /// </summary>
+        /// <summary>Chrono écoulé sans pose de la charge : la défense a tenu.</summary>
         private void EndRoundOnTimeout()
         {
-            float cap = CaptureA.Value + CaptureB.Value;
-            float hp0 = TeamHealthRatio(0), hp1 = TeamHealthRatio(1);
-            Debug.Log($"[Match] Temps écoulé — sites {cap:+0.00;-0.00;0}, PV restants BLEU {hp0 * 100f:0}% / ROUGE {hp1 * 100f:0}%");
-            if (Mathf.Abs(cap) > 0.01f) { DeclareRoundWinner(cap > 0f ? 0 : 1, RoundEndReason.Timeout); return; }
-            if (Mathf.Abs(hp0 - hp1) < 0.001f)
-            {
-                Debug.Log("[Match] Égalité : la manche est rejouée");
-                LogRoundEnd("égalité (rejouée)");
-                StartNextRoundServer();
-                return;
-            }
-            DeclareRoundWinner(hp0 > hp1 ? 0 : 1, RoundEndReason.Timeout);
+            Debug.Log("[Match] Temps écoulé : la défense a tenu");
+            DeclareRoundWinner(1 - AttackingTeam.Value, RoundEndReason.Timeout);
         }
+
+        // ---- Poser / désamorcer (serveur) : rester immobile en maintenant la touche ----
+        private void UpdateInteractions()
+        {
+            int att = AttackingTeam.Value;
+            foreach (var p in _players.Values)
+            {
+                if (p == null) continue;
+                int kind = 0;
+                if (p.IsAlive.Value && p.InteractHeld && p.ObservedSpeed < 0.6f)
+                {
+                    Vector2 pos = p.transform.position;
+                    if (Bomb.Value == BombPhase.None && p.TeamId.Value == att && SiteAt(pos) != null) kind = 1;
+                    else if (Bomb.Value == BombPhase.Planted && p.TeamId.Value != att && (pos - BombPos.Value).magnitude <= DefuseRadius) kind = 2;
+                }
+                if (kind == 0) { p.SetActionServer(0, 0f); continue; }
+                float prog = (p.ActionKind.Value == kind ? p.ActionProgressServer : 0f) + Time.deltaTime / (kind == 1 ? PlantSeconds : DefuseSeconds);
+                if (prog >= 1f)
+                {
+                    p.SetActionServer(0, 0f);
+                    if (kind == 1) PlantBomb(p); else DefuseBomb(p);
+                    return;
+                }
+                p.SetActionServer(kind, prog);
+            }
+        }
+
+        private void PlantBomb(NetworkPlayerController2D p)
+        {
+            Vector2 pos = p.transform.position;
+            var site = SiteAt(pos);
+            Bomb.Value = BombPhase.Planted;
+            BombPos.Value = pos;
+            BombSite.Value = site != null ? site.Label : "?";
+            _bombExplodeAt = Time.time + BombSeconds;
+            BombSecondsLeft.Value = Mathf.CeilToInt(BombSeconds);
+            p.Weapon?.AddCreditsServer(PlantReward);
+            Plants++;
+            Debug.Log($"[Match] {p.PlayerName.Value} pose la charge sur le site {BombSite.Value}");
+            BombEventClientRpc(1, pos, p.PlayerName.Value);
+        }
+
+        private void DefuseBomb(NetworkPlayerController2D p)
+        {
+            Bomb.Value = BombPhase.Defused;
+            p.Weapon?.AddCreditsServer(DefuseReward);
+            Defuses++;
+            Debug.Log($"[Match] {p.PlayerName.Value} désamorce la charge");
+            BombEventClientRpc(2, BombPos.Value, p.PlayerName.Value);
+            DeclareRoundWinner(p.TeamId.Value, RoundEndReason.BombDefused);
+        }
+
+        private void ExplodeBomb()
+        {
+            Bomb.Value = BombPhase.Exploded;
+            Explosions++;
+            Debug.Log($"[Match] La charge explose sur le site {BombSite.Value}");
+            BombEventClientRpc(3, BombPos.Value, "");
+            DeclareRoundWinner(AttackingTeam.Value, RoundEndReason.BombExploded);
+        }
+
+        [ClientRpc]
+        private void BombEventClientRpc(int kind, Vector2 pos, FixedString64Bytes who)
+        {
+            BombVisual.OnEvent(kind, pos, who.ToString());
+        }
+
+        [ClientRpc]
+        private void HalftimeClientRpc(int attackingTeam)
+        {
+            HalftimeAnnounced = attackingTeam;
+        }
+
+        /// <summary>Dernière mi-temps annoncée (équipe qui attaque désormais) ; -1 = aucune.</summary>
+        public static int HalftimeAnnounced = -1;
 
         private float TeamHealthRatio(int team)
         {
@@ -368,9 +486,10 @@ namespace Breachline.Game
                 p.Weapon?.AddCreditsServer(p.TeamId.Value == winnerTeam ? WinReward : lossPay);
             Debug.Log($"[Économie] Victoire +{WinReward} or, défaite +{lossPay} or");
             Debug.Log($"[Match] Manche {CurrentRound.Value} gagnée par l'équipe {(winnerTeam == 0 ? "BLEUE" : "ROUGE")} ({Team0Score.Value}-{Team1Score.Value})");
-            LogRoundEnd(reason == RoundEndReason.Capture ? $"capture du site {LastCapturedSite.Value}" : reason == RoundEndReason.Timeout ? "temps écoulé" : "élimination");
+            LogRoundEnd(reason == RoundEndReason.BombExploded ? $"charge explosée ({BombSite.Value})" : reason == RoundEndReason.BombDefused ? "charge désamorcée"
+                : reason == RoundEndReason.Capture ? $"capture du site {LastCapturedSite.Value}" : reason == RoundEndReason.Timeout ? "temps écoulé" : "élimination");
 
-            _pendingMatchOver = Team0Score.Value >= roundsToWin || Team1Score.Value >= roundsToWin;
+            _pendingMatchOver = Team0Score.Value >= roundsToWinMatch || Team1Score.Value >= roundsToWinMatch;
             _pendingLoser = loserTeam;
             _roundEndAt = Time.time + roundEndPauseSeconds;
             RoundEnding.Value = true;
@@ -449,6 +568,8 @@ namespace Breachline.Game
         private void StartMatchServer()
         {
             _lossStreak[0] = _lossStreak[1] = 0;
+            _halftimeDone = false;
+            AttackingTeam.Value = 0;
             if (TeamSize.Value == 0) TeamSize.Value = Mathf.Max(CountTeam(0), CountTeam(1));
             foreach (var p in _players.Values) p.Weapon?.ResetEconomyServer(StartCredits);
             StartNextRoundServer();
@@ -458,6 +579,21 @@ namespace Breachline.Game
         {
             _roundEndAt = -1f;
             RoundEnding.Value = false;
+            // Mi-temps : les camps s'inversent, l'économie repart de zéro
+            if (!_halftimeDone && CurrentRound.Value > 0 && CurrentRound.Value >= HalfRounds)
+            {
+                _halftimeDone = true;
+                AttackingTeam.Value = 1 - AttackingTeam.Value;
+                _lossStreak[0] = _lossStreak[1] = 0;
+                foreach (var p in _players.Values) p.Weapon?.ResetEconomyServer(StartCredits);
+                Halftimes++;
+                Debug.Log($"[Match] Mi-temps : changement de camp — l'équipe {(AttackingTeam.Value == 0 ? "BLEUE" : "ROUGE")} attaque");
+                HalftimeClientRpc(AttackingTeam.Value);
+            }
+            Bomb.Value = BombPhase.None;
+            BombSecondsLeft.Value = 0;
+            BombSite.Value = "";
+            foreach (var p in _players.Values) p.SetActionServer(0, 0f);
             _prepEnd = Time.time + buySeconds;
             foreach (var p in _players.Values) p.Weapon?.BeginBuyPhaseServer();
             _roundDeadline = _prepEnd + RoundDuration;
@@ -495,8 +631,20 @@ namespace Breachline.Game
                     spawn = p.TeamId.Value == 0 ? new Vector2(-8f, idx0++ * 2f) : new Vector2(8f, idx1++ * 2f);
                 }
 
+                // Les défenseurs partent plus près des sites : ils ont le temps de s'installer
+                if (p.TeamId.Value != AttackingTeam.Value) spawn = DefenderSpawn(spawn);
                 p.ResetForRoundServer(spawn);
             }
+        }
+
+        private static Vector2 DefenderSpawn(Vector2 s)
+        {
+            foreach (float k in new[] { 0.45f, 0.52f, 0.6f, 0.38f })
+            {
+                var c = new Vector2(s.x * k, s.y);
+                if (Physics2D.OverlapCircle(c, 0.6f, 1 << 8) == null) return c;
+            }
+            return s;
         }
 
         private int CountTeam(int teamId)

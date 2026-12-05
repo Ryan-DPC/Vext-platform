@@ -58,6 +58,8 @@ namespace Breachline.Vext
         public float RoundSeconds;
         /// <summary>Joueurs par équipe pour une partie contre des bots (--team-size 3/4/5).</summary>
         public int TeamSize;
+        /// <summary>Manches avant le changement de camp (--half-rounds, auto-test) ; 0 = défaut.</summary>
+        public int HalfRounds;
         /// <summary>Le joueur local est piloté automatiquement (bot ou auto-test).</summary>
         public bool AutoPilot => IsBot || !string.IsNullOrEmpty(AutoTestDir);
         public bool HasAuth => !string.IsNullOrEmpty(AuthToken);
@@ -195,6 +197,9 @@ namespace Breachline.Vext
                             break;
                         case "--autotest":
                             cfg.AutoTestDir = args[++i];
+                            break;
+                        case "--half-rounds":
+                            if (int.TryParse(args[++i], out int hr)) cfg.HalfRounds = hr;
                             break;
                         case "--team-size":
                             if (int.TryParse(args[++i], out int ts)) cfg.TeamSize = ts;

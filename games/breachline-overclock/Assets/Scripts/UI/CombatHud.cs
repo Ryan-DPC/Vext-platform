@@ -42,6 +42,7 @@ namespace Breachline.UI
             hud.BuildDash(hudPanel);
             hud.BuildFeed(hudPanel);
             hud.BuildInfo(hudPanel);
+            hud.gameObject.AddComponent<PingWheel>().Init(hudPanel);
             NetworkPlayerController2D.OnKill += hud.OnKill;
             return hud;
         }
@@ -146,10 +147,43 @@ namespace Breachline.UI
             _blindOverlay.color = new Color(1f, 1f, 0.96f, 0f);
             _blindOverlay.raycastTarget = false;
 
-            var box = Rect(parent, "InfoBox", new Vector2(0.5f, 0f), new Vector2(0, 100), new Vector2(520, 24));
-            _infoLabel = Label(box, "InfoLabel", "", 14, TextAnchor.MiddleCenter, Color.white, Vector2.zero, new Vector2(520, 24));
+            BuildActionAndPings(parent);
+            var box = Rect(parent, "InfoBox", new Vector2(0.5f, 0f), new Vector2(0, 112), new Vector2(560, 64));
+            _infoLabel = Label(box, "InfoLabel", "", 14, TextAnchor.LowerCenter, Color.white, Vector2.zero, new Vector2(560, 64));
             var outline = _infoLabel.gameObject.AddComponent<Outline>();
             outline.effectColor = new Color(0f, 0f, 0f, 0.85f);
+        }
+
+        private Image _actionFill;
+        private Text _actionLabel, _pingFeed;
+        /// <summary>Texte de la barre d'action (auto-test).</summary>
+        public static string ActionText = string.Empty;
+
+        private void BuildActionAndPings(Transform parent)
+        {
+            // Barre de pose / désamorçage
+            var box = Rect(parent, "ActionBox", new Vector2(0.5f, 0f), new Vector2(0, 190), new Vector2(320, 24));
+            var bg = box.gameObject.AddComponent<Image>();
+            bg.color = new Color(0.04f, 0.05f, 0.07f, 0.88f);
+            bg.raycastTarget = false;
+            var fillRt = Rect(box, "Fill", new Vector2(0f, 0.5f), new Vector2(2, 0), new Vector2(316, 20));
+            fillRt.pivot = new Vector2(0f, 0.5f);
+            _actionFill = fillRt.gameObject.AddComponent<Image>();
+            _actionFill.raycastTarget = false;
+            _actionLabel = Label(box, "ActionLabel", "", 13, TextAnchor.MiddleCenter, Color.white, Vector2.zero, new Vector2(320, 24));
+            box.gameObject.SetActive(false);
+
+            // Fil des pings d'équipe (bas gauche)
+            var pf = Rect(parent, "PingFeed", new Vector2(0f, 0f), new Vector2(200, 170), new Vector2(380, 100));
+            _pingFeed = pf.gameObject.AddComponent<Text>();
+            _pingFeed.font = _font;
+            _pingFeed.fontSize = 14;
+            _pingFeed.alignment = TextAnchor.LowerLeft;
+            _pingFeed.supportRichText = true;
+            _pingFeed.raycastTarget = false;
+            _pingFeed.color = Color.white;
+            var o = pf.gameObject.AddComponent<Outline>();
+            o.effectColor = new Color(0f, 0f, 0f, 0.85f);
         }
 
         private void BuildFeed(Transform parent)
@@ -278,10 +312,39 @@ namespace Breachline.UI
             if (_blindOverlay != null) _blindOverlay.color = new Color(1f, 1f, 0.96f, blind * 0.97f);
             BlindAlpha = blind;
 
+            // Barre de pose / désamorçage
+            int act = local != null && local.IsAlive.Value ? local.ActionKind.Value : 0;
+            _actionFill.transform.parent.gameObject.SetActive(act != 0);
+            ActionText = string.Empty;
+            if (act != 0)
+            {
+                float prog = Mathf.Clamp01(local.ActionProgress.Value);
+                _actionFill.rectTransform.sizeDelta = new Vector2(316f * prog, 20f);
+                _actionFill.color = act == 1 ? new Color(1f, 0.45f, 0.3f, 0.95f) : new Color(0.35f, 0.9f, 0.5f, 0.95f);
+                ActionText = act == 1 ? "POSE DE LA CHARGE…" : "DÉSAMORÇAGE…";
+                _actionLabel.text = $"<b>{ActionText}</b> {prog * 100f:0}%";
+            }
+            _pingFeed.text = PingSystem.FeedText;
+
+            // Indication d'objectif (pose / désamorçage possible ici)
+            string objective = string.Empty;
+            var mgrO = Breachline.Game.MatchManager2v2.Instance;
+            if (act == 0 && local != null && local.IsAlive.Value && mgrO != null && mgrO.Phase.Value == Breachline.Game.MatchPhase.PlayingRound && !NetworkPlayerController2D.Frozen)
+            {
+                Vector2 lp = local.transform.position;
+                bool atk = mgrO.IsAttacker(local.TeamId.Value);
+                if (atk && mgrO.Bomb.Value == Breachline.Game.MatchManager2v2.BombPhase.None && mgrO.SitesOpen && Breachline.Game.MatchManager2v2.SiteAt(lp) != null)
+                    objective = "<color=#FF9A4F><b>G (maintenir)</b></color> : poser la charge — restez immobile 4 s";
+                else if (!atk && mgrO.Bomb.Value == Breachline.Game.MatchManager2v2.BombPhase.Planted && (lp - mgrO.BombPos.Value).magnitude <= Breachline.Game.MatchManager2v2.DefuseRadius)
+                    objective = "<color=#5AE08A><b>G (maintenir)</b></color> : désamorcer la charge — 7 s immobile";
+            }
+
             // Bandeau d'info : aveuglé / collé au mur / spectateur
             string info = string.Empty;
             if (local != null && local.IsAlive.Value && local.IsBlind)
                 info = "<color=#FFB000><b>AVEUGLÉ</b></color> — reculez à couvert";
+            else if (objective.Length > 0)
+                info = objective;
             else if (local != null && local.IsAlive.Value && local.IsHugging)
                 info = local.IsPeeking ? "<color=#F5C542><b>DÉCALÉ</b></color> — les ennemis vus sont signalés à l'équipe · relâchez pour revenir"
                                        : "<b>COLLÉ AU MUR</b> — vous tenez l'angle : tout ennemi vu est signalé à l'équipe";
@@ -289,8 +352,14 @@ namespace Breachline.UI
                 info = "<color=#9AA4B5>ANGLE TENU</color> — tout ennemi vu est signalé à l'équipe";
             else if (local != null && local.IsAlive.Value && local.IsSlowed)
                 info = "<color=#FF6A5A><b>TOUCHÉ</b></color> — ralenti";
-            else if (local != null && !local.IsAlive.Value && NetworkPlayerController2D.Spectated != null)
-                info = $"<color=#9AA4B5>SPECTATEUR</color> — <b>{NetworkPlayerController2D.Spectated.PlayerName.Value}</b>   ·   clic : coéquipier suivant";
+            else if (local != null && !local.IsAlive.Value)
+            {
+                string recap = NetworkPlayerController2D.DeathRecap;
+                string spec = NetworkPlayerController2D.Spectated != null
+                    ? $"<color=#9AA4B5>SPECTATEUR</color> — <b>{NetworkPlayerController2D.Spectated.PlayerName.Value}</b>   ·   clic : coéquipier suivant"
+                    : "";
+                info = recap.Length > 0 && spec.Length > 0 ? recap + "\n" + spec : recap + spec;
+            }
             _infoLabel.text = info;
             InfoText = info;
         }
