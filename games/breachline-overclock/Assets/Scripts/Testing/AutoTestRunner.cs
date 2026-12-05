@@ -41,7 +41,9 @@ namespace Breachline.Testing
         // Rythme (jeu stratégique lent)
         private struct RoundStat { public string Reason; public float Duration; public float FirstContact; public int Hit, Fired; }
         private readonly List<RoundStat> _rounds = new List<RoundStat>();
-        private bool _prepShot, _siteShot, _contestShot;
+        private bool _prepShot, _siteShot, _contestShot, _noiseShot, _lastSeenShot;
+        private float _ignoreFpsUntil;
+        private int _hitches, _killsDuringPause;
         private float _gapStill = -1f, _gapMoving = -1f;
         private static readonly System.Text.RegularExpressions.Regex RoundEndRx = new System.Text.RegularExpressions.Regex(
             @"Fin de manche \d+ : (.+?), durée ([\d.,]+)s, premier contact (\S+?)s?, précision (\d+)/(\d+)");
@@ -78,7 +80,12 @@ namespace Breachline.Testing
                 _warnings.Add($"Avertissement Unity : {msg}");
             else if (msg.StartsWith("[Match]"))
             {
-                if (msg.Contains(" élimine ")) _kills++;
+                if (msg.Contains(" élimine "))
+                {
+                    _kills++;
+                    var mm = MatchManager2v2.Instance;
+                    if (mm != null && mm.RoundEnding.Value) _killsDuringPause++;
+                }
                 var m = RoundEndRx.Match(msg);
                 if (m.Success)
                 {
@@ -110,8 +117,10 @@ namespace Breachline.Testing
 
         private void Update()
         {
-            if (Time.unscaledDeltaTime > 0f && Time.realtimeSinceStartup - _t0 > 3f)
+            // Les captures (ReadPixels + PNG) figent l'image : on les exclut de la mesure
+            if (Time.unscaledDeltaTime > 0f && Time.realtimeSinceStartup - _t0 > 3f && Time.realtimeSinceStartup > _ignoreFpsUntil)
             {
+                if (Time.unscaledDeltaTime > 0.1f) _hitches++;
                 float fps = 1f / Time.unscaledDeltaTime;
                 _fpsMin = Mathf.Min(_fpsMin, fps);
                 _fpsAccum += fps;
@@ -129,6 +138,7 @@ namespace Breachline.Testing
             tex.ReadPixels(new Rect(0, 0, Screen.width, Screen.height), 0, 0);
             tex.Apply();
             File.WriteAllBytes(file, tex.EncodeToPNG());
+            _ignoreFpsUntil = Time.realtimeSinceStartup + 0.25f;
             string analysis = AnalyzeImage(tex, name);
             Destroy(tex);
             CheckUi(name);
@@ -219,6 +229,10 @@ namespace Breachline.Testing
                     if (!_siteShot && capMax >= 0.5f) { _siteShot = true; yield return Capture("site_capture"); }
                     if (!_contestShot && (mgr.ContestedA.Value || mgr.ContestedB.Value)) { _contestShot = true; yield return Capture("site_conteste"); }
                 }
+                // Repères d'information (bruit entendu, dernière position connue)
+                if (!_noiseShot && NoiseSystem.MarkerCount > 0) { _noiseShot = true; yield return Capture("repere_bruit"); }
+                if (!_lastSeenShot && LastSeenMarker.Active > 0) { _lastSeenShot = true; yield return Capture("derniere_position"); }
+
                 // Viseur : écart immobile vs en mouvement
                 if (local != null && local.IsAlive.Value && local.GetComponent<Rigidbody2D>() is Rigidbody2D lrb)
                 {
@@ -396,7 +410,10 @@ namespace Breachline.Testing
         {
             int fired = Breachline.Combat.NetworkWeapon2D.PelletsFired, hit = Breachline.Combat.NetworkProjectile2D.PelletsHit;
             Log($"Précision globale : {hit}/{fired} plombs ({(fired > 0 ? 100f * hit / fired : 0f):0}%)");
-            Log($"Bruits émis : {NoiseSystem.EmittedCount}, repères affichés : {NoiseSystem.MarkerCount}");
+            Log($"Bruits émis : {NoiseSystem.EmittedCount}, repères affichés : {NoiseSystem.MarkerCount}, dernières positions : {LastSeenMarker.Count}");
+            Log($"Saccades (>100 ms hors captures) : {_hitches}");
+            if (_hitches > 3) Warn($"{_hitches} saccades de plus de 100 ms pendant la partie");
+            if (_killsDuringPause > 0) Warn($"{_killsDuringPause} élimination(s) pendant la pause de fin de manche");
             Log($"Viseur : écart immobile {_gapStill:0.0}px, en course {_gapMoving:0.0}px");
             if (_gapStill >= 0f && _gapMoving >= 0f && _gapMoving <= _gapStill + 2f)
                 Warn("Le viseur ne s'écarte pas en courant (pénalité de mouvement invisible)");

@@ -83,7 +83,7 @@ namespace Breachline.Player
                     {
                         float dx = (x + 0.5f) / n * 2f - 1f, dy = (y + 0.5f) / n * 2f - 1f;
                         float r = Mathf.Sqrt(dx * dx + dy * dy);
-                        float a = Mathf.Clamp01(1f - Mathf.Abs(r - 0.82f) / 0.12f);
+                        float a = Mathf.Clamp01(1f - Mathf.Abs(r - 0.8f) / 0.16f);
                         px[y * n + x] = new Color(1f, 1f, 1f, a);
                     }
                 tex.SetPixels(px);
@@ -101,9 +101,9 @@ namespace Breachline.Player
             m._sr = go.AddComponent<SpriteRenderer>();
             m._sr.sprite = Ring;
             m._sr.sortingOrder = 8;
-            m._life = kind == NoiseKind.Shot ? 1.6f : 1.0f;
-            m._size = kind == NoiseKind.Shot ? 2.4f : kind == NoiseKind.Dash ? 1.6f : 1.1f;
-            m._color = kind == NoiseKind.Shot ? new Color(1f, 0.55f, 0.2f, 0.95f) : new Color(0.85f, 0.9f, 1f, 0.7f);
+            m._life = kind == NoiseKind.Shot ? 2.2f : 1.6f;
+            m._size = kind == NoiseKind.Shot ? 3.6f : kind == NoiseKind.Dash ? 2.6f : 2.0f;
+            m._color = kind == NoiseKind.Shot ? new Color(1f, 0.55f, 0.2f, 1f) : new Color(0.9f, 0.94f, 1f, 0.9f);
             m._sr.color = m._color;
             go.transform.localScale = Vector3.one * (m._size * 0.4f);
         }

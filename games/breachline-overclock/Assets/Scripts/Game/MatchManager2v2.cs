@@ -68,6 +68,10 @@ namespace Breachline.Game
         private float _firstContactTime = -1f;
         private int _pelletsFiredAtStart, _pelletsHitAtStart;
 
+        /// <summary>Pause de fin de manche : plus personne ne bouge ni ne tire.</summary>
+        public readonly NetworkVariable<bool> RoundEnding = new NetworkVariable<bool>(
+            false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
         public enum RoundEndReason { Elimination = 0, Timeout = 1, Capture = 2 }
 
         /// <summary>Secondes restantes dans la manche (mis à jour par le serveur chaque seconde).</summary>
@@ -324,6 +328,7 @@ namespace Breachline.Game
             _pendingMatchOver = Team0Score.Value >= roundsToWin || Team1Score.Value >= roundsToWin;
             _pendingLoser = loserTeam;
             _roundEndAt = Time.time + roundEndPauseSeconds;
+            RoundEnding.Value = true;
         }
 
         private void StartCardDraftServer(int losingTeam)
@@ -376,6 +381,7 @@ namespace Breachline.Game
         private void StartNextRoundServer()
         {
             _roundEndAt = -1f;
+            RoundEnding.Value = false;
             _prepEnd = Time.time + prepSeconds;
             _roundDeadline = _prepEnd + RoundDuration;
             _sitesOpenAt = _prepEnd + UnlockDelay;

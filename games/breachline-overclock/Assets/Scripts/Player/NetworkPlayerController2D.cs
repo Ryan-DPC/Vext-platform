@@ -19,7 +19,7 @@ namespace Breachline.Player
         [SerializeField] private float dashSpeed = 13f;
         [SerializeField] private float dashDuration = 0.16f;
         [SerializeField] private float dashCooldown = 5f;
-        [SerializeField] private int baseMaxHealth = 100;
+        [SerializeField] private int baseHealth = Breachline.Balance.BalanceSimulator.BaseHealth;
 
         public float RunSpeed => runSpeed * _modifiers.MoveSpeedMultiplier;
         public float WalkSpeed => walkSpeed * _modifiers.MoveSpeedMultiplier;
@@ -27,7 +27,8 @@ namespace Breachline.Player
 
         /// <summary>Phase de préparation : on peut viser mais ni bouger ni tirer.</summary>
         public static bool Frozen => Breachline.Game.MatchManager2v2.Instance != null
-                                     && Breachline.Game.MatchManager2v2.Instance.PrepSecondsLeft.Value > 0;
+                                     && (Breachline.Game.MatchManager2v2.Instance.PrepSecondsLeft.Value > 0
+                                         || Breachline.Game.MatchManager2v2.Instance.RoundEnding.Value);
 
         /// <summary>0 = immobile, 1 = course, >1 = dash. Sert à la dispersion des tirs (joueur local).</summary>
         public float MovementFactor
@@ -73,7 +74,7 @@ namespace Breachline.Player
         private Vector2 _dashDir;
 
         public PlayerModifiers Modifiers => _modifiers;
-        public int MaxHealth => Mathf.Max(25, baseMaxHealth + _modifiers.MaxHealthBonus);
+        public int MaxHealth => Mathf.Max(25, baseHealth + _modifiers.MaxHealthBonus);
 
         /// <summary>Le joueur contrôlé sur cette machine (null dans le menu).</summary>
         public static NetworkPlayerController2D Local { get; private set; }
@@ -226,7 +227,7 @@ namespace Breachline.Player
         public void ResetForRoundServer(Vector2 spawnPos)
         {
             if (!IsServer) return;
-            int maxHp = Mathf.Max(25, baseMaxHealth + _modifiers.MaxHealthBonus);
+            int maxHp = Mathf.Max(25, baseHealth + _modifiers.MaxHealthBonus);
             Health.Value = maxHp;
             IsAlive.Value = true;
             TeleportClientRpc(spawnPos);
@@ -242,6 +243,9 @@ namespace Breachline.Player
         public void TakeDamageServer(int rawDamage, ulong attackerClientId = ulong.MaxValue)
         {
             if (!IsServer || !IsAlive.Value) return;
+            // Manche terminée : les balles encore en vol ne comptent plus
+            var mgr = Breachline.Game.MatchManager2v2.Instance;
+            if (mgr != null && mgr.RoundEnding.Value) return;
             int next = Mathf.Max(0, Health.Value - rawDamage);
             Health.Value = next;
             Debug.Log($"[Match] {PlayerName.Value} touché : -{rawDamage} PV ({next} restants)");
@@ -594,6 +598,9 @@ namespace Breachline.Player
 
                 bool sameTeam = other.TeamId.Value == TeamId.Value;
                 bool visible = sameTeam || visionCone.CanSeePoint(other.transform.position);
+                // Ennemi qui sort du champ de vision : on garde sa dernière position connue quelques secondes
+                if (!visible && other._spriteRenderer.enabled && other.IsAlive.Value && IsAlive.Value && !Frozen && !Application.isBatchMode)
+                    LastSeenMarker.Spawn(other._spriteRenderer, other.TeamId.Value);
                 other._spriteRenderer.enabled = visible;
             }
         }

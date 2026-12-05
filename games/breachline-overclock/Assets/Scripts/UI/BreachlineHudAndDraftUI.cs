@@ -712,8 +712,9 @@ namespace Breachline.UI
             var topBar = CreateRect(_hudPanel.transform, "TopBar", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0, -34), new Vector2(620, 44));
             topBar.gameObject.AddComponent<Image>().color = new Color(0.082f, 0.102f, 0.137f, 0.90f);
             _scoreText = CreateText(topBar, "ScoreText", "BLEU 0 — MANCHE 0 — 0 ROUGE", 18, TextAnchor.MiddleCenter, Color.white);
-            _phaseText = CreateText(CreateRect(_hudPanel.transform, "PhaseWrap", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0, -70), new Vector2(300, 24)),
-                "PhaseText", "WAITING", 13, TextAnchor.MiddleCenter, new Color(0.58f, 0.66f, 0.78f));
+            var phaseWrap = CreateRect(_hudPanel.transform, "PhaseWrap", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0, -71), new Vector2(620, 26));
+            phaseWrap.gameObject.AddComponent<Image>().color = new Color(0.05f, 0.06f, 0.085f, 0.75f);
+            _phaseText = CreateText(phaseWrap, "PhaseText", "WAITING", 15, TextAnchor.MiddleCenter, new Color(0.58f, 0.66f, 0.78f));
 
             var bottomBar = CreateRect(_hudPanel.transform, "BottomBar", new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0, 32), new Vector2(520, 36));
             bottomBar.gameObject.AddComponent<Image>().color = new Color(0.082f, 0.102f, 0.137f, 0.90f);
