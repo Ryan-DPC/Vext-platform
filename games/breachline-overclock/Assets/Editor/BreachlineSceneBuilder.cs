@@ -467,6 +467,10 @@ namespace Breachline.Editor
             CreateCrate("SiteB_FlankWest", new Vector2(-13.5f, -11.8f), new Vector2(1.8f, 3.0f), crateSprite, square);
             CreateCrate("SiteB_FlankEast", new Vector2(13.5f, -11.8f), new Vector2(1.8f, 3.0f), crateSprite, square);
 
+            // Sites de capture (équidistants des deux spawns)
+            CreateControlZone("Site_A", "A", new Vector2(0f, 9.4f), 2.6f);
+            CreateControlZone("Site_B", "B", new Vector2(0f, -9.4f), 2.6f);
+
             // Spawns
             Transform[] t0 = {
                 CreateSpawn("Team0Spawn_0", new Vector2(-23.0f, 4.5f)),
@@ -504,6 +508,17 @@ namespace Breachline.Editor
             const string scenePath = "Assets/Scenes/Arena.unity";
             EditorSceneManager.SaveScene(scene, scenePath);
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(scenePath, true) };
+        }
+
+        private static void CreateControlZone(string name, string label, Vector2 pos, float radius)
+        {
+            var go = new GameObject(name);
+            go.transform.position = new Vector3(pos.x, pos.y, 0f);
+            var zone = go.AddComponent<Breachline.Game.ControlZone>();
+            var so = new SerializedObject(zone);
+            so.FindProperty("label").stringValue = label;
+            so.FindProperty("radius").floatValue = radius;
+            so.ApplyModifiedPropertiesWithoutUndo();
         }
 
         private static void CreateWall(string name, Vector2 pos, Vector2 size, Sprite wallSprite, Sprite shadowSprite)

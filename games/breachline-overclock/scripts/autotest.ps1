@@ -2,13 +2,13 @@
   Auto-test visuel de Breachline : (option) build, puis lance le jeu en fenêtre sur l'écran secondaire (vertical),
   il héberge une partie contre un bot, se pilote tout seul, prend des captures et écrit report.txt.
 
-  .\autotest.ps1 [-Build] [-Seconds 45] [-Mode Both|Paysage|Portrait] [-OutDir <dossier>]
+  .\autotest.ps1 [-Build] [-Seconds 150] [-Mode Both|Paysage|Portrait] [-OutDir <dossier>]
   Both (défaut) : une passe paysage (1060x596) puis une passe portrait (600x1000, manches de 20 s pour tester le chrono),
   dans OutDir\paysage et OutDir\portrait.
 #>
 param(
     [switch]$Build,
-    [int]$Seconds = 45,
+    [int]$Seconds = 150,
     [ValidateSet("Both", "Paysage", "Portrait")]
     [string]$Mode = "Both",
     [string]$OutDir = (Join-Path $PSScriptRoot "..\Builds\AutoTest")
@@ -39,14 +39,14 @@ $target = $screens | Where-Object { -not $_.Primary -and $_.Bounds.Height -gt $_
 if (-not $target) { $target = $screens | Where-Object { -not $_.Primary } | Select-Object -First 1 }
 if (-not $target) { $target = $screens[0] }
 
-function Invoke-Pass([string]$Name, [int]$Width, [int]$Height, [string]$Extra = "") {
+function Invoke-Pass([string]$Name, [int]$Width, [int]$Height, [string]$Extra = "", [int]$PassSeconds = $Seconds) {
     $dir = Join-Path $OutDir $Name
     Get-Process Breachline -ErrorAction SilentlyContinue | Stop-Process -Force
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $dir = (Resolve-Path $dir).Path
     Remove-Item "$dir\report.txt" -ErrorAction SilentlyContinue
 
-    $gameArgs = "--autotest `"$dir`" --autotest-seconds $Seconds -screen-fullscreen 0 -screen-width $Width -screen-height $Height -logFile `"$dir\player.log`" $Extra"
+    $gameArgs = "--autotest `"$dir`" --autotest-seconds $PassSeconds -screen-fullscreen 0 -screen-width $Width -screen-height $Height -logFile `"$dir\player.log`" $Extra"
     $game = Start-Process $Exe -ArgumentList $gameArgs -PassThru
     for ($i = 0; $i -lt 60; $i++) {
         Start-Sleep -Milliseconds 250
@@ -59,7 +59,7 @@ function Invoke-Pass([string]$Name, [int]$Width, [int]$Height, [string]$Extra = 
             break
         }
     }
-    if (-not $game.WaitForExit(($Seconds + 90) * 1000)) {
+    if (-not $game.WaitForExit(($PassSeconds + 90) * 1000)) {
         Write-Host "Délai dépassé : arrêt du jeu"
     }
     Get-Process Breachline -ErrorAction SilentlyContinue | Stop-Process -Force
@@ -71,4 +71,4 @@ function Invoke-Pass([string]$Name, [int]$Width, [int]$Height, [string]$Extra = 
 }
 
 if ($Mode -eq "Both" -or $Mode -eq "Paysage") { Invoke-Pass "paysage" 1060 596 }
-if ($Mode -eq "Both" -or $Mode -eq "Portrait") { Invoke-Pass "portrait" 600 1000 "--round-seconds 20" }
+if ($Mode -eq "Both" -or $Mode -eq "Portrait") { Invoke-Pass "portrait" 600 1000 "--round-seconds 30" ([Math]::Min($Seconds, 70)) }

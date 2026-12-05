@@ -13,6 +13,8 @@ namespace Breachline.Combat
         private Rigidbody2D _rb;
         private int _damage;
         private ulong _attacker = ulong.MaxValue;
+        /// <summary>Statistiques serveur pour l'auto-test (plombs ayant touché un ennemi).</summary>
+        public static int PelletsHit;
         private int _teamId;
         private int _remainingBounces;
         private float _spawnTime;
@@ -88,6 +90,7 @@ namespace Breachline.Combat
             {
                 if (player.TeamId.Value != _teamId)
                 {
+                    PelletsHit++;
                     player.TakeDamageServer(_damage, _attacker);
                     SpawnImpactClientRpc(hitPoint, hitNormal, true);
                     NetworkObject.Despawn(true);

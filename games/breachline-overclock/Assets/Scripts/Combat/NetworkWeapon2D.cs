@@ -51,7 +51,7 @@ namespace Breachline.Combat
 
         private void Update()
         {
-            if (!IsOwner || !_player.IsAlive.Value) return;
+            if (!IsOwner || !_player.IsAlive.Value || NetworkPlayerController2D.Frozen) return;
 
             var mouse = Mouse.current;
             bool wantFire = Breachline.Vext.VextBridge.Config.AutoPilot
@@ -65,11 +65,11 @@ namespace Breachline.Combat
 
             _nextFireTime = Time.time + interval;
             Vector2 origin = muzzlePoint != null ? (Vector2)muzzlePoint.position : (Vector2)transform.position + (Vector2)transform.up * 0.65f;
-            FireServerRpc(origin, transform.up);
+            FireServerRpc(origin, transform.up, _player.MovementFactor);
         }
 
         [ServerRpc]
-        private void FireServerRpc(Vector2 origin, Vector2 direction)
+        private void FireServerRpc(Vector2 origin, Vector2 direction, float movementFactor)
         {
             if (!_player.IsAlive.Value || projectilePrefab == null)
             {
@@ -90,9 +90,9 @@ namespace Breachline.Combat
 
             for (int i = 0; i < weapon.Pellets; i++)
             {
-                float spread = weapon.SpreadDegrees > 0f
-                    ? Random.Range(-weapon.SpreadDegrees * 0.5f, weapon.SpreadDegrees * 0.5f)
-                    : 0f;
+                float totalSpread = SpreadFor(weapon, Mathf.Clamp(movementFactor, 0f, 1.4f));
+                float spread = totalSpread > 0f ? Random.Range(-totalSpread * 0.5f, totalSpread * 0.5f) : 0f;
+                PelletsFired++;
                 Vector2 pelletDir = Quaternion.Euler(0f, 0f, spread) * baseDir;
 
                 var netObj = _sharedPool != null
@@ -105,10 +105,24 @@ namespace Breachline.Combat
             MuzzleFlashClientRpc(origin, baseDir);
         }
 
+        /// <summary>Dispersion totale (degrés) : précise à l'arrêt, imprécise en mouvement — on s'arrête pour tirer.</summary>
+        public static float SpreadFor(WeaponStats weapon, float movementFactor)
+        {
+            float movePenalty = weapon.Pellets > 1 ? weapon.SpreadDegrees * 0.45f : 9f;
+            return weapon.SpreadDegrees + movePenalty * movementFactor;
+        }
+
+        /// <summary>Dispersion actuelle du joueur local (pour le viseur).</summary>
+        public float CurrentSpread => SpreadFor(CurrentWeapon, _player != null ? _player.MovementFactor : 0f);
+
+        /// <summary>Statistiques serveur pour l'auto-test (plombs tirés).</summary>
+        public static int PelletsFired;
+
         [ClientRpc]
         private void MuzzleFlashClientRpc(Vector2 origin, Vector2 direction)
         {
             BulletImpactVFX.SpawnMuzzleFlash(origin, direction);
+            NoiseSystem.Emit(origin, _player.TeamId.Value, NoiseKind.Shot);
             Breachline.Audio.Sfx.PlayAt(CurrentWeapon.Pellets > 1 ? Breachline.Audio.SfxId.ShotHeavy : Breachline.Audio.SfxId.Shot, origin);
         }
     }

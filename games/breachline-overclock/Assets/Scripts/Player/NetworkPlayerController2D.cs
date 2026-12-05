@@ -11,12 +11,38 @@ namespace Breachline.Player
     [RequireComponent(typeof(Rigidbody2D), typeof(Collider2D))]
     public class NetworkPlayerController2D : NetworkBehaviour
     {
+        // Rythme tactique (lent) : on court pour se déplacer, on marche (Maj) pour rester silencieux,
+        // et on s'arrête pour tirer juste.
         [Header("Movement")]
-        [SerializeField] private float baseMoveSpeed = 6.5f;
-        [SerializeField] private float dashSpeed = 18f;
-        [SerializeField] private float dashDuration = 0.14f;
-        [SerializeField] private float baseDashCooldown = 2.2f;
+        [SerializeField] private float runSpeed = 4.4f;
+        [SerializeField] private float walkSpeed = 2.4f;
+        [SerializeField] private float dashSpeed = 13f;
+        [SerializeField] private float dashDuration = 0.16f;
+        [SerializeField] private float dashCooldown = 5f;
         [SerializeField] private int baseMaxHealth = 100;
+
+        public float RunSpeed => runSpeed * _modifiers.MoveSpeedMultiplier;
+        public float WalkSpeed => walkSpeed * _modifiers.MoveSpeedMultiplier;
+        private bool _walking;
+
+        /// <summary>Phase de préparation : on peut viser mais ni bouger ni tirer.</summary>
+        public static bool Frozen => Breachline.Game.MatchManager2v2.Instance != null
+                                     && Breachline.Game.MatchManager2v2.Instance.PrepSecondsLeft.Value > 0;
+
+        /// <summary>0 = immobile, 1 = course, >1 = dash. Sert à la dispersion des tirs (joueur local).</summary>
+        public float MovementFactor
+        {
+            get
+            {
+                if (_rb == null) return 0f;
+                if (_dashTimer > 0f) return 1.4f;
+                return Mathf.Clamp01(_rb.linearVelocity.magnitude / Mathf.Max(0.1f, RunSpeed));
+            }
+        }
+
+        /// <summary>Vrai si ce joueur voit ce point (cône + perception rapprochée). Utilisable côté serveur.</summary>
+        public bool CanSee(Vector2 point) => visionCone != null && visionCone.CanSeePoint(point);
+        public float ViewDistance => visionCone != null ? visionCone.ViewDistance : 14f;
 
         [Header("References")]
         [SerializeField] private FieldOfView2D visionCone;
@@ -249,7 +275,7 @@ namespace Breachline.Player
         {
             get
             {
-                float total = baseDashCooldown * _modifiers.DashCooldownMultiplier;
+                float total = dashCooldown * _modifiers.DashCooldownMultiplier;
                 return total > 0f ? Mathf.Clamp01(_dashCooldownTimer / total) : 0f;
             }
         }
@@ -258,96 +284,165 @@ namespace Breachline.Player
         {
             _dashDir = dir.normalized;
             _dashTimer = dashDuration;
-            _dashCooldownTimer = baseDashCooldown * _modifiers.DashCooldownMultiplier;
+            _dashCooldownTimer = dashCooldown * _modifiers.DashCooldownMultiplier;
             Breachline.Audio.Sfx.PlayAt(Breachline.Audio.SfxId.Dash, transform.position, 0.7f);
+            NoiseSystem.Emit(transform.position, TeamId.Value, NoiseKind.Dash);
         }
 
-        // ---- Bot (ami simulé lancé avec --vext-bot) ----
-        private float _botNextDecision;
+        // ---- Bot stratégique (ami simulé --vext-bot, et pilote auto de l'auto-test) ----
+        // Choisit un site par manche, s'y rend (course loin, marche silencieuse près du but), le tient,
+        // enquête sur les bruits ennemis, et s'arrête pour tirer juste.
         private float _botStuckTimer;
-        private float _botStrafeSign = 1f;
-        private Vector2 _botWander;
+        private Vector2 _botObjective;
+        private int _botObjectiveRound = -1;
+        private string _botObjectiveName = "-";
+        private float _botAvoidSign = 1f;
+        private float _botNextScan;
+        private float _botScanAngle;
+        private float _botStrafeUntil;
+        private Vector2 _botStrafeDir;
+        private float _botNextLog;
 
         /// <summary>Vrai quand le bot veut tirer (lu par NetworkWeapon2D).</summary>
         public bool BotWantsFire { get; private set; }
+
+        private void BotPickObjective()
+        {
+            var mgr = Breachline.Game.MatchManager2v2.Instance;
+            int round = mgr != null ? mgr.CurrentRound.Value : 0;
+            if (round == _botObjectiveRound) return;
+            _botObjectiveRound = round;
+            var zones = Breachline.Game.ControlZone.All;
+            if (zones.Count > 0)
+            {
+                var z = zones[Random.Range(0, zones.Count)];
+                _botObjective = (Vector2)z.transform.position + Random.insideUnitCircle * (z.Radius * 0.5f);
+                _botObjectiveName = z.Label;
+            }
+            else
+            {
+                _botObjective = Vector2.zero;
+                _botObjectiveName = "centre";
+            }
+        }
+
+        /// <summary>Direction vers la cible en contournant les obstacles proches (essais à ±30°, ±60°…).</summary>
+        private Vector2 BotSteer(Vector2 desired)
+        {
+            if (desired.sqrMagnitude < 0.0001f || visionCone == null) return desired;
+            desired.Normalize();
+            Vector2 pos = transform.position;
+            int mask = visionCone.ObstacleMask;
+            if (!Physics2D.CircleCast(pos, 0.42f, desired, 1.4f, mask)) return desired;
+            foreach (float a in new[] { 30f, 60f, 90f, 120f, 150f })
+            {
+                foreach (float s in new[] { _botAvoidSign, -_botAvoidSign })
+                {
+                    Vector2 d = Quaternion.Euler(0f, 0f, a * s) * desired;
+                    if (!Physics2D.CircleCast(pos, 0.42f, d, 1.4f, mask))
+                    {
+                        _botAvoidSign = s;
+                        return d;
+                    }
+                }
+            }
+            return -desired;
+        }
 
         private void BotUpdate()
         {
             if (_dashTimer > 0f) _dashTimer -= Time.deltaTime;
             if (_dashCooldownTimer > 0f) _dashCooldownTimer -= Time.deltaTime;
+            BotPickObjective();
+            Vector2 pos = transform.position;
 
-            if (Time.time >= _botNextDecision)
-            {
-                _botNextDecision = Time.time + Random.Range(0.8f, 1.8f);
-                _botWander = Random.insideUnitCircle.normalized;
-                // Se dirige à peu près vers l'ennemi vivant le plus proche (avec un écart pour contourner les murs)
-                NetworkPlayerController2D closest = null;
-                float bestD = float.MaxValue;
-                foreach (var other in AllPlayers)
-                {
-                    if (other == null || other == this || !other.IsAlive.Value || other.TeamId.Value == TeamId.Value) continue;
-                    float d = ((Vector2)other.transform.position - (Vector2)transform.position).sqrMagnitude;
-                    if (d < bestD) { bestD = d; closest = other; }
-                }
-                if (closest != null && _botStuckTimer <= 0f && Random.value < 0.75f)
-                {
-                    Vector2 toEnemy = ((Vector2)closest.transform.position - (Vector2)transform.position).normalized;
-                    _botWander = (Vector2)(Quaternion.Euler(0f, 0f, Random.Range(-55f, 55f)) * toEnemy);
-                }
-                _botStrafeSign = Random.value < 0.5f ? -1f : 1f;
-            }
-
-            // Ennemi visible le plus proche (dans le cône de vision, sans mur entre les deux)
+            // Ennemi visible le plus proche
             NetworkPlayerController2D target = null;
             float best = float.MaxValue;
             foreach (var other in AllPlayers)
             {
                 if (other == null || other == this || !other.IsAlive.Value || other.TeamId.Value == TeamId.Value) continue;
-                float d = ((Vector2)other.transform.position - (Vector2)transform.position).sqrMagnitude;
-                bool seen = visionCone == null || visionCone.CanSeePoint(other.transform.position);
-                if (seen && d < best) { best = d; target = other; }
+                float d = ((Vector2)other.transform.position - pos).sqrMagnitude;
+                if (CanSee(other.transform.position) && d < best) { best = d; target = other; }
             }
 
             Vector2 aim;
-            if (target != null)
+            Vector2 move = Vector2.zero;
+            _walking = false;
+            BotWantsFire = false;
+
+            if (Frozen)
             {
-                Vector2 to = (Vector2)target.transform.position - (Vector2)transform.position;
+                // Préparation : on regarde vers l'objectif
+                aim = _botObjective - pos;
+            }
+            else if (target != null)
+            {
+                // Combat : on s'arrête pour tirer juste ; petit pas de côté de temps en temps
+                Vector2 to = (Vector2)target.transform.position - pos;
                 aim = to;
-                Vector2 strafe = new Vector2(-to.y, to.x).normalized * _botStrafeSign;
-                Vector2 approach = to.magnitude > 8f ? to.normalized : (to.magnitude < 4f ? -to.normalized : Vector2.zero);
-                _moveInput = (strafe + approach).normalized;
-                BotWantsFire = true;
-                // Esquive latérale de temps en temps (teste aussi l'indicateur de dash)
-                if (_dashCooldownTimer <= 0f && Random.value < 0.6f * Time.deltaTime) StartDash(strafe);
+                float dist = to.magnitude;
+                if (Time.time < _botStrafeUntil) { move = _botStrafeDir; _walking = true; }
+                else if (Random.value < 0.35f * Time.deltaTime)
+                {
+                    _botStrafeDir = new Vector2(-to.y, to.x).normalized * (Random.value < 0.5f ? -1f : 1f);
+                    _botStrafeUntil = Time.time + Random.Range(0.4f, 0.9f);
+                }
+                else if (dist > 11f) { move = to.normalized; _walking = true; }
+                else if (dist < 3f) move = -to.normalized;
+                // Tire quand il vise à peu près juste
+                BotWantsFire = Vector2.Angle(transform.up, to) < 10f;
+                if (_dashCooldownTimer <= 0f && dist < 5f && Random.value < 0.4f * Time.deltaTime) StartDash(new Vector2(-to.y, to.x));
+            }
+            else if (NoiseSystem.TryGetRecentEnemyNoise(TeamId.Value, pos, 3f, out Vector2 heard))
+            {
+                // Bruit ennemi : on se tourne et on avance prudemment (en marchant)
+                aim = heard - pos;
+                if (aim.magnitude > 2.5f) { move = BotSteer(aim); _walking = true; }
             }
             else
             {
-                _moveInput = _botWander;
-                aim = _botWander;
-                BotWantsFire = false;
+                Vector2 toObj = _botObjective - pos;
+                float dist = toObj.magnitude;
+                if (dist > 1.2f)
+                {
+                    move = BotSteer(toObj);
+                    _walking = dist < 8f; // approche silencieuse
+                    aim = move;
+                }
+                else
+                {
+                    // Tient le site : balaye du regard
+                    if (Time.time >= _botNextScan)
+                    {
+                        _botNextScan = Time.time + Random.Range(1.2f, 2.5f);
+                        _botScanAngle = Random.Range(0f, 360f);
+                    }
+                    aim = Quaternion.Euler(0f, 0f, _botScanAngle) * Vector2.up;
+                }
             }
+            _moveInput = move.sqrMagnitude > 0.0001f ? move.normalized : Vector2.zero;
 
-            // Bloqué contre un mur : nouvelle direction
-            if (_rb != null && _moveInput.sqrMagnitude > 0.01f && _rb.linearVelocity.sqrMagnitude < 0.5f)
+            // Bloqué contre un mur : on change de côté de contournement
+            if (_rb != null && _moveInput.sqrMagnitude > 0.01f && _rb.linearVelocity.sqrMagnitude < 0.2f)
             {
                 _botStuckTimer += Time.deltaTime;
-                if (_botStuckTimer > 0.35f) { _botStuckTimer = 0f; _botNextDecision = 0f; }
+                if (_botStuckTimer > 0.5f) { _botStuckTimer = 0f; _botAvoidSign = -_botAvoidSign; }
             }
             else _botStuckTimer = 0f;
 
             if (aim.sqrMagnitude > 0.001f)
             {
                 float angle = Mathf.Atan2(aim.y, aim.x) * Mathf.Rad2Deg - 90f;
-                transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.Euler(0f, 0f, angle), Time.deltaTime * 10f);
+                transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.Euler(0f, 0f, angle), 360f * Time.deltaTime);
             }
 
             if (Time.time >= _botNextLog)
             {
                 _botNextLog = Time.time + 10f;
-                Debug.Log($"[Bot] pos={(Vector2)transform.position} vit={(_rb != null ? _rb.linearVelocity.magnitude : 0f):0.0} cible={(target != null ? target.PlayerName.Value.ToString() : "-")} pv={Health.Value} joueurs={AllPlayers.Count}");
+                Debug.Log($"[Bot] pos={pos} vit={(_rb != null ? _rb.linearVelocity.magnitude : 0f):0.0} objectif={_botObjectiveName} cible={(target != null ? target.PlayerName.Value.ToString() : "-")} pv={Health.Value}");
             }
         }
-        private float _botNextLog;
 
         private void Update()
         {
@@ -369,11 +464,12 @@ namespace Breachline.Player
             float x = (kb.dKey.isPressed ? 1f : 0f) - (kb.aKey.isPressed ? 1f : 0f);
             float y = (kb.wKey.isPressed ? 1f : 0f) - (kb.sKey.isPressed ? 1f : 0f);
             _moveInput = new Vector2(x, y).normalized;
+            _walking = kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed;
 
             if (_dashCooldownTimer > 0f) _dashCooldownTimer -= Time.deltaTime;
             if (_dashTimer > 0f) _dashTimer -= Time.deltaTime;
 
-            if (kb.spaceKey.wasPressedThisFrame && _dashCooldownTimer <= 0f && _moveInput.sqrMagnitude > 0.01f)
+            if (!Frozen && kb.spaceKey.wasPressedThisFrame && _dashCooldownTimer <= 0f && _moveInput.sqrMagnitude > 0.01f)
             {
                 StartDash(_moveInput);
             }
@@ -392,7 +488,7 @@ namespace Breachline.Player
 
         private void FixedUpdate()
         {
-            if (!IsOwner || !IsAlive.Value)
+            if (!IsOwner || !IsAlive.Value || Frozen)
             {
                 if (IsOwner) _rb.linearVelocity = Vector2.zero;
                 return;
@@ -404,12 +500,39 @@ namespace Breachline.Player
             }
             else
             {
-                _rb.linearVelocity = _moveInput * (baseMoveSpeed * _modifiers.MoveSpeedMultiplier);
+                _rb.linearVelocity = _moveInput * (_walking ? WalkSpeed : RunSpeed);
             }
+        }
+
+        // ---- Bruits de pas (calculés sur chaque client à partir des positions synchronisées) ----
+        private Vector2 _lastStepPos;
+        private float _stepDistance;
+        private bool _stepInit;
+
+        private void TrackFootsteps()
+        {
+            Vector2 p = transform.position;
+            if (!_stepInit || !IsAlive.Value) { _lastStepPos = p; _stepInit = true; _stepDistance = 0f; return; }
+            float moved = (p - _lastStepPos).magnitude;
+            _lastStepPos = p;
+            if (moved > 3f) { _stepDistance = 0f; return; } // téléportation (début de manche)
+            float speed = Time.deltaTime > 0f ? moved / Time.deltaTime : 0f;
+            // Course = bruit ; marche (Maj) = silencieux
+            if (speed > (walkSpeed + runSpeed) * 0.5f * _modifiers.MoveSpeedMultiplier)
+            {
+                _stepDistance += moved;
+                if (_stepDistance >= 1.7f)
+                {
+                    _stepDistance = 0f;
+                    NoiseSystem.Emit(p, TeamId.Value, NoiseKind.Footstep);
+                }
+            }
+            else _stepDistance = 0f;
         }
 
         private void LateUpdate()
         {
+            TrackFootsteps();
             if (_flashUntil > 0f && Time.time >= _flashUntil)
             {
                 _flashUntil = 0f;

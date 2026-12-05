@@ -81,16 +81,19 @@ namespace Breachline.UI
                 bool iWon = myTeam == (blueWon ? 0 : 1);
                 string title = myTeam < 0 ? $"MANCHE POUR L'ÉQUIPE {(blueWon ? "BLEUE" : "ROUGE")}" : iWon ? "MANCHE REMPORTÉE" : "MANCHE PERDUE";
                 Color col = myTeam < 0 ? Color.white : iWon ? new Color(0.45f, 0.95f, 0.6f) : new Color(1f, 0.42f, 0.42f);
-                string sub = mgr.LastRoundTimedOut.Value
-                    ? $"Temps écoulé — victoire aux PV restants   ·   BLEU {s0} — {s1} ROUGE"
-                    : $"BLEU {s0} — {s1} ROUGE";
+                string how = mgr.LastRoundEnd.Value == MatchManager2v2.RoundEndReason.Capture
+                    ? $"Site {mgr.LastCapturedSite.Value} capturé   ·   "
+                    : mgr.LastRoundEnd.Value == MatchManager2v2.RoundEndReason.Timeout
+                        ? "Temps écoulé — avantage aux sites puis aux PV   ·   "
+                        : "Équipe adverse éliminée   ·   ";
+                string sub = $"{how}BLEU {s0} — {s1} ROUGE";
                 ShowBanner(title, sub, col, 2.4f);
                 Breachline.Audio.Sfx.PlayUi(myTeam < 0 || iWon ? Breachline.Audio.SfxId.RoundWin : Breachline.Audio.SfxId.RoundLose, 0.8f);
             }
             else if (round != _lastRoundSeen && mgr.Phase.Value == MatchPhase.PlayingRound)
             {
                 _lastRoundSeen = round;
-                ShowBanner($"MANCHE {round}", "Éliminez l'équipe adverse — ZQSD/WASD pour bouger, clic pour tirer, Espace pour le dash",
+                ShowBanner($"MANCHE {round}", "Capturez un site (A/B) ou éliminez l'équipe adverse — Maj : marche silencieuse, immobile = tir précis",
                     new Color(0.96f, 0.62f, 0.04f), 2.2f);
                 Breachline.Audio.Sfx.PlayUi(Breachline.Audio.SfxId.RoundStart, 0.7f);
             }
@@ -237,7 +240,7 @@ namespace Breachline.UI
                 ? $"   <color=#{(secs <= 10 ? "FF5A4F" : "C9D1DE")}>{secs / 60}:{secs % 60:00}</color>"
                 : string.Empty;
             _scoreText.text = $"<color=#5AA9FF>BLEU {mgr.Team0Score.Value}</color>   —   MANCHE {mgr.CurrentRound.Value}{clock}   —   <color=#FF6B6B>{mgr.Team1Score.Value} ROUGE</color>";
-            _phaseText.text = PhaseLabel(mgr.Phase.Value);
+            _phaseText.text = mgr.Phase.Value == MatchPhase.PlayingRound ? RoundStatus(mgr) : PhaseLabel(mgr.Phase.Value);
 
             string presenceKey = $"{mgr.Phase.Value}:{mgr.CurrentRound.Value}:{mgr.Team0Score.Value}-{mgr.Team1Score.Value}";
             if (presenceKey != _lastPresenceKey)
@@ -323,6 +326,22 @@ namespace Breachline.UI
                 case CardRarity.Rare: return new Color(0.30f, 0.62f, 1f);
                 default: return new Color(0.62f, 0.68f, 0.76f);
             }
+        }
+
+        /// <summary>Pendant la manche : compte à rebours de préparation, puis état des sites.</summary>
+        private static string RoundStatus(MatchManager2v2 mgr)
+        {
+            if (mgr.PrepSecondsLeft.Value > 0)
+                return $"<color=#F5A00A>Préparation — départ dans {mgr.PrepSecondsLeft.Value}</color>   ·   placez-vous, observez";
+            return $"{SiteStatus("A", mgr.CaptureA.Value, mgr.ContestedA.Value)}      {SiteStatus("B", mgr.CaptureB.Value, mgr.ContestedB.Value)}";
+        }
+
+        private static string SiteStatus(string label, float progress, bool contested)
+        {
+            if (contested) return $"<color=#FFCC33>SITE {label} : CONTESTÉ</color>";
+            if (Mathf.Abs(progress) < 0.005f) return $"<color=#C9D1DE>SITE {label} : neutre</color>";
+            string col = progress > 0f ? "5AA9FF" : "FF6B6B";
+            return $"<color=#{col}>SITE {label} : {Mathf.Abs(progress) * 100f:0}%</color>";
         }
 
         private static string PhaseLabel(MatchPhase phase)

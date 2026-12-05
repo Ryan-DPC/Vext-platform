@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using Breachline.Cards;
 using Breachline.Player;
+using Unity.Collections;
 using Unity.Netcode;
 using UnityEngine;
 
@@ -42,22 +43,52 @@ namespace Breachline.Game
         private int _losingTeamForDraft = -1;
         private float _draftEndTime;
         private List<string> _offeredCardIds = new List<string>();
-        [SerializeField] private float roundEndPauseSeconds = 2.5f;
+        [SerializeField] private float roundEndPauseSeconds = 3f;
         private float _roundEndAt = -1f;
-        [SerializeField] private float roundTimeSeconds = 75f;
+
+        // ---- Rythme stratégique ----
+        [Header("Manche (rythme lent)")]
+        [SerializeField] private float roundSeconds = 120f;
+        [SerializeField] private float prepSeconds = 5f;
+        [Tooltip("Secondes de présence seule sur un site pour le capturer")]
+        [SerializeField] private float captureSeconds = 12f;
         private float _roundDeadline;
+        private float _prepEnd;
+        private float _roundStartTime;
+        private float _firstContactTime = -1f;
+        private int _pelletsFiredAtStart, _pelletsHitAtStart;
+
+        public enum RoundEndReason { Elimination = 0, Timeout = 1, Capture = 2 }
 
         /// <summary>Secondes restantes dans la manche (mis à jour par le serveur chaque seconde).</summary>
         public readonly NetworkVariable<int> RoundSecondsLeft = new NetworkVariable<int>(
             0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
 
-        /// <summary>Vrai si la dernière manche s'est terminée au chrono (départage aux PV).</summary>
-        public readonly NetworkVariable<bool> LastRoundTimedOut = new NetworkVariable<bool>(
+        /// <summary>Secondes de préparation restantes (on ne bouge ni ne tire tant que &gt; 0).</summary>
+        public readonly NetworkVariable<int> PrepSecondsLeft = new NetworkVariable<int>(
+            0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        /// <summary>Comment s'est terminée la dernière manche.</summary>
+        public readonly NetworkVariable<RoundEndReason> LastRoundEnd = new NetworkVariable<RoundEndReason>(
+            RoundEndReason.Elimination, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        /// <summary>Site capturé à la dernière manche (A/B), si capture.</summary>
+        public readonly NetworkVariable<FixedString32Bytes> LastCapturedSite = new NetworkVariable<FixedString32Bytes>(
+            "", NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        /// <summary>Progression des sites (dans l'ordre de ControlZone.All trié par nom) : -1 rouge … +1 bleu.</summary>
+        public readonly NetworkVariable<float> CaptureA = new NetworkVariable<float>(
+            0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        public readonly NetworkVariable<float> CaptureB = new NetworkVariable<float>(
+            0f, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        public readonly NetworkVariable<bool> ContestedA = new NetworkVariable<bool>(
+            false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        public readonly NetworkVariable<bool> ContestedB = new NetworkVariable<bool>(
             false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
 
         private float RoundDuration => Breachline.Vext.VextBridge.Config.RoundSeconds > 0f
             ? Breachline.Vext.VextBridge.Config.RoundSeconds
-            : roundTimeSeconds;
+            : roundSeconds;
         private int _pendingLoser;
         private bool _pendingMatchOver;
 
@@ -106,6 +137,26 @@ namespace Breachline.Game
             _players.Remove(clientId);
         }
 
+        /// <summary>Zones de capture triées (A puis B).</summary>
+        public static ControlZone ZoneA => ZoneAt(0);
+        public static ControlZone ZoneB => ZoneAt(1);
+        private static ControlZone ZoneAt(int i)
+        {
+            var zones = ControlZone.All;
+            if (zones.Count <= i) return null;
+            var sorted = new List<ControlZone>(zones);
+            sorted.Sort((a, b) => string.CompareOrdinal(a.Label, b.Label));
+            return sorted[i];
+        }
+
+        private void LateUpdate()
+        {
+            // Affichage des sites sur tous les clients
+            var a = ZoneA; var b = ZoneB;
+            if (a != null) { a.Progress = CaptureA.Value; a.Contested = ContestedA.Value; }
+            if (b != null) { b.Progress = CaptureB.Value; b.Contested = ContestedB.Value; }
+        }
+
         private void Update()
         {
             if (!IsServer) return;
@@ -114,21 +165,27 @@ namespace Breachline.Game
             {
                 if (_roundEndAt > 0f)
                 {
-                    // Courte pause après l'élimination : bannière + effet de mort visibles avant le draft
+                    // Courte pause après la fin de manche : bannière + effet visibles avant le draft
                     if (Time.time >= _roundEndAt)
                     {
                         _roundEndAt = -1f;
                         if (_pendingMatchOver) Phase.Value = MatchPhase.MatchOver;
                         else StartCardDraftServer(_pendingLoser);
                     }
+                    return;
                 }
-                else
-                {
-                    int left = Mathf.Max(0, Mathf.CeilToInt(_roundDeadline - Time.time));
-                    if (RoundSecondsLeft.Value != left) RoundSecondsLeft.Value = left;
-                    if (left <= 0) EndRoundOnTimeout();
-                    else CheckRoundElimination();
-                }
+
+                // Préparation : on se place, on observe
+                int prep = Mathf.Max(0, Mathf.CeilToInt(_prepEnd - Time.time));
+                if (PrepSecondsLeft.Value != prep) PrepSecondsLeft.Value = prep;
+                if (prep > 0) return;
+
+                int left = Mathf.Max(0, Mathf.CeilToInt(_roundDeadline - Time.time));
+                if (RoundSecondsLeft.Value != left) RoundSecondsLeft.Value = left;
+                TrackFirstContact();
+                if (left <= 0) { EndRoundOnTimeout(); return; }
+                if (UpdateCapture(ZoneA, CaptureA, ContestedA) || UpdateCapture(ZoneB, CaptureB, ContestedB)) return;
+                CheckRoundElimination();
             }
             else if (Phase.Value == MatchPhase.CardDraft && Time.time >= _draftEndTime)
             {
@@ -136,18 +193,70 @@ namespace Breachline.Game
             }
         }
 
-        /// <summary>Chrono écoulé : l'équipe qui a le plus de PV (en % du max) gagne ; égalité = manche rejouée.</summary>
+        /// <summary>Capture d'un site : présence seule = progression ; deux équipes = contesté (gelé) ; vide = lente décroissance.</summary>
+        private bool UpdateCapture(ControlZone zone, NetworkVariable<float> progress, NetworkVariable<bool> contested)
+        {
+            if (zone == null) return false;
+            int blue = 0, red = 0;
+            foreach (var p in _players.Values)
+            {
+                if (p == null || !p.IsAlive.Value || !zone.Contains(p.transform.position)) continue;
+                if (p.TeamId.Value == 0) blue++; else red++;
+            }
+            bool isContested = blue > 0 && red > 0;
+            if (contested.Value != isContested) contested.Value = isContested;
+
+            float v = progress.Value;
+            float step = Time.deltaTime / Mathf.Max(1f, captureSeconds);
+            if (isContested) { }
+            else if (blue > 0) v += v < 0f ? step * 2f : step;   // neutraliser l'adversaire va deux fois plus vite
+            else if (red > 0) v -= v > 0f ? step * 2f : step;
+            else v = Mathf.MoveTowards(v, 0f, step * 0.3f);
+            v = Mathf.Clamp(v, -1f, 1f);
+            if (!Mathf.Approximately(v, progress.Value)) progress.Value = v;
+
+            if (Mathf.Abs(v) >= 1f)
+            {
+                LastCapturedSite.Value = zone.Label;
+                Debug.Log($"[Match] Site {zone.Label} capturé par l'équipe {(v > 0 ? "BLEUE" : "ROUGE")}");
+                DeclareRoundWinner(v > 0 ? 0 : 1, RoundEndReason.Capture);
+                return true;
+            }
+            return false;
+        }
+
+        private void TrackFirstContact()
+        {
+            if (_firstContactTime >= 0f) return;
+            foreach (var p in _players.Values)
+                foreach (var q in _players.Values)
+                {
+                    if (p == null || q == null || p.TeamId.Value == q.TeamId.Value || !p.IsAlive.Value || !q.IsAlive.Value) continue;
+                    if (!p.CanSee(q.transform.position)) continue;
+                    _firstContactTime = Time.time - _prepEnd;
+                    Debug.Log($"[Match] Premier contact après {_firstContactTime:0.0}s");
+                    return;
+                }
+        }
+
+        /// <summary>
+        /// Chrono écoulé : l'équipe la plus avancée sur les sites gagne ; sinon celle qui a le plus de PV (en %) ;
+        /// égalité parfaite = manche rejouée.
+        /// </summary>
         private void EndRoundOnTimeout()
         {
+            float cap = CaptureA.Value + CaptureB.Value;
             float hp0 = TeamHealthRatio(0), hp1 = TeamHealthRatio(1);
-            Debug.Log($"[Match] Temps écoulé — PV restants BLEU {hp0 * 100f:0}% / ROUGE {hp1 * 100f:0}%");
+            Debug.Log($"[Match] Temps écoulé — sites {cap:+0.00;-0.00;0}, PV restants BLEU {hp0 * 100f:0}% / ROUGE {hp1 * 100f:0}%");
+            if (Mathf.Abs(cap) > 0.01f) { DeclareRoundWinner(cap > 0f ? 0 : 1, RoundEndReason.Timeout); return; }
             if (Mathf.Abs(hp0 - hp1) < 0.001f)
             {
                 Debug.Log("[Match] Égalité : la manche est rejouée");
+                LogRoundEnd("égalité (rejouée)");
                 StartNextRoundServer();
                 return;
             }
-            DeclareRoundWinner(hp0 > hp1 ? 0 : 1, timedOut: true);
+            DeclareRoundWinner(hp0 > hp1 ? 0 : 1, RoundEndReason.Timeout);
         }
 
         private float TeamHealthRatio(int team)
@@ -170,17 +279,27 @@ namespace Breachline.Game
 
             if (team0Alive && team1Alive) return;
 
-            DeclareRoundWinner(team0Alive ? 0 : 1, timedOut: false);
+            DeclareRoundWinner(team0Alive ? 0 : 1, RoundEndReason.Elimination);
         }
 
-        private void DeclareRoundWinner(int winnerTeam, bool timedOut)
+        private void LogRoundEnd(string reason)
+        {
+            int fired = Breachline.Combat.NetworkWeapon2D.PelletsFired - _pelletsFiredAtStart;
+            int hit = Breachline.Combat.NetworkProjectile2D.PelletsHit - _pelletsHitAtStart;
+            float duration = Time.time - _prepEnd;
+            string contact = _firstContactTime >= 0f ? $"{_firstContactTime:0.0}s" : "aucun";
+            Debug.Log($"[Match] Fin de manche {CurrentRound.Value} : {reason}, durée {duration:0.0}s, premier contact {contact}, précision {hit}/{fired}");
+        }
+
+        private void DeclareRoundWinner(int winnerTeam, RoundEndReason reason)
         {
             int loserTeam = winnerTeam == 0 ? 1 : 0;
-            LastRoundTimedOut.Value = timedOut;
+            LastRoundEnd.Value = reason;
 
             if (winnerTeam == 0) Team0Score.Value++;
             else Team1Score.Value++;
             Debug.Log($"[Match] Manche {CurrentRound.Value} gagnée par l'équipe {(winnerTeam == 0 ? "BLEUE" : "ROUGE")} ({Team0Score.Value}-{Team1Score.Value})");
+            LogRoundEnd(reason == RoundEndReason.Capture ? $"capture du site {LastCapturedSite.Value}" : reason == RoundEndReason.Timeout ? "temps écoulé" : "élimination");
 
             _pendingMatchOver = Team0Score.Value >= roundsToWin || Team1Score.Value >= roundsToWin;
             _pendingLoser = loserTeam;
@@ -237,8 +356,17 @@ namespace Breachline.Game
         private void StartNextRoundServer()
         {
             _roundEndAt = -1f;
-            _roundDeadline = Time.time + RoundDuration;
+            _prepEnd = Time.time + prepSeconds;
+            _roundDeadline = _prepEnd + RoundDuration;
+            _firstContactTime = -1f;
+            _pelletsFiredAtStart = Breachline.Combat.NetworkWeapon2D.PelletsFired;
+            _pelletsHitAtStart = Breachline.Combat.NetworkProjectile2D.PelletsHit;
+            PrepSecondsLeft.Value = Mathf.CeilToInt(prepSeconds);
             RoundSecondsLeft.Value = Mathf.CeilToInt(RoundDuration);
+            CaptureA.Value = 0f;
+            CaptureB.Value = 0f;
+            ContestedA.Value = false;
+            ContestedB.Value = false;
             CurrentRound.Value++;
             Phase.Value = MatchPhase.PlayingRound;
             Debug.Log($"[Match] Début de la manche {CurrentRound.Value} ({_players.Count} joueurs)");

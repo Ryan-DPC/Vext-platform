@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using Breachline.Player;
 using Breachline.Vext;
 using UnityEngine;
@@ -16,6 +16,8 @@ namespace Breachline.UI
         private Font _font;
         private RectTransform _canvasRt;
         private RectTransform _crosshair;
+        /// <summary>Écart actuel des branches du viseur (px), pour l'auto-test.</summary>
+        public static float CrosshairGap;
         private readonly List<Image> _crossParts = new List<Image>();
         private float _hitMarkerUntil;
         private Image _dashFill;
@@ -92,8 +94,10 @@ namespace Breachline.UI
                          (new Vector2(11, 0), new Vector2(10, 3)), (new Vector2(-11, 0), new Vector2(10, 3)),
                          (Vector2.zero, new Vector2(3, 3)) })
             {
-                Img(_crosshair, "Shadow", pos, size + new Vector2(2, 2), shadow);
-                _crossParts.Add(Img(_crosshair, "Line", pos, size, white));
+                var sh = Img(_crosshair, "Shadow", pos, size + new Vector2(2, 2), shadow);
+                var ln = Img(_crosshair, "Line", pos, size, white);
+                _crossParts.Add(ln);
+                if (pos != Vector2.zero) { _arms.Add((sh.rectTransform, pos)); _arms.Add((ln.rectTransform, pos)); }
             }
             // Marqueur de touche : 4 petits traits en X, invisibles hors touche
             foreach (var pos in new[] { new Vector2(10, 10), new Vector2(-10, 10), new Vector2(10, -10), new Vector2(-10, -10) })
@@ -105,6 +109,8 @@ namespace Breachline.UI
         }
 
         private readonly List<Image> _hitBars = new List<Image>();
+        private readonly List<(RectTransform rt, Vector2 basePos)> _arms = new List<(RectTransform, Vector2)>();
+        private float _armOffset;
 
         private void BuildDash(Transform parent)
         {
@@ -202,6 +208,25 @@ namespace Breachline.UI
             foreach (var bar in _hitBars) bar.color = new Color(1f, 0.3f, 0.25f, hitA);
             float spread = 1f + 0.25f * hitA;
             _crosshair.localScale = new Vector3(spread, spread, 1f);
+
+            // Écartement du viseur = dispersion réelle de l'arme (immobile = serré, course = large)
+            float target = 0f;
+            if (inRound)
+            {
+                var weapon = local.GetComponent<Breachline.Combat.NetworkWeapon2D>();
+                var cam = Camera.main;
+                if (weapon != null && cam != null && cam.orthographic)
+                {
+                    float halfDeg = weapon.CurrentSpread * 0.5f;
+                    float worldOff = Mathf.Tan(halfDeg * Mathf.Deg2Rad) * 5f;
+                    float canvasScale = _canvasRt.localScale.x > 0f ? _canvasRt.localScale.x : 1f;
+                    float px = worldOff / (cam.orthographicSize * 2f) * Screen.height / canvasScale;
+                    target = Mathf.Clamp(px - 6f, 0f, 60f);
+                }
+            }
+            _armOffset = Mathf.Lerp(_armOffset, target, 1f - Mathf.Exp(-14f * Time.unscaledDeltaTime));
+            foreach (var (rt, basePos) in _arms) rt.anchoredPosition = basePos + basePos.normalized * _armOffset;
+            CrosshairGap = _armOffset;
 
             // Jauge de dash
             bool showDash = inRound;

@@ -38,6 +38,14 @@ namespace Breachline.Testing
         private int _kills, _timeouts, _maxFeed;
         private bool _clockShot;
 
+        // Rythme (jeu stratégique lent)
+        private struct RoundStat { public string Reason; public float Duration; public float FirstContact; public int Hit, Fired; }
+        private readonly List<RoundStat> _rounds = new List<RoundStat>();
+        private bool _prepShot, _siteShot, _contestShot;
+        private float _gapStill = -1f, _gapMoving = -1f;
+        private static readonly System.Text.RegularExpressions.Regex RoundEndRx = new System.Text.RegularExpressions.Regex(
+            @"Fin de manche \d+ : (.+?), durée ([\d.,]+)s, premier contact (\S+?)s?, précision (\d+)/(\d+)");
+
         // Demi-dimensions de l'arène (murs extérieurs à ±27 / ±17)
         private static readonly Vector2 ArenaHalf = new Vector2(27f, 17f);
 
@@ -71,11 +79,26 @@ namespace Breachline.Testing
             else if (msg.StartsWith("[Match]"))
             {
                 if (msg.Contains(" élimine ")) _kills++;
+                var m = RoundEndRx.Match(msg);
+                if (m.Success)
+                {
+                    _rounds.Add(new RoundStat
+                    {
+                        Reason = m.Groups[1].Value,
+                        Duration = ParseF(m.Groups[2].Value),
+                        FirstContact = m.Groups[3].Value == "aucun" ? -1f : ParseF(m.Groups[3].Value),
+                        Hit = int.Parse(m.Groups[4].Value),
+                        Fired = int.Parse(m.Groups[5].Value)
+                    });
+                }
                 if (msg.Contains("Temps écoulé")) _timeouts++;
                 // Les « touché » sont nombreux : on garde les événements importants dans le rapport
                 if (!msg.Contains(" touché ")) Log(msg);
             }
         }
+
+        private static float ParseF(string s) =>
+            float.TryParse(s.Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float v) ? v : 0f;
 
         private void Log(string line) => _report.AppendLine($"[{Time.realtimeSinceStartup - _t0,6:0.0}s] {line}");
 
@@ -180,6 +203,28 @@ namespace Breachline.Testing
                 {
                     _clockShot = true;
                     yield return Capture("chrono_fin");
+                }
+
+                // Phase de préparation et sites
+                if (mgr != null && mgr.Phase.Value == MatchPhase.PlayingRound)
+                {
+                    if (!_prepShot && mgr.PrepSecondsLeft.Value > 0 && mgr.PrepSecondsLeft.Value <= 3)
+                    {
+                        _prepShot = true;
+                        if (local != null && local.GetComponent<Rigidbody2D>() is Rigidbody2D rb && rb.linearVelocity.sqrMagnitude > 0.05f)
+                            Warn("Le joueur bouge pendant la préparation (gel inactif ?)");
+                        yield return Capture("preparation");
+                    }
+                    float capMax = Mathf.Max(Mathf.Abs(mgr.CaptureA.Value), Mathf.Abs(mgr.CaptureB.Value));
+                    if (!_siteShot && capMax >= 0.5f) { _siteShot = true; yield return Capture("site_capture"); }
+                    if (!_contestShot && (mgr.ContestedA.Value || mgr.ContestedB.Value)) { _contestShot = true; yield return Capture("site_conteste"); }
+                }
+                // Viseur : écart immobile vs en mouvement
+                if (local != null && local.IsAlive.Value && local.GetComponent<Rigidbody2D>() is Rigidbody2D lrb)
+                {
+                    float sp = lrb.linearVelocity.magnitude;
+                    if (sp < 0.1f) _gapStill = _gapStill < 0f ? CombatHud.CrosshairGap : Mathf.Min(_gapStill, CombatHud.CrosshairGap);
+                    else if (sp > local.RunSpeed * 0.8f) _gapMoving = Mathf.Max(_gapMoving, CombatHud.CrosshairGap);
                 }
 
                 // Bannière (début / fin de manche)
@@ -346,6 +391,36 @@ namespace Breachline.Testing
             Log($"Contrôle des sprites : {missing} manquant(s)");
         }
 
+        /// <summary>Rythme : un jeu stratégique veut des manches longues, un premier contact tardif et des tirs posés.</summary>
+        private void ReportPacing()
+        {
+            int fired = Breachline.Combat.NetworkWeapon2D.PelletsFired, hit = Breachline.Combat.NetworkProjectile2D.PelletsHit;
+            Log($"Précision globale : {hit}/{fired} plombs ({(fired > 0 ? 100f * hit / fired : 0f):0}%)");
+            Log($"Bruits émis : {NoiseSystem.EmittedCount}, repères affichés : {NoiseSystem.MarkerCount}");
+            Log($"Viseur : écart immobile {_gapStill:0.0}px, en course {_gapMoving:0.0}px");
+            if (_gapStill >= 0f && _gapMoving >= 0f && _gapMoving <= _gapStill + 2f)
+                Warn("Le viseur ne s'écarte pas en courant (pénalité de mouvement invisible)");
+
+            if (_rounds.Count == 0) { Log("Rythme : aucune manche terminée"); return; }
+            float sumDur = 0f, sumContact = 0f;
+            int contacts = 0;
+            var reasons = new Dictionary<string, int>();
+            foreach (var r in _rounds)
+            {
+                sumDur += r.Duration;
+                if (r.FirstContact >= 0f) { sumContact += r.FirstContact; contacts++; }
+                string key = r.Reason.StartsWith("capture") ? "capture" : r.Reason;
+                reasons[key] = reasons.TryGetValue(key, out int n) ? n + 1 : 1;
+            }
+            float avg = sumDur / _rounds.Count;
+            var rs = new StringBuilder();
+            foreach (var kv in reasons) rs.Append($"{kv.Key} {kv.Value}, ");
+            Log($"Rythme : {_rounds.Count} manche(s), durée moyenne {avg:0.0}s, premier contact moyen {(contacts > 0 ? (sumContact / contacts).ToString("0.0") + "s" : "aucun")}, fins : {rs.ToString().TrimEnd(',', ' ')}");
+            bool shortTest = VextBridge.Config.RoundSeconds > 0f && VextBridge.Config.RoundSeconds < 60f;
+            if (!shortTest && avg < 35f) Warn($"Manches trop courtes ({avg:0.0}s en moyenne) : rythme trop rapide pour un jeu stratégique");
+            if (!shortTest && contacts > 0 && sumContact / contacts < 8f) Warn($"Premier contact trop tôt ({sumContact / contacts:0.0}s) : pas le temps de se placer");
+        }
+
         private IEnumerator Finish()
         {
             var mgr = MatchManager2v2.Instance;
@@ -370,6 +445,8 @@ namespace Breachline.Testing
             Breachline.Audio.Sfx.PlayCount.TryGetValue(Breachline.Audio.SfxId.Shot, out int shots);
             Breachline.Audio.Sfx.PlayCount.TryGetValue(Breachline.Audio.SfxId.ShotHeavy, out int heavy);
             if (shots + heavy == 0) Warn("Aucun son de tir joué");
+
+            ReportPacing();
 
             // Fil des éliminations
             if (_kills > 0 && _maxFeed == 0) Warn($"{_kills} élimination(s) mais le fil des éliminations est resté vide");
