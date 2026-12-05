@@ -44,6 +44,20 @@ namespace Breachline.Game
         private List<string> _offeredCardIds = new List<string>();
         [SerializeField] private float roundEndPauseSeconds = 2.5f;
         private float _roundEndAt = -1f;
+        [SerializeField] private float roundTimeSeconds = 75f;
+        private float _roundDeadline;
+
+        /// <summary>Secondes restantes dans la manche (mis à jour par le serveur chaque seconde).</summary>
+        public readonly NetworkVariable<int> RoundSecondsLeft = new NetworkVariable<int>(
+            0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        /// <summary>Vrai si la dernière manche s'est terminée au chrono (départage aux PV).</summary>
+        public readonly NetworkVariable<bool> LastRoundTimedOut = new NetworkVariable<bool>(
+            false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        private float RoundDuration => Breachline.Vext.VextBridge.Config.RoundSeconds > 0f
+            ? Breachline.Vext.VextBridge.Config.RoundSeconds
+            : roundTimeSeconds;
         private int _pendingLoser;
         private bool _pendingMatchOver;
 
@@ -110,13 +124,43 @@ namespace Breachline.Game
                 }
                 else
                 {
-                    CheckRoundElimination();
+                    int left = Mathf.Max(0, Mathf.CeilToInt(_roundDeadline - Time.time));
+                    if (RoundSecondsLeft.Value != left) RoundSecondsLeft.Value = left;
+                    if (left <= 0) EndRoundOnTimeout();
+                    else CheckRoundElimination();
                 }
             }
             else if (Phase.Value == MatchPhase.CardDraft && Time.time >= _draftEndTime)
             {
                 StartNextRoundServer();
             }
+        }
+
+        /// <summary>Chrono écoulé : l'équipe qui a le plus de PV (en % du max) gagne ; égalité = manche rejouée.</summary>
+        private void EndRoundOnTimeout()
+        {
+            float hp0 = TeamHealthRatio(0), hp1 = TeamHealthRatio(1);
+            Debug.Log($"[Match] Temps écoulé — PV restants BLEU {hp0 * 100f:0}% / ROUGE {hp1 * 100f:0}%");
+            if (Mathf.Abs(hp0 - hp1) < 0.001f)
+            {
+                Debug.Log("[Match] Égalité : la manche est rejouée");
+                StartNextRoundServer();
+                return;
+            }
+            DeclareRoundWinner(hp0 > hp1 ? 0 : 1, timedOut: true);
+        }
+
+        private float TeamHealthRatio(int team)
+        {
+            float sum = 0f;
+            int n = 0;
+            foreach (var p in _players.Values)
+            {
+                if (p.TeamId.Value != team) continue;
+                n++;
+                if (p.IsAlive.Value) sum += p.Health.Value / (float)Mathf.Max(1, p.MaxHealth);
+            }
+            return n > 0 ? sum / n : 0f;
         }
 
         private void CheckRoundElimination()
@@ -126,8 +170,13 @@ namespace Breachline.Game
 
             if (team0Alive && team1Alive) return;
 
-            int winnerTeam = team0Alive ? 0 : 1;
+            DeclareRoundWinner(team0Alive ? 0 : 1, timedOut: false);
+        }
+
+        private void DeclareRoundWinner(int winnerTeam, bool timedOut)
+        {
             int loserTeam = winnerTeam == 0 ? 1 : 0;
+            LastRoundTimedOut.Value = timedOut;
 
             if (winnerTeam == 0) Team0Score.Value++;
             else Team1Score.Value++;
@@ -188,6 +237,8 @@ namespace Breachline.Game
         private void StartNextRoundServer()
         {
             _roundEndAt = -1f;
+            _roundDeadline = Time.time + RoundDuration;
+            RoundSecondsLeft.Value = Mathf.CeilToInt(RoundDuration);
             CurrentRound.Value++;
             Phase.Value = MatchPhase.PlayingRound;
             Debug.Log($"[Match] Début de la manche {CurrentRound.Value} ({_players.Count} joueurs)");

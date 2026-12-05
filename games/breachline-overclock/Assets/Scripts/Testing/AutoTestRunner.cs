@@ -35,6 +35,8 @@ namespace Breachline.Testing
         private int _enemySeenShots, _hitShots, _deathShots, _bannerShots;
         private string _lastBanner = string.Empty;
         private int _framesEnemyVisible, _framesInRound;
+        private int _kills, _timeouts, _maxFeed;
+        private bool _clockShot;
 
         // Demi-dimensions de l'arène (murs extérieurs à ±27 / ±17)
         private static readonly Vector2 ArenaHalf = new Vector2(27f, 17f);
@@ -67,7 +69,12 @@ namespace Breachline.Testing
             else if (type == LogType.Warning && !msg.StartsWith("[Bot]"))
                 _warnings.Add($"Avertissement Unity : {msg}");
             else if (msg.StartsWith("[Match]"))
-                Log(msg);
+            {
+                if (msg.Contains(" élimine ")) _kills++;
+                if (msg.Contains("Temps écoulé")) _timeouts++;
+                // Les « touché » sont nombreux : on garde les événements importants dans le rapport
+                if (!msg.Contains(" touché ")) Log(msg);
+            }
         }
 
         private void Log(string line) => _report.AppendLine($"[{Time.realtimeSinceStartup - _t0,6:0.0}s] {line}");
@@ -101,6 +108,7 @@ namespace Breachline.Testing
             File.WriteAllBytes(file, tex.EncodeToPNG());
             string analysis = AnalyzeImage(tex, name);
             Destroy(tex);
+            CheckUi(name);
             Log($"Capture {Path.GetFileName(file)} — {analysis}");
         }
 
@@ -166,6 +174,13 @@ namespace Breachline.Testing
                 var mgr = MatchManager2v2.Instance;
                 var players = FindObjectsByType<NetworkPlayerController2D>(FindObjectsSortMode.None);
                 var local = NetworkPlayerController2D.Local;
+
+                if (ui.CombatHud != null) _maxFeed = Mathf.Max(_maxFeed, ui.CombatHud.KillFeedCount);
+                if (!_clockShot && mgr != null && mgr.Phase.Value == MatchPhase.PlayingRound && mgr.RoundSecondsLeft.Value > 0 && mgr.RoundSecondsLeft.Value <= 8)
+                {
+                    _clockShot = true;
+                    yield return Capture("chrono_fin");
+                }
 
                 // Bannière (début / fin de manche)
                 string banner = ui.CurrentBanner;
@@ -259,6 +274,54 @@ namespace Breachline.Testing
             yield return Finish();
         }
 
+        private readonly HashSet<string> _uiIssues = new HashSet<string>();
+        private static readonly Vector3[] Corners = new Vector3[4];
+
+        /// <summary>
+        /// Contrôle de l'interface affichée : texte coupé (plus haut/large que sa boîte) et éléments hors de l'écran.
+        /// Chaque problème n'est signalé qu'une fois.
+        /// </summary>
+        private void CheckUi(string captureName)
+        {
+            var screen = new Rect(0, 0, Screen.width, Screen.height);
+            foreach (var text in FindObjectsByType<UnityEngine.UI.Text>(FindObjectsSortMode.None))
+            {
+                if (!text.isActiveAndEnabled || string.IsNullOrWhiteSpace(text.text) || text.color.a < 0.05f) continue;
+                var group = text.GetComponentInParent<CanvasGroup>();
+                if (group != null && group.alpha < 0.05f) continue;
+
+                var rt = text.rectTransform;
+                Vector2 size = rt.rect.size;
+                string label = $"{text.gameObject.name} « {Shorten(text.text)} »";
+                float px = text.fontSize * (text.canvas != null ? text.canvas.scaleFactor : 1f);
+                if (px < 10f)
+                    ReportUi($"texte trop petit pour être lu : {label} ({px:0.0} px) [{captureName}]", text.gameObject.name + "#s");
+                if (text.verticalOverflow == VerticalWrapMode.Truncate && text.preferredHeight > size.y + 2f)
+                    ReportUi($"texte coupé en hauteur : {label} ({text.preferredHeight:0}>{size.y:0}) [{captureName}]", text.gameObject.name + "#h");
+                if (text.horizontalOverflow == HorizontalWrapMode.Overflow && text.preferredWidth > size.x + 2f)
+                    ReportUi($"texte qui déborde en largeur : {label} [{captureName}]", text.gameObject.name + "#w");
+
+                rt.GetWorldCorners(Corners);
+                var r = Rect.MinMaxRect(Corners[0].x, Corners[0].y, Corners[2].x, Corners[2].y);
+                // On tolère quelques pixels ; on ne vérifie que la zone réellement occupée par le texte
+                float usedW = Mathf.Min(r.width, text.preferredWidth * text.canvas.scaleFactor);
+                var used = new Rect(r.center.x - usedW / 2f, r.y, usedW, r.height);
+                if (used.xMin < -4 || used.xMax > screen.width + 4 || used.yMin < -4 || used.yMax > screen.height + 4)
+                    ReportUi($"texte hors écran : {label} [{captureName}]", text.gameObject.name + "#o");
+            }
+        }
+
+        private void ReportUi(string message, string key)
+        {
+            if (_uiIssues.Add(key)) Warn("Interface : " + message);
+        }
+
+        private static string Shorten(string s)
+        {
+            s = System.Text.RegularExpressions.Regex.Replace(s, "<.*?>", "").Replace("\n", " ");
+            return s.Length > 40 ? s.Substring(0, 40) + "…" : s;
+        }
+
         private void CheckMissingSprites()
         {
             int missing = 0;
@@ -293,6 +356,24 @@ namespace Breachline.Testing
             if (_fpsSamples > 0) Log($"FPS moyen {_fpsAccum / _fpsSamples:0} / min {_fpsMin:0}");
             if (_framesInRound > 0) Log($"Ennemi visible {100f * _framesEnemyVisible / _framesInRound:0}% du temps de manche");
             if (_hitShots == 0) Warn("Aucun impact capturé (personne n'a été touché à l'écran)");
+
+            // Sons : chaque son doit être audible, et les sons de combat doivent avoir été joués
+            var played = new StringBuilder();
+            foreach (Breachline.Audio.SfxId id in System.Enum.GetValues(typeof(Breachline.Audio.SfxId)))
+            {
+                float peak = Breachline.Audio.Sfx.Peak(id);
+                if (peak < 0.05f) Warn($"Son {id} quasi muet (crête {peak:0.000})");
+                Breachline.Audio.Sfx.PlayCount.TryGetValue(id, out int n);
+                played.Append($"{id} {n}, ");
+            }
+            Log($"Sons joués : {played.ToString().TrimEnd(',', ' ')}");
+            Breachline.Audio.Sfx.PlayCount.TryGetValue(Breachline.Audio.SfxId.Shot, out int shots);
+            Breachline.Audio.Sfx.PlayCount.TryGetValue(Breachline.Audio.SfxId.ShotHeavy, out int heavy);
+            if (shots + heavy == 0) Warn("Aucun son de tir joué");
+
+            // Fil des éliminations
+            if (_kills > 0 && _maxFeed == 0) Warn($"{_kills} élimination(s) mais le fil des éliminations est resté vide");
+            Log($"Éliminations : {_kills}, lignes max du fil : {_maxFeed}, chrono écoulé : {_timeouts} fois");
 
             var head = new StringBuilder();
             bool ok = _errors.Count == 0 && _warnings.Count == 0;

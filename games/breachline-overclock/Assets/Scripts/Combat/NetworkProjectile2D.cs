@@ -12,6 +12,7 @@ namespace Breachline.Combat
 
         private Rigidbody2D _rb;
         private int _damage;
+        private ulong _attacker = ulong.MaxValue;
         private int _teamId;
         private int _remainingBounces;
         private float _spawnTime;
@@ -51,10 +52,11 @@ namespace Breachline.Combat
             _rb.collisionDetectionMode = CollisionDetectionMode2D.Continuous;
         }
 
-        public void InitializeServer(Vector2 direction, int damage, int teamId, int extraRicochets, float overrideSpeed = -1f)
+        public void InitializeServer(Vector2 direction, int damage, int teamId, int extraRicochets, float overrideSpeed = -1f, ulong attackerClientId = ulong.MaxValue)
         {
             if (!IsServer) return;
             _damage = damage;
+            _attacker = attackerClientId;
             _teamId = teamId;
             _remainingBounces = Mathf.Max(0, extraRicochets);
             float moveSpeed = overrideSpeed > 0f ? overrideSpeed : speed;
@@ -86,7 +88,7 @@ namespace Breachline.Combat
             {
                 if (player.TeamId.Value != _teamId)
                 {
-                    player.TakeDamageServer(_damage);
+                    player.TakeDamageServer(_damage, _attacker);
                     SpawnImpactClientRpc(hitPoint, hitNormal, true);
                     NetworkObject.Despawn(true);
                 }
@@ -116,6 +118,7 @@ namespace Breachline.Combat
         private void SpawnImpactClientRpc(Vector2 position, Vector2 normal, bool hitPlayer)
         {
             BulletImpactVFX.SpawnImpact(position, normal, hitPlayer);
+            Breachline.Audio.Sfx.PlayAt(hitPlayer ? Breachline.Audio.SfxId.HitFlesh : Breachline.Audio.SfxId.Ricochet, position, hitPlayer ? 1f : 0.3f);
         }
     }
 }

@@ -46,6 +46,7 @@ namespace Breachline.UI
         private int _selectedWeaponIdx;
         private int _selectedSkinIdx;
         private string _lastPresenceKey;
+        public CombatHud CombatHud { get; private set; }
         private CanvasGroup _bannerGroup;
         private Text _bannerTitle;
         private Text _bannerSub;
@@ -80,13 +81,18 @@ namespace Breachline.UI
                 bool iWon = myTeam == (blueWon ? 0 : 1);
                 string title = myTeam < 0 ? $"MANCHE POUR L'ÉQUIPE {(blueWon ? "BLEUE" : "ROUGE")}" : iWon ? "MANCHE REMPORTÉE" : "MANCHE PERDUE";
                 Color col = myTeam < 0 ? Color.white : iWon ? new Color(0.45f, 0.95f, 0.6f) : new Color(1f, 0.42f, 0.42f);
-                ShowBanner(title, $"BLEU {s0} — {s1} ROUGE", col, 2.4f);
+                string sub = mgr.LastRoundTimedOut.Value
+                    ? $"Temps écoulé — victoire aux PV restants   ·   BLEU {s0} — {s1} ROUGE"
+                    : $"BLEU {s0} — {s1} ROUGE";
+                ShowBanner(title, sub, col, 2.4f);
+                Breachline.Audio.Sfx.PlayUi(myTeam < 0 || iWon ? Breachline.Audio.SfxId.RoundWin : Breachline.Audio.SfxId.RoundLose, 0.8f);
             }
             else if (round != _lastRoundSeen && mgr.Phase.Value == MatchPhase.PlayingRound)
             {
                 _lastRoundSeen = round;
                 ShowBanner($"MANCHE {round}", "Éliminez l'équipe adverse — ZQSD/WASD pour bouger, clic pour tirer, Espace pour le dash",
                     new Color(0.96f, 0.62f, 0.04f), 2.2f);
+                Breachline.Audio.Sfx.PlayUi(Breachline.Audio.SfxId.RoundStart, 0.7f);
             }
 
             float t = Time.unscaledTime - _bannerStart;
@@ -198,6 +204,8 @@ namespace Breachline.UI
 
         private void Update()
         {
+            ApplyScalerForAspect();
+
             // Amis / groupes Vext rafraîchis régulièrement (statuts en direct)
             if (VextBridge.Config.HasAuth && !VextBridge.Config.IsBot && Time.unscaledTime >= _nextSocialRefresh)
             {
@@ -224,7 +232,11 @@ namespace Breachline.UI
             var mgr = MatchManager2v2.Instance;
             if (mgr == null) return;
 
-            _scoreText.text = $"<color=#5AA9FF>BLEU {mgr.Team0Score.Value}</color>   —   MANCHE {mgr.CurrentRound.Value}   —   <color=#FF6B6B>{mgr.Team1Score.Value} ROUGE</color>";
+            int secs = mgr.RoundSecondsLeft.Value;
+            string clock = mgr.Phase.Value == MatchPhase.PlayingRound
+                ? $"   <color=#{(secs <= 10 ? "FF5A4F" : "C9D1DE")}>{secs / 60}:{secs % 60:00}</color>"
+                : string.Empty;
+            _scoreText.text = $"<color=#5AA9FF>BLEU {mgr.Team0Score.Value}</color>   —   MANCHE {mgr.CurrentRound.Value}{clock}   —   <color=#FF6B6B>{mgr.Team1Score.Value} ROUGE</color>";
             _phaseText.text = PhaseLabel(mgr.Phase.Value);
 
             string presenceKey = $"{mgr.Phase.Value}:{mgr.CurrentRound.Value}:{mgr.Team0Score.Value}-{mgr.Team1Score.Value}";
@@ -521,6 +533,7 @@ namespace Breachline.UI
                     () =>
                     {
                         MatchManager2v2.Instance?.SubmitCardPickServerRpc(card.Id);
+                        Breachline.Audio.Sfx.PlayUi(Breachline.Audio.SfxId.CardPick, 0.8f);
                         _draftPanel.SetActive(false);
                     });
                 var label = btnObj.GetComponentInChildren<Text>();
@@ -597,6 +610,20 @@ namespace Breachline.UI
             Debug.Log($"[BreachlineUI] Clic sans bouton à {pos} ({hits.Count} cibles, première: {(hits.Count > 0 ? hits[0].gameObject.name : "-")})");
         }
 
+        private CanvasScaler _scaler;
+        private int _layoutMode = -1; // -1 inconnu, 0 paysage, 1 portrait
+
+        /// <summary>Paysage : référence 1280x720. Portrait (écran vertical) : 720x1280, sinon l'interface devient minuscule.</summary>
+        private void ApplyScalerForAspect()
+        {
+            if (_scaler == null) return;
+            bool portrait = Screen.height > Screen.width;
+            int mode = portrait ? 1 : 0;
+            if (mode == _layoutMode) return;
+            _layoutMode = mode;
+            _scaler.referenceResolution = portrait ? new Vector2(720, 1280) : new Vector2(1280, 720);
+        }
+
         private void BuildCanvas()
         {
             var canvasObj = new GameObject("BreachlineCanvas", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
@@ -604,9 +631,11 @@ namespace Breachline.UI
             _canvas = canvasObj.GetComponent<Canvas>();
             _canvas.renderMode = RenderMode.ScreenSpaceOverlay;
 
-            var scaler = canvasObj.GetComponent<CanvasScaler>();
-            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(1280, 720);
+            _scaler = canvasObj.GetComponent<CanvasScaler>();
+            _scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            // « Expand » : la zone de référence tient toujours entière à l'écran
+            _scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
+            ApplyScalerForAspect();
 
             // 1. Menu Panel
             _menuPanel = CreatePanel(_canvas.transform, "MenuPanel", new Color(0.067f, 0.082f, 0.110f, 0.96f));
@@ -688,6 +717,9 @@ namespace Breachline.UI
             _addBotBtn = CreateButton(addBotWrap, "AddBotBtn", "+ AJOUTER UN BOT", new Vector2(170, 38), new Color(0.42f, 0.25f, 0.70f, 0.95f),
                 () => VextBotLauncher.SpawnJoiningBot("127.0.0.1"));
             _addBotBtn.GetComponentInChildren<Text>().fontSize = 14;
+
+            // Viseur, jauge de dash, fil des éliminations
+            CombatHud = Breachline.UI.CombatHud.Build(_hudPanel.GetComponent<RectTransform>(), (RectTransform)_canvas.transform, _font);
 
             // 3. Draft Panel
             _draftPanel = CreatePanel(_canvas.transform, "DraftPanel", new Color(0.05f, 0.06f, 0.09f, 0.88f));

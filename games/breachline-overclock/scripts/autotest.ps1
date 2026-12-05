@@ -1,15 +1,17 @@
 ﻿<#
-  Auto-test visuel de Breachline : (option) build, puis lance le jeu en fenêtre sur l'écran secondaire,
+  Auto-test visuel de Breachline : (option) build, puis lance le jeu en fenêtre sur l'écran secondaire (vertical),
   il héberge une partie contre un bot, se pilote tout seul, prend des captures et écrit report.txt.
 
-  .\autotest.ps1 [-Build] [-Seconds 45] [-OutDir <dossier>]
+  .\autotest.ps1 [-Build] [-Seconds 45] [-Mode Both|Paysage|Portrait] [-OutDir <dossier>]
+  Both (défaut) : une passe paysage (1060x596) puis une passe portrait (600x1000, manches de 20 s pour tester le chrono),
+  dans OutDir\paysage et OutDir\portrait.
 #>
 param(
     [switch]$Build,
     [int]$Seconds = 45,
-    [string]$OutDir = (Join-Path $PSScriptRoot "..\Builds\AutoTest"),
-    [int]$Width = 1060,
-    [int]$Height = 596
+    [ValidateSet("Both", "Paysage", "Portrait")]
+    [string]$Mode = "Both",
+    [string]$OutDir = (Join-Path $PSScriptRoot "..\Builds\AutoTest")
 )
 $ErrorActionPreference = "Stop"
 $Project = Resolve-Path (Join-Path $PSScriptRoot "..")
@@ -24,10 +26,6 @@ if ($Build) {
     Write-Host "Build OK"
 }
 
-Get-Process Breachline -ErrorAction SilentlyContinue | Stop-Process -Force
-New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
-$OutDir = (Resolve-Path $OutDir).Path
-
 Add-Type @"
 using System; using System.Runtime.InteropServices;
 public class AtWin {
@@ -41,23 +39,36 @@ $target = $screens | Where-Object { -not $_.Primary -and $_.Bounds.Height -gt $_
 if (-not $target) { $target = $screens | Where-Object { -not $_.Primary } | Select-Object -First 1 }
 if (-not $target) { $target = $screens[0] }
 
-$args = "--autotest `"$OutDir`" --autotest-seconds $Seconds -screen-fullscreen 0 -screen-width $Width -screen-height $Height -logFile `"$OutDir\player.log`""
-$game = Start-Process $Exe -ArgumentList $args -PassThru
-# Place la fenêtre sur l'écran choisi dès qu'elle existe
-for ($i = 0; $i -lt 60; $i++) {
-    Start-Sleep -Milliseconds 250
-    $game.Refresh()
-    if ($game.MainWindowHandle -ne 0) {
-        $b = $target.Bounds
-        [AtWin]::SetWindowPos($game.MainWindowHandle, [IntPtr]::Zero, $b.X + 8, $b.Y + [int](($b.Height - $Height) / 2), 0, 0, 0x0001 -bor 0x0004) | Out-Null
-        break
-    }
-}
-if (-not $game.WaitForExit(($Seconds + 90) * 1000)) {
-    Write-Host "Délai dépassé : arrêt du jeu"
+function Invoke-Pass([string]$Name, [int]$Width, [int]$Height, [string]$Extra = "") {
+    $dir = Join-Path $OutDir $Name
     Get-Process Breachline -ErrorAction SilentlyContinue | Stop-Process -Force
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $dir = (Resolve-Path $dir).Path
+    Remove-Item "$dir\report.txt" -ErrorAction SilentlyContinue
+
+    $gameArgs = "--autotest `"$dir`" --autotest-seconds $Seconds -screen-fullscreen 0 -screen-width $Width -screen-height $Height -logFile `"$dir\player.log`" $Extra"
+    $game = Start-Process $Exe -ArgumentList $gameArgs -PassThru
+    for ($i = 0; $i -lt 60; $i++) {
+        Start-Sleep -Milliseconds 250
+        $game.Refresh()
+        if ($game.MainWindowHandle -ne 0) {
+            $b = $target.Bounds
+            $x = $b.X + [Math]::Max(0, [int](($b.Width - $Width) / 2))
+            $y = $b.Y + [Math]::Max(0, [int](($b.Height - $Height) / 2))
+            [AtWin]::SetWindowPos($game.MainWindowHandle, [IntPtr]::Zero, $x, $y, 0, 0, 0x0001 -bor 0x0004) | Out-Null
+            break
+        }
+    }
+    if (-not $game.WaitForExit(($Seconds + 90) * 1000)) {
+        Write-Host "Délai dépassé : arrêt du jeu"
+    }
+    Get-Process Breachline -ErrorAction SilentlyContinue | Stop-Process -Force
+
+    Write-Host ""
+    Write-Host "===== Passe $Name ($Width x $Height) : $dir ====="
+    Get-ChildItem $dir -Filter *.png | ForEach-Object { "  " + $_.Name }
+    if (Test-Path "$dir\report.txt") { Get-Content "$dir\report.txt" -Encoding UTF8 } else { Write-Host "Pas de report.txt (le jeu a planté ?) — voir player.log" }
 }
-Get-Process Breachline -ErrorAction SilentlyContinue | Stop-Process -Force
-Write-Host "Captures : $OutDir"
-Get-ChildItem $OutDir -Filter *.png | ForEach-Object { "  " + $_.Name }
-if (Test-Path "$OutDir\report.txt") { Get-Content "$OutDir\report.txt" -Encoding UTF8 } else { Write-Host "Pas de report.txt (le jeu a planté ?) — voir player.log" }
+
+if ($Mode -eq "Both" -or $Mode -eq "Paysage") { Invoke-Pass "paysage" 1060 596 }
+if ($Mode -eq "Both" -or $Mode -eq "Portrait") { Invoke-Pass "portrait" 600 1000 "--round-seconds 20" }

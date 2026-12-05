@@ -54,6 +54,8 @@ namespace Breachline.Vext
         /// <summary>Auto-test visuel : dossier des captures/rapport (--autotest &lt;dossier&gt;).</summary>
         public string AutoTestDir;
         public float AutoTestSeconds;
+        /// <summary>Durée d'une manche en secondes (--round-seconds, 0 = valeur par défaut).</summary>
+        public float RoundSeconds;
         /// <summary>Le joueur local est piloté automatiquement (bot ou auto-test).</summary>
         public bool AutoPilot => IsBot || !string.IsNullOrEmpty(AutoTestDir);
         public bool HasAuth => !string.IsNullOrEmpty(AuthToken);
@@ -191,6 +193,9 @@ namespace Breachline.Vext
                             break;
                         case "--autotest":
                             cfg.AutoTestDir = args[++i];
+                            break;
+                        case "--round-seconds":
+                            if (float.TryParse(args[++i], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float rs)) cfg.RoundSeconds = rs;
                             break;
                         case "--autotest-seconds":
                             if (float.TryParse(args[++i], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float secs)) cfg.AutoTestSeconds = secs;

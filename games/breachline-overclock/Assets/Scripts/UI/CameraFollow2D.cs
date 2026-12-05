@@ -15,6 +15,9 @@ namespace Breachline.UI
         [SerializeField] private Vector2 arenaHalfExtents = new Vector2(27.5f, 17.5f);
         [Tooltip("Marge visible au-delà des murs")]
         [SerializeField] private float edgeMargin = 1.2f;
+        [SerializeField] private float baseOrthoSize = 9.5f;
+        [Tooltip("Demi-largeur de vue minimale (le cône de vision porte à 14 u)")]
+        [SerializeField] private float minHalfWidth = 10f;
 
         private static float _shake;
         private Transform _target;
@@ -43,6 +46,9 @@ namespace Breachline.UI
             }
 
             if (_target == null) return;
+
+            // Fenêtre étroite (écran vertical) : on agrandit la vue pour garder au moins ~10 u de chaque côté
+            _cam.orthographicSize = Mathf.Max(baseOrthoSize, minHalfWidth / Mathf.Max(0.1f, _cam.aspect));
 
             float halfH = _cam.orthographicSize;
             float halfW = halfH * _cam.aspect;

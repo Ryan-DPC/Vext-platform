@@ -99,7 +99,7 @@ namespace Breachline.Combat
                     ? _sharedPool.GetFromPool(origin, Quaternion.identity)
                     : Instantiate(projectilePrefab, origin, Quaternion.identity).NetworkObject;
                 netObj.Spawn(true);
-                netObj.GetComponent<NetworkProjectile2D>().InitializeServer(pelletDir, dmg, _player.TeamId.Value, bounces, weapon.ProjectileSpeed);
+                netObj.GetComponent<NetworkProjectile2D>().InitializeServer(pelletDir, dmg, _player.TeamId.Value, bounces, weapon.ProjectileSpeed, OwnerClientId);
             }
 
             MuzzleFlashClientRpc(origin, baseDir);
@@ -109,6 +109,7 @@ namespace Breachline.Combat
         private void MuzzleFlashClientRpc(Vector2 origin, Vector2 direction)
         {
             BulletImpactVFX.SpawnMuzzleFlash(origin, direction);
+            Breachline.Audio.Sfx.PlayAt(CurrentWeapon.Pellets > 1 ? Breachline.Audio.SfxId.ShotHeavy : Breachline.Audio.SfxId.Shot, origin);
         }
     }
 }

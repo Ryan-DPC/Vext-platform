@@ -124,6 +124,7 @@ namespace Breachline.Player
             if (!alive && !Application.isBatchMode)
             {
                 bool seen = IsOwner || (_spriteRenderer != null && _spriteRenderer.enabled);
+                if (seen) Breachline.Audio.Sfx.PlayAt(Breachline.Audio.SfxId.Death, transform.position);
                 if (seen) Breachline.Combat.BulletImpactVFX.SpawnDeath(transform.position, OperatorSkins.ResolveColor(SkinIndex.Value, TeamId.Value));
                 if (IsOwner) Breachline.UI.CameraFollow2D.Shake(0.35f);
             }
@@ -212,7 +213,7 @@ namespace Breachline.Player
             if (_rb != null) _rb.linearVelocity = Vector2.zero;
         }
 
-        public void TakeDamageServer(int rawDamage)
+        public void TakeDamageServer(int rawDamage, ulong attackerClientId = ulong.MaxValue)
         {
             if (!IsServer || !IsAlive.Value) return;
             int next = Mathf.Max(0, Health.Value - rawDamage);
@@ -221,7 +222,44 @@ namespace Breachline.Player
             if (next <= 0)
             {
                 IsAlive.Value = false;
+                string killerName = "?";
+                int killerTeam = -1;
+                if (NetworkManager != null && NetworkManager.ConnectedClients.TryGetValue(attackerClientId, out var client)
+                    && client.PlayerObject != null)
+                {
+                    var killer = client.PlayerObject.GetComponent<NetworkPlayerController2D>();
+                    if (killer != null) { killerName = killer.PlayerName.Value.ToString(); killerTeam = killer.TeamId.Value; }
+                }
+                Debug.Log($"[Match] {killerName} élimine {PlayerName.Value}");
+                KilledClientRpc(killerName, killerTeam);
             }
+        }
+
+        /// <summary>Élimination (tueur, équipe du tueur, victime, équipe de la victime) — pour le fil des éliminations.</summary>
+        public static event System.Action<string, int, string, int> OnKill;
+
+        [ClientRpc]
+        private void KilledClientRpc(FixedString64Bytes killerName, int killerTeam)
+        {
+            OnKill?.Invoke(killerName.ToString(), killerTeam, PlayerName.Value.ToString(), TeamId.Value);
+        }
+
+        /// <summary>Recharge du dash restante, de 1 (vient d'être utilisé) à 0 (prêt). Joueur local uniquement.</summary>
+        public float DashCooldown01
+        {
+            get
+            {
+                float total = baseDashCooldown * _modifiers.DashCooldownMultiplier;
+                return total > 0f ? Mathf.Clamp01(_dashCooldownTimer / total) : 0f;
+            }
+        }
+
+        private void StartDash(Vector2 dir)
+        {
+            _dashDir = dir.normalized;
+            _dashTimer = dashDuration;
+            _dashCooldownTimer = baseDashCooldown * _modifiers.DashCooldownMultiplier;
+            Breachline.Audio.Sfx.PlayAt(Breachline.Audio.SfxId.Dash, transform.position, 0.7f);
         }
 
         // ---- Bot (ami simulé lancé avec --vext-bot) ----
@@ -279,6 +317,8 @@ namespace Breachline.Player
                 Vector2 approach = to.magnitude > 8f ? to.normalized : (to.magnitude < 4f ? -to.normalized : Vector2.zero);
                 _moveInput = (strafe + approach).normalized;
                 BotWantsFire = true;
+                // Esquive latérale de temps en temps (teste aussi l'indicateur de dash)
+                if (_dashCooldownTimer <= 0f && Random.value < 0.6f * Time.deltaTime) StartDash(strafe);
             }
             else
             {
@@ -335,9 +375,7 @@ namespace Breachline.Player
 
             if (kb.spaceKey.wasPressedThisFrame && _dashCooldownTimer <= 0f && _moveInput.sqrMagnitude > 0.01f)
             {
-                _dashDir = _moveInput;
-                _dashTimer = dashDuration;
-                _dashCooldownTimer = baseDashCooldown * _modifiers.DashCooldownMultiplier;
+                StartDash(_moveInput);
             }
 
             if (mouse != null && _mainCam != null)
