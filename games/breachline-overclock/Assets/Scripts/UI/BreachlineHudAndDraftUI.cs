@@ -275,6 +275,14 @@ namespace Breachline.UI
             {
                 var weapon = localPlayer.GetComponent<NetworkWeapon2D>();
                 string weaponName = weapon != null ? weapon.CurrentWeapon.Name : "VX-4 Carbine";
+                if (weapon != null)
+                {
+                    int ammo = weapon.Ammo.Value, mag = weapon.CurrentWeapon.MagSize;
+                    string ammoTxt = weapon.IsReloading ? "<color=#F5C542>RECHARGE…</color>"
+                        : ammo < 0 ? $"{mag}/{mag}"
+                        : $"<color=#{(ammo == 0 ? "FF5A4F" : ammo <= mag / 4 ? "F5B041" : "E6EBF2")}>{ammo}/{mag}</color>";
+                    weaponName += $" <b>{ammoTxt}</b>";
+                }
                 string pName = localPlayer.PlayerName.Value.ToString();
                 float hpRatio = localPlayer.Health.Value / (float)Mathf.Max(1, localPlayer.MaxHealth);
                 string hpHex = hpRatio > 0.6f ? "4DD98C" : hpRatio > 0.3f ? "F5B041" : "FF5A4F";

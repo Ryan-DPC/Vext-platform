@@ -30,6 +30,8 @@ namespace Breachline.Testing
         private bool _recapShot, _plantedShot, _halfShot, _pingTested, _pingShot;
         private int _lastAttackTeam = -1;
         private bool _plantForced;
+        private int _spawnChecks, _spawnOutside;
+        private bool _reloadShot;
         private int _plantAttempts, _plantAttemptRound = -1;
         private float _plantDiagUntil, _plantDiagNext;
         private bool _hugShot, _specShot, _smokeShot, _flashShot, _sensorShot, _spotShot;
@@ -304,6 +306,7 @@ namespace Breachline.Testing
                         var sz = MatchManager2v2.SiteAt(lpd);
                         Log($"  pose ? vivant {local.IsAlive.Value}, site {(sz != null ? sz.Label : "-")}, G {local.InteractHeld}, action {local.ActionKind.Value} {local.ActionProgress.Value:0.00}, vitesse {local.ObservedSpeed:0.00}, tir {local.BotWantsFire}, collé {local.IsHugging}, objectif {local.BotObjectiveName}");
                     }
+                    if (!_reloadShot && local != null && local.IsAlive.Value && local.Weapon != null && local.Weapon.IsReloading) { _reloadShot = true; yield return Capture("rechargement"); }
                     // Ping du joueur de test (chemin humain : RequestPing → serveur → équipe)
                     if (!_pingTested && local != null && local.IsAlive.Value && mgr.PrepSecondsLeft.Value == 0 && !NetworkPlayerController2D.Frozen)
                     { _pingTested = true; local.RequestPing(3, (Vector2)(local.transform.position + local.transform.up * 3f)); }
@@ -655,6 +658,17 @@ namespace Breachline.Testing
                 if (p.IsAlive.Value) CheckVision(p, "début de manche");
             }
             Log($"Manche {mgr.CurrentRound.Value} — bots armés {armed}/{ai} : {names.ToString().TrimEnd(',', ' ')}");
+            // Spawns : chacun doit partir de la zone de son camp
+            int outside = 0;
+            foreach (var p in FindObjectsByType<NetworkPlayerController2D>(FindObjectsSortMode.None))
+            {
+                var cb = MatchManager2v2.CampBounds(p.TeamId.Value);
+                if (cb == null) continue;
+                var bb = cb.Value; bb.Expand(new Vector3(0.5f, 0.5f, 100f));
+                if (!bb.Contains(new Vector3(p.transform.position.x, p.transform.position.y, bb.center.z))) { outside++; Log($"  hors camp : {p.PlayerName.Value} en {(Vector2)p.transform.position}"); }
+            }
+            _spawnChecks++;
+            if (outside > 0) { _spawnOutside += outside; Warn($"{outside} joueur(s) apparu(s) hors de la zone de leur camp (manche {mgr.CurrentRound.Value})"); }
             bool pistolRound = mgr.CurrentRound.Value == mgr.HalfRounds + 1; // or remis à zéro après la mi-temps
             if (mgr.CurrentRound.Value >= 2 && !pistolRound && ai > 0 && armed == 0) Warn($"Aucun bot n'a acheté d'arme à la manche {mgr.CurrentRound.Value}");
         }
@@ -677,6 +691,8 @@ namespace Breachline.Testing
             Log($"Utilitaires : {UtilityCatalog.Thrown} lancé(s) — fumigènes {UtilityCatalog.SmokesPopped}, flashs {UtilityCatalog.FlashesPopped} ({UtilityCatalog.PlayersBlinded} aveuglé(s)), capteurs {UtilityCatalog.SensorsPlaced} ({UtilityCatalog.SensorReveals} révélation(s)) ; achats test : {_utilBuys} utilitaire(s), {_secondaryBuys} secondaire(s)");
             Log($"Repérage : {NetworkPlayerController2D.SpotEvents} ennemi(s) repéré(s), dont {NetworkPlayerController2D.CoverSpots} depuis un mur ; ralentis après impact : {NetworkPlayerController2D.HitSlows} ; retours en vie en cours de manche : {_revives}");
             if (UtilityCatalog.Thrown == 0) Warn("Aucun utilitaire lancé pendant la partie");
+            Log($"Munitions : {Breachline.Combat.NetworkWeapon2D.Reloads} rechargement(s), {Breachline.Combat.NetworkWeapon2D.DryFires} tir(s) refusé(s) à vide ; spawns vérifiés {_spawnChecks} manche(s), hors camp {_spawnOutside}");
+            if (Breachline.Combat.NetworkWeapon2D.Reloads == 0) Warn("Aucun rechargement pendant la partie");
             Log($"Charge : {MatchManager2v2.Plants} posée(s), {MatchManager2v2.Defuses} désamorcée(s), {MatchManager2v2.Explosions} explosion(s) ; mi-temps {MatchManager2v2.Halftimes} ; pings envoyés {NetworkPlayerController2D.PingsSent}, affichés {PingSystem.Shown}");
             var mgrH = MatchManager2v2.Instance;
             if (mgrH != null && _rounds.Count > mgrH.HalfRounds && MatchManager2v2.Halftimes == 0) Warn($"Aucun changement de camp après {_rounds.Count} manches (mi-temps prévue après {mgrH.HalfRounds})");

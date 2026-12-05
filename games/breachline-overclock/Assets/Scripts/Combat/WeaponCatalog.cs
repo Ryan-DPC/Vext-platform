@@ -45,6 +45,10 @@ namespace Breachline.Combat
         public float VisionRange;
         /// <summary>Ouverture du cône de vision (degrés) quand cette arme est en main.</summary>
         public float VisionAngle;
+        /// <summary>Coups par chargeur (une pression = un coup, quel que soit le nombre de plombs).</summary>
+        public int MagSize;
+        /// <summary>Durée du rechargement (s).</summary>
+        public float ReloadSeconds;
     }
 
     public enum WeaponCategory { Pistolet, Pm, Pompe, Fusil, Precision, Lourde }
@@ -93,6 +97,9 @@ namespace Breachline.Combat
                 w.ProjectileSpeed *= ProjectileSpeedScale;
                 var (cat, price) = Shop(w.Type);
                 var (range, angle) = Vision(cat, w.Type);
+                var (mag, reload) = Magazine(cat, w.Type);
+                w.MagSize = mag;
+                w.ReloadSeconds = reload;
                 w.Category = cat;
                 w.Price = price;
                 w.VisionRange = range;
@@ -138,21 +145,49 @@ namespace Breachline.Combat
             }
         }
 
+        /// <summary>Chargeur et rechargement : armes lourdes/précises = petit chargeur, long rechargement.</summary>
+        private static (int mag, float reload) Magazine(WeaponCategory cat, WeaponType t)
+        {
+            switch (t)
+            {
+                case WeaponType.Sniper: return (5, 3.0f);
+                case WeaponType.Railgun: return (5, 2.8f);
+                case WeaponType.NeedleDmr: return (10, 2.4f);
+                case WeaponType.HeliosBeam: return (12, 2.5f);
+                case WeaponType.TitanSlug: return (6, 2.4f);
+                case WeaponType.BurstRifle: return (10, 2.2f);
+                case WeaponType.ViperDuals: return (16, 2.0f);
+                case WeaponType.ScrapBlunderbuss: return (2, 2.2f);
+                case WeaponType.FlakCannon: return (4, 2.6f);
+                case WeaponType.ApexLmg: return (60, 4.0f);
+            }
+            switch (cat)
+            {
+                case WeaponCategory.Pistolet: return (12, 1.6f);
+                case WeaponCategory.Pm: return (25, 2.0f);
+                case WeaponCategory.Pompe: return (6, 2.6f);
+                case WeaponCategory.Fusil: return (25, 2.3f);
+                case WeaponCategory.Precision: return (8, 2.6f);
+                default: return (30, 3.0f);
+            }
+        }
+
         /// <summary>
         /// Vision selon l'arme en main : précision = loin et étroit, pompe = près et large, fusil = intermédiaire.
         /// </summary>
         private static (float range, float angle) Vision(WeaponCategory cat, WeaponType t)
         {
-            if (t == WeaponType.Sniper) return (24f, 40f);
+            // Vision réduite (v0.12) : on voit moins loin, l'information se gagne (capteurs, pings, repérage)
+            if (t == WeaponType.Sniper) return (18f, 36f);
             switch (cat)
             {
-                case WeaponCategory.Pistolet: return (12f, 88f);
-                case WeaponCategory.Pm: return (11f, 100f);
-                case WeaponCategory.Pompe: return (9f, 118f);
-                case WeaponCategory.Fusil: return (15f, 78f);
-                case WeaponCategory.Precision: return (20f, 52f);
-                case WeaponCategory.Lourde: return (14f, 72f);
-                default: return (14f, 90f);
+                case WeaponCategory.Pistolet: return (9f, 84f);
+                case WeaponCategory.Pm: return (8.5f, 96f);
+                case WeaponCategory.Pompe: return (7f, 112f);
+                case WeaponCategory.Fusil: return (11f, 74f);
+                case WeaponCategory.Precision: return (15f, 48f);
+                case WeaponCategory.Lourde: return (10.5f, 70f);
+                default: return (10f, 86f);
             }
         }
 

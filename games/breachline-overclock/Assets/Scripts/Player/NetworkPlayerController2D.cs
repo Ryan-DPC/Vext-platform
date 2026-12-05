@@ -385,6 +385,7 @@ namespace Breachline.Player
             Health.Value = maxHp;
             IsAlive.Value = true;
             SpottedUntil.Value = 0; BlindUntil.Value = 0; SlowUntil.Value = 0;
+            Weapon?.RefillServer();
             TeleportClientRpc(spawnPos);
         }
 

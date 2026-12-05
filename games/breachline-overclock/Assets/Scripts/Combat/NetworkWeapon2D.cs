@@ -39,6 +39,84 @@ namespace Breachline.Combat
         public readonly NetworkVariable<int> UtilityMask = new NetworkVariable<int>(
             0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
 
+        /// <summary>Coups restants dans le chargeur de l'arme en main (-1 = inconnu).</summary>
+        public readonly NetworkVariable<int> Ammo = new NetworkVariable<int>(
+            -1, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        /// <summary>Fin du rechargement (temps serveur ; 0 = pas de rechargement).</summary>
+        public readonly NetworkVariable<double> ReloadEnd = new NetworkVariable<double>(
+            0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        private readonly System.Collections.Generic.Dictionary<int, int> _magByWeapon = new System.Collections.Generic.Dictionary<int, int>();
+        private int _ammoFor = int.MinValue;
+        private double _reloadStart;
+
+        private double ServerNow => NetworkManager != null ? NetworkManager.ServerTime.Time : Time.timeAsDouble;
+        public bool IsReloading => ReloadEnd.Value > 0 && ReloadEnd.Value > ServerNow;
+        /// <summary>Progression du rechargement (0..1).</summary>
+        public float Reload01 => IsReloading ? Mathf.Clamp01((float)(1.0 - (ReloadEnd.Value - ServerNow) / Mathf.Max(0.1f, CurrentWeapon.ReloadSeconds))) : 0f;
+        /// <summary>Compteurs (auto-test).</summary>
+        public static int Reloads, DryFires;
+
+        public void RequestReload()
+        {
+            if (IsServer) StartReloadServer();
+            else ReloadServerRpc();
+        }
+
+        [ServerRpc]
+        private void ReloadServerRpc() => StartReloadServer();
+
+        private void StartReloadServer()
+        {
+            if (!IsServer || !_player.IsAlive.Value || IsReloading) return;
+            var w = CurrentWeapon;
+            if (Ammo.Value >= w.MagSize) return;
+            _reloadStart = ServerNow;
+            ReloadEnd.Value = ServerNow + w.ReloadSeconds;
+            Reloads++;
+            ReloadClientRpc(transform.position);
+        }
+
+        [ClientRpc]
+        private void ReloadClientRpc(Vector2 pos)
+        {
+            // Le rechargement s'entend : une information pour l'adversaire
+            NoiseSystem.Emit(pos, _player.TeamId.Value, NoiseKind.Footstep);
+            Breachline.Audio.Sfx.PlayAt(Breachline.Audio.SfxId.CardPick, pos, 0.5f);
+        }
+
+        /// <summary>Nouvelle manche : chargeurs pleins.</summary>
+        public void RefillServer()
+        {
+            if (!IsServer) return;
+            _magByWeapon.Clear();
+            _ammoFor = int.MinValue;
+            ReloadEnd.Value = 0;
+        }
+
+        private void ServerAmmoTick()
+        {
+            int idx = WeaponIndex.Value;
+            if (idx != _ammoFor)
+            {
+                // Changement d'arme : on range le chargeur de l'ancienne, on sort celui de la nouvelle ; rechargement annulé
+                if (_ammoFor != int.MinValue && Ammo.Value >= 0) _magByWeapon[_ammoFor] = Ammo.Value;
+                _ammoFor = idx;
+                Ammo.Value = _magByWeapon.TryGetValue(idx, out int m) ? m : CurrentWeapon.MagSize;
+                if (ReloadEnd.Value != 0) ReloadEnd.Value = 0;
+            }
+            if (ReloadEnd.Value > 0 && ServerNow >= ReloadEnd.Value)
+            {
+                ReloadEnd.Value = 0;
+                Ammo.Value = CurrentWeapon.MagSize;
+            }
+            if (!_player.IsAlive.Value) return;
+            // Chargeur vide : rechargement automatique
+            if (Ammo.Value == 0 && ReloadEnd.Value == 0) StartReloadServer();
+            // Bots : rechargent quand ils ne tirent pas et que le chargeur est entamé
+            if (_player.UsesBotBrain && !_player.BotWantsFire && ReloadEnd.Value == 0 && Ammo.Value >= 0 && Ammo.Value < CurrentWeapon.MagSize * 0.45f) StartReloadServer();
+        }
+
         private NetworkPlayerController2D _player;
         private float _nextFireTime;
         private float _nextFireLog;
@@ -109,6 +187,8 @@ namespace Breachline.Combat
             SecondaryIndex.Value = -1;
             UtilityMask.Value = 0;
             WeaponIndex.Value = WeaponCatalog.SidearmIndex;
+            _magByWeapon.Clear();
+            ReloadEnd.Value = 0;
         }
 
         /// <summary>Prix d'un article de boutique (arme ou utilitaire).</summary>
@@ -155,6 +235,7 @@ namespace Breachline.Combat
             int price = WeaponCatalog.GetByIndex(shopIndex).Price;
             if (Credits.Value + refund < price) return false;
             Credits.Value = Credits.Value + refund - price;
+            _magByWeapon.Remove(shopIndex);
             slot.Value = shopIndex;
             // On prend en main l'arme achetée (la secondaire seulement si on n'a pas de principale)
             if (!secondary || PrimaryIndex.Value < 0) WeaponIndex.Value = shopIndex;
@@ -284,6 +365,7 @@ namespace Breachline.Combat
 
         private void Update()
         {
+            if (IsServer && IsSpawned) ServerAmmoTick();
             if (!IsOwner || !_player.IsAlive.Value) return;
             bool brain = _player.UsesBotBrain;
 
@@ -292,6 +374,7 @@ namespace Breachline.Combat
             {
                 var kb = Keyboard.current;
                 var mouseW = Mouse.current;
+                if (kb != null && kb.rKey.wasPressedThisFrame && !NetworkPlayerController2D.Frozen) RequestReload();
                 if (kb != null && kb.digit1Key.wasPressedThisFrame) RequestSwitch(0);
                 else if (kb != null && kb.digit2Key.wasPressedThisFrame) RequestSwitch(1);
                 else if (mouseW != null && Mathf.Abs(mouseW.scroll.ReadValue().y) > 0.1f && PrimaryIndex.Value >= 0)
@@ -318,6 +401,12 @@ namespace Breachline.Combat
             var weapon = CurrentWeapon;
             float interval = 1f / Mathf.Max(0.5f, weapon.FireRate * _player.Modifiers.FireRateMultiplier);
             if (Time.time < _nextFireTime) return;
+            // Chargeur vide ou rechargement en cours : pas de tir
+            if (IsReloading || Ammo.Value == 0)
+            {
+                if (!brain && mouse != null && mouse.leftButton.wasPressedThisFrame && !IsReloading) RequestReload();
+                return;
+            }
 
             _nextFireTime = Time.time + interval;
             Vector2 origin = muzzlePoint != null ? (Vector2)muzzlePoint.position : (Vector2)transform.position + (Vector2)transform.up * 0.65f;
@@ -341,6 +430,8 @@ namespace Breachline.Combat
                 Debug.Log($"[Weapon] {_player.PlayerName.Value} tire depuis {origin} vers {direction}");
             }
             if (direction.sqrMagnitude < 0.001f) return;
+            if (IsReloading || Ammo.Value == 0) { DryFires++; return; }
+            if (Ammo.Value > 0) Ammo.Value--;
 
             var weapon = CurrentWeapon;
             Vector2 baseDir = direction.normalized;

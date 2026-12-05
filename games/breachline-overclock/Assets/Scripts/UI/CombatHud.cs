@@ -314,9 +314,19 @@ namespace Breachline.UI
 
             // Barre de pose / désamorçage
             int act = local != null && local.IsAlive.Value ? local.ActionKind.Value : 0;
-            _actionFill.transform.parent.gameObject.SetActive(act != 0);
+            var wR = local != null && local.IsAlive.Value ? local.Weapon : null;
+            bool reloading = act == 0 && wR != null && wR.IsReloading;
+            _actionFill.transform.parent.gameObject.SetActive(act != 0 || reloading);
             ActionText = string.Empty;
-            if (act != 0)
+            if (reloading)
+            {
+                float rp = wR.Reload01;
+                _actionFill.rectTransform.sizeDelta = new Vector2(316f * rp, 20f);
+                _actionFill.color = new Color(0.95f, 0.8f, 0.3f, 0.95f);
+                ActionText = "RECHARGEMENT…";
+                _actionLabel.text = $"<b>{ActionText}</b>";
+            }
+            else if (act != 0)
             {
                 float prog = Mathf.Clamp01(local.ActionProgress.Value);
                 _actionFill.rectTransform.sizeDelta = new Vector2(316f * prog, 20f);
@@ -345,6 +355,8 @@ namespace Breachline.UI
                 info = "<color=#FFB000><b>AVEUGLÉ</b></color> — reculez à couvert";
             else if (objective.Length > 0)
                 info = objective;
+            else if (wR != null && !wR.IsReloading && wR.Ammo.Value >= 0 && wR.Ammo.Value <= wR.CurrentWeapon.MagSize / 4)
+                info = wR.Ammo.Value == 0 ? "<color=#FF5A4F><b>CHARGEUR VIDE</b></color> — R : recharger" : "<color=#F5B041>Munitions faibles</color> — R : recharger";
             else if (local != null && local.IsAlive.Value && local.IsHugging)
                 info = local.IsPeeking ? "<color=#F5C542><b>DÉCALÉ</b></color> — les ennemis vus sont signalés à l'équipe · relâchez pour revenir"
                                        : "<b>COLLÉ AU MUR</b> — vous tenez l'angle : tout ennemi vu est signalé à l'équipe";

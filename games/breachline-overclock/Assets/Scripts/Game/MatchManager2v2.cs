@@ -614,10 +614,18 @@ namespace Breachline.Game
 
             int idx0 = 0;
             int idx1 = 0;
+            var taken = new System.Collections.Generic.List<Vector2>();
             foreach (var kvp in _players)
             {
                 var p = kvp.Value;
                 Vector2 spawn = Vector2.zero;
+                // Position tirée au hasard dans la zone du camp (on ne choisit pas son point de départ)
+                if (TryRandomCampSpawn(p.TeamId.Value, taken, out Vector2 rnd))
+                {
+                    taken.Add(rnd);
+                    p.ResetForRoundServer(rnd);
+                    continue;
+                }
                 if (p.TeamId.Value == 0 && team0Spawns != null && team0Spawns.Length > 0)
                 {
                     spawn = team0Spawns[idx0++ % team0Spawns.Length].position;
@@ -631,20 +639,39 @@ namespace Breachline.Game
                     spawn = p.TeamId.Value == 0 ? new Vector2(-8f, idx0++ * 2f) : new Vector2(8f, idx1++ * 2f);
                 }
 
-                // Les défenseurs partent plus près des sites : ils ont le temps de s'installer
-                if (p.TeamId.Value != AttackingTeam.Value) spawn = DefenderSpawn(spawn);
                 p.ResetForRoundServer(spawn);
             }
         }
 
-        private static Vector2 DefenderSpawn(Vector2 s)
+        /// <summary>Zone de camp de l'équipe (rectangle au sol de la carte), ou null.</summary>
+        public static Bounds? CampBounds(int team)
         {
-            foreach (float k in new[] { 0.45f, 0.52f, 0.6f, 0.38f })
+            var go = GameObject.Find(team == 0 ? "Floor_BlueSpawn" : "Floor_RedSpawn");
+            if (go == null) return null;
+            var r = go.GetComponent<Renderer>();
+            return r != null ? r.bounds : (Bounds?)null;
+        }
+
+        /// <summary>Compteur (auto-test) : joueurs apparus hors de leur camp.</summary>
+        public static int SpawnsOutsideCamp;
+
+        private static bool TryRandomCampSpawn(int team, System.Collections.Generic.List<Vector2> taken, out Vector2 pos)
+        {
+            pos = Vector2.zero;
+            var b = CampBounds(team);
+            if (b == null) return false;
+            var bb = b.Value;
+            for (int i = 0; i < 60; i++)
             {
-                var c = new Vector2(s.x * k, s.y);
-                if (Physics2D.OverlapCircle(c, 0.6f, 1 << 8) == null) return c;
+                var c = new Vector2(Random.Range(bb.min.x + 1f, bb.max.x - 1f), Random.Range(bb.min.y + 1f, bb.max.y - 1f));
+                if (Physics2D.OverlapCircle(c, 0.65f, 1 << 8) != null) continue;
+                bool close = false;
+                foreach (var t in taken) if ((t - c).sqrMagnitude < 1.6f * 1.6f) { close = true; break; }
+                if (close && i < 45) continue;
+                pos = c;
+                return true;
             }
-            return s;
+            return false;
         }
 
         private int CountTeam(int teamId)
