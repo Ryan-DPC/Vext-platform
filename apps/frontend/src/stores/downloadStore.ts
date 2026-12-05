@@ -5,6 +5,7 @@ import tauriAPI from '../tauri-adapter'
 import { useGameStore } from './gameStore'
 import { useAlertStore } from './alertStore'
 import { driveOf, getDefaultLibrary } from '../utils/vextLibraries'
+import { checkVextUpdate, vextUpdates } from '../utils/vextGameUpdates'
 
 export type DownloadPlatform = 'vext' | 'steam'
 
@@ -105,7 +106,12 @@ export const useDownloadStore = defineStore('download', () => {
       task.version || '',
       {}
     )
+    // Mise à jour terminée : on oublie l'ancienne info tout de suite, puis on relit la version installée
+    // (l'événement « install:complete » peut arriver avant que la nouvelle version soit écrite sur le disque)
+    const folder = task.folderName || task.id
+    if (task.version) delete vextUpdates[folder]
     await gameStore.fetchMyGames()
+    await checkVextUpdate(folder)
   }
 
   const runSteamTask = async (task: DownloadTask) => {
