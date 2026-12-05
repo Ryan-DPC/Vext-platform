@@ -46,6 +46,53 @@ namespace Breachline.UI
         private int _selectedWeaponIdx;
         private int _selectedSkinIdx;
         private string _lastPresenceKey;
+        private CanvasGroup _bannerGroup;
+        private Text _bannerTitle;
+        private Text _bannerSub;
+        private float _bannerStart = -10f;
+        private float _bannerDuration;
+        private int _lastRoundSeen = -1;
+        private int _lastScore0 = -1;
+        private int _lastScore1 = -1;
+
+        /// <summary>Texte affiché par la bannière (lu par l'auto-test).</summary>
+        public string CurrentBanner => _bannerGroup != null && _bannerGroup.alpha > 0.05f ? _bannerTitle.text : string.Empty;
+
+        private void ShowBanner(string title, string subtitle, Color color, float duration)
+        {
+            _bannerTitle.text = title;
+            _bannerTitle.color = color;
+            _bannerSub.text = subtitle;
+            _bannerStart = Time.unscaledTime;
+            _bannerDuration = duration;
+        }
+
+        private void UpdateBanner(MatchManager2v2 mgr, NetworkPlayerController2D localPlayer)
+        {
+            int round = mgr.CurrentRound.Value, s0 = mgr.Team0Score.Value, s1 = mgr.Team1Score.Value;
+            if (_lastRoundSeen < 0) { _lastRoundSeen = 0; _lastScore0 = s0; _lastScore1 = s1; }
+
+            if (s0 != _lastScore0 || s1 != _lastScore1)
+            {
+                bool blueWon = s0 > _lastScore0;
+                _lastScore0 = s0; _lastScore1 = s1;
+                int myTeam = localPlayer != null ? localPlayer.TeamId.Value : -1;
+                bool iWon = myTeam == (blueWon ? 0 : 1);
+                string title = myTeam < 0 ? $"MANCHE POUR L'ÉQUIPE {(blueWon ? "BLEUE" : "ROUGE")}" : iWon ? "MANCHE REMPORTÉE" : "MANCHE PERDUE";
+                Color col = myTeam < 0 ? Color.white : iWon ? new Color(0.45f, 0.95f, 0.6f) : new Color(1f, 0.42f, 0.42f);
+                ShowBanner(title, $"BLEU {s0} — {s1} ROUGE", col, 2.4f);
+            }
+            else if (round != _lastRoundSeen && mgr.Phase.Value == MatchPhase.PlayingRound)
+            {
+                _lastRoundSeen = round;
+                ShowBanner($"MANCHE {round}", "Éliminez l'équipe adverse — ZQSD/WASD pour bouger, clic pour tirer, Espace pour le dash",
+                    new Color(0.96f, 0.62f, 0.04f), 2.2f);
+            }
+
+            float t = Time.unscaledTime - _bannerStart;
+            float a = t < 0.15f ? t / 0.15f : t > _bannerDuration - 0.4f ? Mathf.Clamp01((_bannerDuration - t) / 0.4f) : 1f;
+            _bannerGroup.alpha = t > _bannerDuration ? 0f : a;
+        }
         private bool _botPickedThisDraft;
         private float _nextSocialRefresh = 20f;
 
@@ -169,6 +216,8 @@ namespace Breachline.UI
                 _draftPanel.SetActive(false);
                 _matchOverPanel.SetActive(false);
                 _reportedResult = false;
+                _lastRoundSeen = -1;
+                if (_bannerGroup != null) _bannerGroup.alpha = 0f;
                 return;
             }
 
@@ -189,12 +238,15 @@ namespace Breachline.UI
             }
 
             var localPlayer = FindLocalPlayer();
+            UpdateBanner(mgr, localPlayer);
             if (localPlayer != null)
             {
                 var weapon = localPlayer.GetComponent<NetworkWeapon2D>();
                 string weaponName = weapon != null ? weapon.CurrentWeapon.Name : "VX-4 Carbine";
                 string pName = localPlayer.PlayerName.Value.ToString();
-                _hpText.text = $"{pName}  |  ÉQUIPE {(localPlayer.TeamId.Value == 0 ? "BLEUE" : "ROUGE")}  |  PV : {localPlayer.Health.Value}  |  {weaponName}";
+                float hpRatio = localPlayer.Health.Value / (float)Mathf.Max(1, localPlayer.MaxHealth);
+                string hpHex = hpRatio > 0.6f ? "4DD98C" : hpRatio > 0.3f ? "F5B041" : "FF5A4F";
+                _hpText.text = $"{pName}  |  ÉQUIPE {(localPlayer.TeamId.Value == 0 ? "BLEUE" : "ROUGE")}  |  <color=#{hpHex}><b>PV : {localPlayer.Health.Value}</b></color>  |  {weaponName}";
             }
 
             bool showDraft = mgr.Phase.Value == MatchPhase.CardDraft
@@ -230,8 +282,17 @@ namespace Breachline.UI
             _matchOverPanel.SetActive(isOver);
             if (isOver)
             {
-                string winner = mgr.Team0Score.Value > mgr.Team1Score.Value ? "VICTOIRE DE L'ÉQUIPE BLEUE !" : "VICTOIRE DE L'ÉQUIPE ROUGE !";
-                _matchOverText.text = $"{winner}\n{mgr.Team0Score.Value} - {mgr.Team1Score.Value}";
+                bool blueWins = mgr.Team0Score.Value > mgr.Team1Score.Value;
+                string teamLine = blueWins ? "L'équipe <color=#5AA9FF>BLEUE</color> remporte la partie" : "L'équipe <color=#FF6B6B>ROUGE</color> remporte la partie";
+                string headline = "FIN DE PARTIE";
+                string headColor = "FFFFFF";
+                if (localPlayer != null)
+                {
+                    bool iWon = (localPlayer.TeamId.Value == 0) == blueWins;
+                    headline = iWon ? "VICTOIRE" : "DÉFAITE";
+                    headColor = iWon ? "73F29A" : "FF6B6B";
+                }
+                _matchOverText.text = $"<size=52><b><color=#{headColor}>{headline}</color></b></size>\n{teamLine}\n<size=26><color=#5AA9FF>{mgr.Team0Score.Value}</color>  —  <color=#FF6B6B>{mgr.Team1Score.Value}</color></size>";
 
                 if (!_reportedResult && nm.IsServer)
                 {
@@ -608,6 +669,21 @@ namespace Breachline.UI
             bottomBar.gameObject.AddComponent<Image>().color = new Color(0.082f, 0.102f, 0.137f, 0.90f);
             _hpText = CreateText(bottomBar, "HpText", "PV : 100", 16, TextAnchor.MiddleCenter, new Color(0.30f, 0.85f, 0.55f));
 
+            // Bannière centrale (début / fin de manche)
+            var banner = CreateRect(_hudPanel.transform, "Banner", new Vector2(0f, 0.5f), new Vector2(1f, 0.5f), new Vector2(0, 90), new Vector2(0, 96));
+            banner.gameObject.AddComponent<Image>().color = new Color(0.03f, 0.04f, 0.06f, 0.72f);
+            banner.GetComponent<Image>().raycastTarget = false;
+            _bannerGroup = banner.gameObject.AddComponent<CanvasGroup>();
+            _bannerGroup.alpha = 0f;
+            _bannerGroup.blocksRaycasts = false;
+            _bannerTitle = CreateText(banner, "BannerTitle", "", 34, TextAnchor.MiddleCenter, Color.white);
+            _bannerTitle.rectTransform.anchoredPosition = new Vector2(0, 12);
+            _bannerTitle.rectTransform.sizeDelta = new Vector2(900, 48);
+            _bannerTitle.fontStyle = FontStyle.Bold;
+            _bannerSub = CreateText(banner, "BannerSub", "", 15, TextAnchor.MiddleCenter, new Color(0.75f, 0.8f, 0.9f));
+            _bannerSub.rectTransform.anchoredPosition = new Vector2(0, -26);
+            _bannerSub.rectTransform.sizeDelta = new Vector2(900, 24);
+
             var addBotWrap = CreateRect(_hudPanel.transform, "AddBotWrap", new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-100, -34), new Vector2(170, 40));
             _addBotBtn = CreateButton(addBotWrap, "AddBotBtn", "+ AJOUTER UN BOT", new Vector2(170, 38), new Color(0.42f, 0.25f, 0.70f, 0.95f),
                 () => VextBotLauncher.SpawnJoiningBot("127.0.0.1"));
@@ -633,7 +709,9 @@ namespace Breachline.UI
             // 4. Match Over Panel
             _matchOverPanel = CreatePanel(_canvas.transform, "MatchOverPanel", new Color(0.03f, 0.02f, 0.07f, 0.88f));
             var overCol = CreateVerticalGroup(_matchOverPanel.transform, "OverCol", 18);
-            _matchOverText = CreateText(overCol.transform, "MatchOverText", "MATCH OVER", 32, TextAnchor.MiddleCenter, Color.white);
+            _matchOverText = CreateText(overCol.transform, "MatchOverText", "FIN DE PARTIE", 20, TextAnchor.MiddleCenter, new Color(0.85f, 0.88f, 0.95f));
+            _matchOverText.rectTransform.sizeDelta = new Vector2(800, 170);
+            _matchOverText.lineSpacing = 1.15f;
             CreateButton(overCol.transform, "QuitBtn", "QUITTER LA PARTIE", new Vector2(240, 44), new Color(0.85f, 0.25f, 0.35f), () =>
             {
                 NetworkManager.Singleton?.Shutdown();

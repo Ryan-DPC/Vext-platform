@@ -42,6 +42,10 @@ namespace Breachline.Game
         private int _losingTeamForDraft = -1;
         private float _draftEndTime;
         private List<string> _offeredCardIds = new List<string>();
+        [SerializeField] private float roundEndPauseSeconds = 2.5f;
+        private float _roundEndAt = -1f;
+        private int _pendingLoser;
+        private bool _pendingMatchOver;
 
         public static MatchManager2v2 Instance { get; private set; }
         public int ClientDraftTeam { get; private set; } = -1;
@@ -94,7 +98,20 @@ namespace Breachline.Game
 
             if (Phase.Value == MatchPhase.PlayingRound)
             {
-                CheckRoundElimination();
+                if (_roundEndAt > 0f)
+                {
+                    // Courte pause après l'élimination : bannière + effet de mort visibles avant le draft
+                    if (Time.time >= _roundEndAt)
+                    {
+                        _roundEndAt = -1f;
+                        if (_pendingMatchOver) Phase.Value = MatchPhase.MatchOver;
+                        else StartCardDraftServer(_pendingLoser);
+                    }
+                }
+                else
+                {
+                    CheckRoundElimination();
+                }
             }
             else if (Phase.Value == MatchPhase.CardDraft && Time.time >= _draftEndTime)
             {
@@ -116,13 +133,9 @@ namespace Breachline.Game
             else Team1Score.Value++;
             Debug.Log($"[Match] Manche {CurrentRound.Value} gagnée par l'équipe {(winnerTeam == 0 ? "BLEUE" : "ROUGE")} ({Team0Score.Value}-{Team1Score.Value})");
 
-            if (Team0Score.Value >= roundsToWin || Team1Score.Value >= roundsToWin)
-            {
-                Phase.Value = MatchPhase.MatchOver;
-                return;
-            }
-
-            StartCardDraftServer(loserTeam);
+            _pendingMatchOver = Team0Score.Value >= roundsToWin || Team1Score.Value >= roundsToWin;
+            _pendingLoser = loserTeam;
+            _roundEndAt = Time.time + roundEndPauseSeconds;
         }
 
         private void StartCardDraftServer(int losingTeam)
@@ -174,6 +187,7 @@ namespace Breachline.Game
 
         private void StartNextRoundServer()
         {
+            _roundEndAt = -1f;
             CurrentRound.Value++;
             Phase.Value = MatchPhase.PlayingRound;
             Debug.Log($"[Match] Début de la manche {CurrentRound.Value} ({_players.Count} joueurs)");

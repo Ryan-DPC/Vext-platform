@@ -268,12 +268,23 @@ namespace Breachline.Editor
 
         private static Material CreateVisionMaterial(string path)
         {
-            var existing = AssetDatabase.LoadAssetAtPath<Material>(path);
-            if (existing != null) return existing;
+            return CreateOrUpdateShaderMaterial(path, "Breachline/VisionMask", new Color(0.75f, 0.88f, 1f, 0.045f));
+        }
 
-            Shader shader = Shader.Find("Sprites/Default");
-            var mat = new Material(shader) { color = new Color(0.75f, 0.88f, 1f, 0.14f) };
-            AssetDatabase.CreateAsset(mat, path);
+        /// <summary>Matériau asset dont le shader et la couleur sont réappliqués à chaque génération.</summary>
+        private static Material CreateOrUpdateShaderMaterial(string path, string shaderName, Color color)
+        {
+            Shader shader = Shader.Find(shaderName);
+            if (shader == null) throw new System.InvalidOperationException($"Shader introuvable : {shaderName}");
+            var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (mat == null)
+            {
+                mat = new Material(shader);
+                AssetDatabase.CreateAsset(mat, path);
+            }
+            mat.shader = shader;
+            mat.color = color;
+            EditorUtility.SetDirty(mat);
             return mat;
         }
 
@@ -391,11 +402,17 @@ namespace Breachline.Editor
             var cam = camGo.AddComponent<Camera>();
             cam.orthographic = true;
             cam.orthographicSize = 9.5f;
-            cam.backgroundColor = new Color(0.071f, 0.086f, 0.114f, 1f);
+            cam.backgroundColor = new Color(0.035f, 0.04f, 0.055f, 1f);
             cam.clearFlags = CameraClearFlags.SolidColor;
             camGo.transform.position = new Vector3(0f, 0f, -10f);
             camGo.AddComponent<AudioListener>();
             camGo.AddComponent<CameraFollow2D>();
+            // Brouillard de guerre (assombrit hors de la zone de vision du joueur local)
+            var fog = camGo.AddComponent<Breachline.Vision.FogOfWarOverlay>();
+            var fogSO = new SerializedObject(fog);
+            fogSO.FindProperty("fogMaterial").objectReferenceValue =
+                CreateOrUpdateShaderMaterial("Assets/Materials/FogOfWar.mat", "Breachline/FogOfWar", new Color(0.015f, 0.02f, 0.035f, 0.62f));
+            fogSO.ApplyModifiedPropertiesWithoutUndo();
 
             // Tactical Blueprint Grid Floor (54 x 34)
             var floorGrid = new GameObject("Floor_Grid");

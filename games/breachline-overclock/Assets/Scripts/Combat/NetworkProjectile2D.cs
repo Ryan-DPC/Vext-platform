@@ -66,7 +66,7 @@ namespace Breachline.Combat
 
         private void FixedUpdate()
         {
-            if (!IsServer) return;
+            if (!IsServer || !IsSpawned) return;
             if (Time.time - _spawnTime >= lifetime)
             {
                 NetworkObject.Despawn(true);
@@ -75,7 +75,8 @@ namespace Breachline.Combat
 
         private void OnCollisionEnter2D(Collision2D collision)
         {
-            if (!IsServer) return;
+            // Plusieurs contacts dans la même étape physique : ne pas despawn deux fois (« Object is not spawned »)
+            if (!IsServer || !IsSpawned) return;
 
             Vector2 hitPoint = collision.contactCount > 0 ? collision.GetContact(0).point : (Vector2)transform.position;
             Vector2 hitNormal = collision.contactCount > 0 ? collision.GetContact(0).normal : -_velocity.normalized;

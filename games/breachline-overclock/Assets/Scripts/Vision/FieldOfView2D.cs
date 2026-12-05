@@ -13,6 +13,9 @@ namespace Breachline.Vision
         [SerializeField] private float baseFovAngle = 90f;
         [SerializeField] private float viewDistance = 14f;
         [SerializeField] private int rayCount = 60;
+        [Tooltip("Rayon de perception autour du joueur (hors cône), bloqué par les murs")]
+        [SerializeField] private float proximityRadius = 2.4f;
+        [SerializeField] private int backRayCount = 36;
         [SerializeField] private LayerMask obstacleMask;
 
         private Mesh _mesh;
@@ -25,6 +28,8 @@ namespace Breachline.Vision
 
         public float CurrentFovAngle => Mathf.Clamp(baseFovAngle + _bonusAngle, 15f, 360f);
         public float ViewDistance => viewDistance;
+        public float ProximityRadius => proximityRadius;
+        public LayerMask ObstacleMask => obstacleMask;
 
         private void Awake()
         {
@@ -32,14 +37,16 @@ namespace Breachline.Vision
             _mesh.MarkDynamic();
             GetComponent<MeshFilter>().mesh = _mesh;
 
-            _vertices = new Vector3[rayCount + 2];
-            _triangles = new int[rayCount * 3];
-            for (int i = 1; i <= rayCount; i++)
+            // Contour = cône (rayCount+1 points) + arrière à courte portée (backRayCount+1 points), fermé
+            int points = rayCount + 1 + backRayCount + 1;
+            _vertices = new Vector3[points + 1];
+            _triangles = new int[points * 3];
+            for (int k = 1; k <= points; k++)
             {
-                int triIdx = (i - 1) * 3;
+                int triIdx = (k - 1) * 3;
                 _triangles[triIdx] = 0;
-                _triangles[triIdx + 1] = i;
-                _triangles[triIdx + 2] = i + 1;
+                _triangles[triIdx + 1] = k;
+                _triangles[triIdx + 2] = k == points ? 1 : k + 1;
             }
         }
 
@@ -73,11 +80,26 @@ namespace Breachline.Vision
             float dist = toTarget.magnitude;
             if (dist > viewDistance) return false;
 
+            // Perception rapprochée : on « sent » un ennemi tout proche, même derrière soi (pas à travers un mur)
+            if (dist <= proximityRadius)
+            {
+                return Physics2D.Raycast(origin, toTarget.normalized, dist, obstacleMask).collider == null;
+            }
+
             float angleToTarget = Vector2.Angle(transform.up, toTarget.normalized);
             if (angleToTarget > CurrentFovAngle * 0.5f) return false;
 
             RaycastHit2D hit = Physics2D.Raycast(origin, toTarget.normalized, dist, obstacleMask);
             return hit.collider == null;
+        }
+
+        private Vector3 CastPoint(Vector2 origin, float angleDeg, float distance)
+        {
+            float angleRad = (angleDeg + 90f) * Mathf.Deg2Rad;
+            Vector2 dir = new Vector2(Mathf.Cos(angleRad), Mathf.Sin(angleRad));
+            RaycastHit2D hit = Physics2D.Raycast(origin, dir, distance, obstacleMask);
+            Vector3 worldPoint = hit.collider != null ? (Vector3)hit.point : (Vector3)(origin + dir * distance);
+            return transform.InverseTransformPoint(worldPoint);
         }
 
         private void BuildVisionMesh()
@@ -87,24 +109,18 @@ namespace Breachline.Vision
             float fov = CurrentFovAngle;
             float startAngle = fov * 0.5f;
             float angleStep = fov / rayCount;
+            float backStep = (360f - fov) / backRayCount;
+            float backDist = fov >= 359f ? viewDistance : proximityRadius;
 
             _vertices[0] = Vector3.zero;
             Vector2 origin = transform.position;
             float baseRotation = transform.eulerAngles.z;
 
+            int v = 1;
             for (int i = 0; i <= rayCount; i++)
-            {
-                float angleDeg = baseRotation + startAngle - angleStep * i + 90f;
-                float angleRad = angleDeg * Mathf.Deg2Rad;
-                Vector2 dir = new Vector2(Mathf.Cos(angleRad), Mathf.Sin(angleRad));
-
-                RaycastHit2D hit = Physics2D.Raycast(origin, dir, viewDistance, obstacleMask);
-                Vector3 worldPoint = hit.collider != null
-                    ? (Vector3)hit.point
-                    : (Vector3)(origin + dir * viewDistance);
-
-                _vertices[i + 1] = transform.InverseTransformPoint(worldPoint);
-            }
+                _vertices[v++] = CastPoint(origin, baseRotation + startAngle - angleStep * i, viewDistance);
+            for (int j = 0; j <= backRayCount; j++)
+                _vertices[v++] = CastPoint(origin, baseRotation - startAngle - backStep * j, backDist);
 
             _mesh.Clear();
             _mesh.vertices = _vertices;

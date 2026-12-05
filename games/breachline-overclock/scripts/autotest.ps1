@@ -60,4 +60,4 @@ if (-not $game.WaitForExit(($Seconds + 90) * 1000)) {
 Get-Process Breachline -ErrorAction SilentlyContinue | Stop-Process -Force
 Write-Host "Captures : $OutDir"
 Get-ChildItem $OutDir -Filter *.png | ForEach-Object { "  " + $_.Name }
-if (Test-Path "$OutDir\report.txt") { Get-Content "$OutDir\report.txt" } else { Write-Host "Pas de report.txt (le jeu a planté ?) — voir player.log" }
+if (Test-Path "$OutDir\report.txt") { Get-Content "$OutDir\report.txt" -Encoding UTF8 } else { Write-Host "Pas de report.txt (le jeu a planté ?) — voir player.log" }

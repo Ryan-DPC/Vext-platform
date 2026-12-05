@@ -354,6 +354,8 @@ MonoBehaviour:
   baseFovAngle: 90
   viewDistance: 14
   rayCount: 60
+  proximityRadius: 2.4
+  backRayCount: 36
   obstacleMask:
     serializedVersion: 2
     m_Bits: 256

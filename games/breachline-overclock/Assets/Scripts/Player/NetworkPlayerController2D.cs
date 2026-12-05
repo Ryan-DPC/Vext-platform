@@ -47,6 +47,14 @@ namespace Breachline.Player
         private Vector2 _dashDir;
 
         public PlayerModifiers Modifiers => _modifiers;
+        public int MaxHealth => Mathf.Max(25, baseMaxHealth + _modifiers.MaxHealthBonus);
+
+        /// <summary>Le joueur contrôlé sur cette machine (null dans le menu).</summary>
+        public static NetworkPlayerController2D Local { get; private set; }
+
+        private float _flashUntil;
+        private const int AliveSortingOrder = 4;
+        private const int DeadSortingOrder = 2;
 
         private static readonly System.Collections.Generic.List<NetworkPlayerController2D> AllPlayers =
             new System.Collections.Generic.List<NetworkPlayerController2D>();
@@ -64,10 +72,14 @@ namespace Breachline.Player
             if (!AllPlayers.Contains(this)) AllPlayers.Add(this);
             TeamId.OnValueChanged += OnTeamChanged;
             SkinIndex.OnValueChanged += OnSkinChanged;
+            Health.OnValueChanged += OnHealthChanged;
+            IsAlive.OnValueChanged += OnAliveChanged;
             ApplyTeamColor(TeamId.Value);
+            if (!Application.isBatchMode) Breachline.UI.PlayerOverheadUI.Attach(this);
 
             if (IsOwner)
             {
+                Local = this;
                 _mainCam = Camera.main;
                 if (visionCone != null) visionCone.gameObject.SetActive(true);
                 int savedSkin = PlayerPrefs.GetInt("vext_skin_idx", 0);
@@ -89,6 +101,32 @@ namespace Breachline.Player
             AllPlayers.Remove(this);
             TeamId.OnValueChanged -= OnTeamChanged;
             SkinIndex.OnValueChanged -= OnSkinChanged;
+            Health.OnValueChanged -= OnHealthChanged;
+            IsAlive.OnValueChanged -= OnAliveChanged;
+            if (Local == this) Local = null;
+        }
+
+        // ---- Retours visuels (tous les clients) ----
+        private void OnHealthChanged(int previous, int current)
+        {
+            if (current >= previous || Application.isBatchMode) return;
+            bool seen = IsOwner || (_spriteRenderer != null && _spriteRenderer.enabled);
+            if (!seen) return;
+            _flashUntil = Time.time + 0.09f;
+            if (_spriteRenderer != null) _spriteRenderer.color = Color.white;
+            Breachline.UI.DamagePopup.Spawn(GetInstanceID(), transform.position, previous - current, IsOwner);
+            if (IsOwner) Breachline.UI.CameraFollow2D.Shake(0.12f + 0.004f * (previous - current));
+        }
+
+        private void OnAliveChanged(bool previous, bool alive)
+        {
+            ApplyTeamColor(TeamId.Value);
+            if (!alive && !Application.isBatchMode)
+            {
+                bool seen = IsOwner || (_spriteRenderer != null && _spriteRenderer.enabled);
+                if (seen) Breachline.Combat.BulletImpactVFX.SpawnDeath(transform.position, OperatorSkins.ResolveColor(SkinIndex.Value, TeamId.Value));
+                if (IsOwner) Breachline.UI.CameraFollow2D.Shake(0.35f);
+            }
         }
 
         private void OnTeamChanged(int _, int newTeam)
@@ -118,7 +156,15 @@ namespace Breachline.Player
         private void ApplyTeamColor(int teamId)
         {
             if (_spriteRenderer == null) return;
-            _spriteRenderer.color = OperatorSkins.ResolveColor(SkinIndex.Value, teamId);
+            Color c = OperatorSkins.ResolveColor(SkinIndex.Value, teamId);
+            if (!IsAlive.Value)
+            {
+                // Corps au sol : grisé, sous le brouillard
+                float g = (c.r + c.g + c.b) / 3f * 0.6f;
+                c = new Color(g, g, g, 0.55f);
+            }
+            _spriteRenderer.color = c;
+            _spriteRenderer.sortingOrder = IsAlive.Value ? AliveSortingOrder : DeadSortingOrder;
         }
 
         public void ApplyModifiersServer(PlayerModifiers mods)
@@ -326,6 +372,12 @@ namespace Breachline.Player
 
         private void LateUpdate()
         {
+            if (_flashUntil > 0f && Time.time >= _flashUntil)
+            {
+                _flashUntil = 0f;
+                ApplyTeamColor(TeamId.Value);
+            }
+
             if (!IsOwner || visionCone == null) return;
 
             for (int i = 0; i < AllPlayers.Count; i++)
@@ -334,7 +386,7 @@ namespace Breachline.Player
                 if (other == null || other == this || other._spriteRenderer == null) continue;
 
                 bool sameTeam = other.TeamId.Value == TeamId.Value;
-                bool visible = sameTeam || (other.IsAlive.Value && visionCone.CanSeePoint(other.transform.position));
+                bool visible = sameTeam || visionCone.CanSeePoint(other.transform.position);
                 other._spriteRenderer.enabled = visible;
             }
         }

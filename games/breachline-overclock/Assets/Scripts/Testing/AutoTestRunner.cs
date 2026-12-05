@@ -14,19 +14,30 @@ namespace Breachline.Testing
     /// <summary>
     /// Auto-test visuel : lancé avec « --autotest &lt;dossier&gt; », le jeu héberge une partie contre un bot,
     /// le joueur local est piloté automatiquement, et des captures d'écran + un rapport sont écrits
-    /// dans le dossier (menu, début de manche, combat, draft, fin). Puis le jeu se ferme.
+    /// dans le dossier. Captures régulières ET sur événements (ennemi repéré, impact, mort, bannière, draft),
+    /// analyse automatique des images (pixels magenta = shader manquant, image trop sombre / uniforme),
+    /// contrôle des positions (hors carte) et des sprites manquants. Puis le jeu se ferme.
     /// </summary>
     public class AutoTestRunner : MonoBehaviour
     {
         private string _dir;
         private readonly StringBuilder _report = new StringBuilder();
         private readonly List<string> _errors = new List<string>();
+        private readonly List<string> _warnings = new List<string>();
+        private readonly Dictionary<NetworkPlayerController2D, int> _lastHealth = new Dictionary<NetworkPlayerController2D, int>();
+        private readonly Dictionary<NetworkPlayerController2D, bool> _lastAlive = new Dictionary<NetworkPlayerController2D, bool>();
+        private readonly HashSet<string> _outOfBoundsReported = new HashSet<string>();
         private int _shot;
         private float _t0;
-        private int _frames;
         private float _fpsMin = float.MaxValue;
         private float _fpsAccum;
         private int _fpsSamples;
+        private int _enemySeenShots, _hitShots, _deathShots, _bannerShots;
+        private string _lastBanner = string.Empty;
+        private int _framesEnemyVisible, _framesInRound;
+
+        // Demi-dimensions de l'arène (murs extérieurs à ±27 / ±17)
+        private static readonly Vector2 ArenaHalf = new Vector2(27f, 17f);
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Boot()
@@ -52,23 +63,23 @@ namespace Breachline.Testing
         private void OnLog(string msg, string stack, LogType type)
         {
             if (type == LogType.Exception || type == LogType.Error)
-            {
                 _errors.Add($"{type}: {msg}\n{stack}");
-            }
+            else if (type == LogType.Warning && !msg.StartsWith("[Bot]"))
+                _warnings.Add($"Avertissement Unity : {msg}");
             else if (msg.StartsWith("[Match]"))
-            {
                 Log(msg);
-            }
         }
 
-        private void Log(string line)
+        private void Log(string line) => _report.AppendLine($"[{Time.realtimeSinceStartup - _t0,6:0.0}s] {line}");
+
+        private void Warn(string line)
         {
-            _report.AppendLine($"[{Time.realtimeSinceStartup - _t0,6:0.0}s] {line}");
+            _warnings.Add(line);
+            Log("ATTENTION : " + line);
         }
 
         private void Update()
         {
-            _frames++;
             if (Time.unscaledDeltaTime > 0f && Time.realtimeSinceStartup - _t0 > 3f)
             {
                 float fps = 1f / Time.unscaledDeltaTime;
@@ -88,8 +99,35 @@ namespace Breachline.Testing
             tex.ReadPixels(new Rect(0, 0, Screen.width, Screen.height), 0, 0);
             tex.Apply();
             File.WriteAllBytes(file, tex.EncodeToPNG());
+            string analysis = AnalyzeImage(tex, name);
             Destroy(tex);
-            Log($"Capture {Path.GetFileName(file)}");
+            Log($"Capture {Path.GetFileName(file)} — {analysis}");
+        }
+
+        /// <summary>Statistiques simples sur l'image : luminance, pixels magenta (shader absent), uniformité.</summary>
+        private string AnalyzeImage(Texture2D tex, string name)
+        {
+            var px = tex.GetPixels32();
+            int samples = 0, magenta = 0, black = 0;
+            double lum = 0, lumSq = 0;
+            for (int i = 0; i < px.Length; i += 7)
+            {
+                var c = px[i];
+                samples++;
+                if (c.r > 230 && c.g < 40 && c.b > 230) magenta++;
+                double l = (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) / 255.0;
+                if (l < 0.02) black++;
+                lum += l;
+                lumSq += l * l;
+            }
+            double mean = lum / samples;
+            double std = System.Math.Sqrt(System.Math.Max(0, lumSq / samples - mean * mean));
+            double magentaPct = 100.0 * magenta / samples;
+            double blackPct = 100.0 * black / samples;
+            if (magentaPct > 0.3) Warn($"{name} : {magentaPct:0.0}% de pixels magenta (shader/matériau manquant ?)");
+            if (mean < 0.03) Warn($"{name} : image presque noire (luminance {mean:0.000})");
+            if (std < 0.01) Warn($"{name} : image uniforme (rien d'affiché ?)");
+            return $"lum {mean:0.000} ±{std:0.000}, noir {blackPct:0}%, magenta {magentaPct:0.00}%";
         }
 
         private IEnumerator Start()
@@ -114,41 +152,135 @@ namespace Breachline.Testing
                 yield return Finish();
                 yield break;
             }
-            yield return new WaitForSecondsRealtime(0.6f);
+            yield return new WaitForSecondsRealtime(0.4f);
+            CheckMissingSprites();
             yield return Capture("debut_manche");
 
-            // Combat : captures régulières + draft + fin
             float end = Time.realtimeSinceStartup + duration;
-            float nextShot = Time.realtimeSinceStartup + 2.5f;
-            bool draftShot = false, overShot = false;
+            float nextShot = Time.realtimeSinceStartup + 3f;
+            float nextBoundsCheck = 0f;
+            bool draftShot = false;
             int combat = 0;
             while (Time.realtimeSinceStartup < end)
             {
                 var mgr = MatchManager2v2.Instance;
+                var players = FindObjectsByType<NetworkPlayerController2D>(FindObjectsSortMode.None);
+                var local = NetworkPlayerController2D.Local;
+
+                // Bannière (début / fin de manche)
+                string banner = ui.CurrentBanner;
+                if (!string.IsNullOrEmpty(banner) && banner != _lastBanner && _bannerShots < 4)
+                {
+                    _lastBanner = banner;
+                    _bannerShots++;
+                    yield return new WaitForSecondsRealtime(0.3f);
+                    yield return Capture("banniere");
+                }
+                if (string.IsNullOrEmpty(banner)) _lastBanner = string.Empty;
+
+                // Draft
                 if (mgr != null && mgr.Phase.Value == MatchPhase.CardDraft && !draftShot)
                 {
                     draftShot = true;
                     yield return new WaitForSecondsRealtime(0.5f);
                     yield return Capture("draft");
-                    // le joueur auto choisit une carte
+                    // le joueur auto choisit une carte s'il fait partie de l'équipe qui drafte
                     if (mgr.ClientOfferedCardIds.Length > 0) mgr.SubmitCardPickServerRpc(mgr.ClientOfferedCardIds[0]);
                 }
                 if (mgr != null && mgr.Phase.Value == MatchPhase.PlayingRound) draftShot = false;
-                if (mgr != null && mgr.Phase.Value == MatchPhase.MatchOver && !overShot)
+
+                if (mgr != null && mgr.Phase.Value == MatchPhase.MatchOver)
                 {
-                    overShot = true;
                     yield return new WaitForSecondsRealtime(0.5f);
                     yield return Capture("fin_partie");
                     break;
                 }
-                if (Time.realtimeSinceStartup >= nextShot && mgr != null && mgr.Phase.Value == MatchPhase.PlayingRound)
+
+                // Événements de combat
+                string evt = null;
+                bool enemyVisible = false;
+                foreach (var p in players)
                 {
-                    nextShot = Time.realtimeSinceStartup + 3f;
+                    if (p == null) continue;
+                    var sr = p.GetComponent<SpriteRenderer>();
+                    bool shown = sr != null && sr.enabled;
+                    if (local != null && p != local && p.TeamId.Value != local.TeamId.Value && p.IsAlive.Value && shown) enemyVisible = true;
+
+                    int hp = p.Health.Value;
+                    if (_lastHealth.TryGetValue(p, out int prevHp) && hp < prevHp && (shown || p == local) && _hitShots < 3)
+                    {
+                        evt = "impact";
+                        _hitShots++;
+                    }
+                    _lastHealth[p] = hp;
+
+                    bool alive = p.IsAlive.Value;
+                    if (_lastAlive.TryGetValue(p, out bool prevAlive) && prevAlive && !alive && _deathShots < 2)
+                    {
+                        evt = "mort";
+                        _deathShots++;
+                    }
+                    _lastAlive[p] = alive;
+
+                    if (Time.realtimeSinceStartup >= nextBoundsCheck)
+                    {
+                        Vector2 pos = p.transform.position;
+                        string key = p.PlayerName.Value.ToString();
+                        if ((Mathf.Abs(pos.x) > ArenaHalf.x || Mathf.Abs(pos.y) > ArenaHalf.y) && _outOfBoundsReported.Add(key))
+                            Warn($"{key} hors de la carte en {pos}");
+                    }
+                }
+                if (Time.realtimeSinceStartup >= nextBoundsCheck) nextBoundsCheck = Time.realtimeSinceStartup + 1f;
+
+                if (mgr != null && mgr.Phase.Value == MatchPhase.PlayingRound)
+                {
+                    _framesInRound++;
+                    if (enemyVisible) _framesEnemyVisible++;
+                }
+
+                if (enemyVisible && _enemySeenShots < 2 && evt == null)
+                {
+                    _enemySeenShots++;
+                    evt = "ennemi_visible";
+                }
+
+                if (evt != null)
+                {
+                    if (evt == "mort") yield return new WaitForSecondsRealtime(0.12f);
+                    yield return Capture(evt);
+                }
+                else if (Time.realtimeSinceStartup >= nextShot && mgr != null && mgr.Phase.Value == MatchPhase.PlayingRound)
+                {
+                    nextShot = Time.realtimeSinceStartup + 4f;
                     yield return Capture($"combat_{++combat:00}");
                 }
                 yield return null;
             }
             yield return Finish();
+        }
+
+        private void CheckMissingSprites()
+        {
+            int missing = 0;
+            foreach (var sr in FindObjectsByType<SpriteRenderer>(FindObjectsSortMode.None))
+            {
+                if (sr.sprite != null) continue;
+                missing++;
+                if (missing <= 5) Warn($"SpriteRenderer sans sprite : {sr.gameObject.name}");
+            }
+            foreach (var r in FindObjectsByType<Renderer>(FindObjectsSortMode.None))
+            {
+                foreach (var m in r.sharedMaterials)
+                {
+                    if (m == null) { Warn($"Matériau manquant sur {r.gameObject.name}"); break; }
+                    if (m.shader == null || !m.shader.isSupported || m.shader.name == "Hidden/InternalErrorShader")
+                    {
+                        Warn($"Shader non supporté sur {r.gameObject.name} ({(m.shader != null ? m.shader.name : "null")})");
+                        break;
+                    }
+                }
+            }
+            Log($"Contrôle des sprites : {missing} manquant(s)");
         }
 
         private IEnumerator Finish()
@@ -157,8 +289,17 @@ namespace Breachline.Testing
             if (mgr != null) Log($"Score final BLEU {mgr.Team0Score.Value} - {mgr.Team1Score.Value} ROUGE, manche {mgr.CurrentRound.Value}");
             var players = FindObjectsByType<NetworkPlayerController2D>(FindObjectsSortMode.None);
             foreach (var p in players)
-                Log($"Joueur {p.PlayerName.Value} équipe {p.TeamId.Value} pos {(Vector2)p.transform.position} pv {p.Health.Value} visible {p.GetComponent<SpriteRenderer>()?.enabled}");
+                Log($"Joueur {p.PlayerName.Value} équipe {p.TeamId.Value} pos {(Vector2)p.transform.position} pv {p.Health.Value}/{p.MaxHealth} visible {p.GetComponent<SpriteRenderer>()?.enabled}");
             if (_fpsSamples > 0) Log($"FPS moyen {_fpsAccum / _fpsSamples:0} / min {_fpsMin:0}");
+            if (_framesInRound > 0) Log($"Ennemi visible {100f * _framesEnemyVisible / _framesInRound:0}% du temps de manche");
+            if (_hitShots == 0) Warn("Aucun impact capturé (personne n'a été touché à l'écran)");
+
+            var head = new StringBuilder();
+            bool ok = _errors.Count == 0 && _warnings.Count == 0;
+            head.AppendLine(ok ? "VERDICT : OK" : $"VERDICT : À VÉRIFIER — {_errors.Count} erreur(s), {_warnings.Count} avertissement(s)");
+            foreach (var w in _warnings) head.AppendLine("  - " + w);
+            head.AppendLine();
+            _report.Insert(0, head.ToString());
             Log(_errors.Count == 0 ? "Aucune erreur/exception" : $"{_errors.Count} erreur(s) :");
             foreach (var e in _errors) _report.AppendLine(e);
             File.WriteAllText(Path.Combine(_dir, "report.txt"), _report.ToString(), new UTF8Encoding(false));
