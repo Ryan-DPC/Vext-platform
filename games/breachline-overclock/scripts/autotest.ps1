@@ -2,13 +2,13 @@
   Auto-test visuel de Breachline : (option) build, puis lance le jeu en fenêtre sur l'écran secondaire (vertical),
   il héberge une partie contre un bot, se pilote tout seul, prend des captures et écrit report.txt.
 
-  .\autotest.ps1 [-Build] [-Seconds 150] [-Mode Both|Paysage|Portrait] [-OutDir <dossier>]
+  .\autotest.ps1 [-Build] [-Seconds 210] [-Mode Both|Paysage|Portrait] [-OutDir <dossier>]
   Both (défaut) : une passe paysage (1060x596) puis une passe portrait (600x1000, manches de 20 s pour tester le chrono),
   dans OutDir\paysage et OutDir\portrait.
 #>
 param(
     [switch]$Build,
-    [int]$Seconds = 150,
+    [int]$Seconds = 210,
     [ValidateSet("Both", "Paysage", "Portrait")]
     [string]$Mode = "Both",
     [string]$OutDir = (Join-Path $PSScriptRoot "..\Builds\AutoTest")
@@ -70,5 +70,5 @@ function Invoke-Pass([string]$Name, [int]$Width, [int]$Height, [string]$Extra = 
     if (Test-Path "$dir\report.txt") { Get-Content "$dir\report.txt" -Encoding UTF8 } else { Write-Host "Pas de report.txt (le jeu a planté ?) — voir player.log" }
 }
 
-if ($Mode -eq "Both" -or $Mode -eq "Paysage") { Invoke-Pass "paysage" 1060 596 }
-if ($Mode -eq "Both" -or $Mode -eq "Portrait") { Invoke-Pass "portrait" 600 1000 "--round-seconds 30" ([Math]::Min($Seconds, 70)) }
+if ($Mode -eq "Both" -or $Mode -eq "Paysage") { Invoke-Pass "paysage" 1060 596 "--team-size 5" }
+if ($Mode -eq "Both" -or $Mode -eq "Portrait") { Invoke-Pass "portrait" 600 1000 "--team-size 3 --round-seconds 30" ([Math]::Min($Seconds, 110)) }

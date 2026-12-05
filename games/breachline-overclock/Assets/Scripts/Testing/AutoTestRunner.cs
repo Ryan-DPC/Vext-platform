@@ -43,6 +43,10 @@ namespace Breachline.Testing
         private readonly List<RoundStat> _rounds = new List<RoundStat>();
         private bool _prepShot, _siteShot, _contestShot, _noiseShot, _lastSeenShot;
         private float _ignoreFpsUntil;
+        // Phase d'achat / économie / équipes
+        private int _buyTestedRound = -1, _botCheckRound = -1, _purchases, _buyFailures, _visionMismatch;
+        private bool _teamsChecked, _buyShot;
+        private readonly List<string> _creditLog = new List<string>();
         private int _hitches, _killsDuringPause;
         private float _gapStill = -1f, _gapMoving = -1f;
         private static readonly System.Text.RegularExpressions.Regex RoundEndRx = new System.Text.RegularExpressions.Regex(
@@ -195,6 +199,7 @@ namespace Breachline.Testing
             }
             yield return new WaitForSecondsRealtime(0.4f);
             CheckMissingSprites();
+            CheckTeams();
             yield return Capture("debut_manche");
 
             float end = Time.realtimeSinceStartup + duration;
@@ -213,6 +218,21 @@ namespace Breachline.Testing
                 {
                     _clockShot = true;
                     yield return Capture("chrono_fin");
+                }
+
+                // Phase d'achat : achat par le vrai bouton, vérif de l'or et de la vision
+                if (mgr != null && mgr.BuyPhaseActive && _buyTestedRound != mgr.CurrentRound.Value && local != null && local.IsAlive.Value
+                    && mgr.PrepSecondsLeft.Value <= mgr.BuySeconds - 2f)
+                {
+                    _buyTestedRound = mgr.CurrentRound.Value;
+                    yield return TestBuy(ui, mgr, local);
+                }
+                // Fin de la phase d'achat : achats des bots + cohérence vision / arme
+                if (mgr != null && mgr.Phase.Value == MatchPhase.PlayingRound && !mgr.BuyPhaseActive && !mgr.RoundEnding.Value
+                    && _botCheckRound != mgr.CurrentRound.Value)
+                {
+                    _botCheckRound = mgr.CurrentRound.Value;
+                    CheckLoadouts(mgr, players);
                 }
 
                 // Phase de préparation et sites
@@ -406,10 +426,107 @@ namespace Breachline.Testing
         }
 
         /// <summary>Rythme : un jeu stratégique veut des manches longues, un premier contact tardif et des tirs posés.</summary>
+        private void CheckTeams()
+        {
+            if (_teamsChecked) return;
+            _teamsChecked = true;
+            var mgr = MatchManager2v2.Instance;
+            var players = FindObjectsByType<NetworkPlayerController2D>(FindObjectsSortMode.None);
+            int blue = 0, red = 0, ai = 0;
+            foreach (var p in players)
+            {
+                if (p.TeamId.Value == 0) blue++; else red++;
+                if (p.IsAi.Value) ai++;
+            }
+            int want = VextBridge.Config.TeamSize > 0 ? VextBridge.Config.TeamSize : 3;
+            int size = mgr != null ? mgr.TeamSize.Value : 0;
+            Log($"Équipes : BLEU {blue} / ROUGE {red} ({ai} bots serveur), format annoncé {size}v{size}");
+            if (blue != want || red != want) Warn($"Équipes incomplètes : {blue}v{red} au lieu de {want}v{want}");
+        }
+
+        /// <summary>Achète une arme abordable en cliquant sur le bouton de la boutique, puis vérifie or, arme et vision.</summary>
+        private IEnumerator TestBuy(BreachlineHudAndDraftUI ui, MatchManager2v2 mgr, NetworkPlayerController2D local)
+        {
+            var weapon = local.Weapon;
+            if (weapon == null) { Warn("Pas de composant arme sur le joueur local"); yield break; }
+            if (!ui.BuyMenuOpen) Warn($"Boutique fermée pendant la phase d'achat (manche {mgr.CurrentRound.Value})");
+            if (!_buyShot) { _buyShot = true; yield return Capture("achat"); }
+            int credits = weapon.Credits.Value;
+            _creditLog.Add($"M{mgr.CurrentRound.Value}:{credits}");
+            if (mgr.CurrentRound.Value == 1 && credits != MatchManager2v2.StartCredits)
+                Warn($"Or de départ {credits} au lieu de {MatchManager2v2.StartCredits}");
+
+            // Vision au pistolet (arme de départ ou après une mort)
+            if (weapon.PrimaryIndex.Value < 0) CheckVision(local, "pistolet");
+
+            // Une catégorie différente à chaque manche (couvre les profils de vision), la plus chère abordable
+            var all = Breachline.Combat.WeaponCatalog.All;
+            int wantCat = mgr.CurrentRound.Value % 6;
+            int best = -1;
+            int bestScore = int.MinValue;
+            for (int i = 0; i < all.Count; i++)
+            {
+                if (!Breachline.Combat.WeaponCatalog.InShop(i) || all[i].Price > credits || i == weapon.PrimaryIndex.Value) continue;
+                int score = ((int)all[i].Category == wantCat ? 100000 : 0) + all[i].Price;
+                if (score > bestScore) { bestScore = score; best = i; }
+            }
+            if (best < 0) { Log($"Achat : rien d'abordable avec {credits} or (économie)"); yield break; }
+            var w = all[best];
+            if (!ui.ClickBuy(best)) { _buyFailures++; Warn($"Bouton d'achat de {w.Name} inactif alors que {credits} >= {w.Price} or"); yield break; }
+            yield return new WaitForSecondsRealtime(0.5f);
+            bool ok = weapon.PrimaryIndex.Value == best && weapon.WeaponIndex.Value == best && weapon.Credits.Value == credits - w.Price;
+            if (!ok) { _buyFailures++; Warn($"Achat de {w.Name} non appliqué (arme {weapon.PrimaryIndex.Value}, or {weapon.Credits.Value})"); yield break; }
+            _purchases++;
+            Log($"Achat : {w.Name} ({Breachline.Combat.WeaponCatalog.CategoryLabel(w.Category)}) pour {w.Price} or, reste {weapon.Credits.Value} — vision attendue {w.VisionRange:0} u / {w.VisionAngle:0}°");
+            yield return null;
+            CheckVision(local, w.Name);
+
+            // Changement d'arme : la vision suit l'arme en main
+            weapon.RequestSwitch(1);
+            yield return new WaitForSecondsRealtime(0.3f);
+            CheckVision(local, "pistolet (touche 2)");
+            weapon.RequestSwitch(0);
+            yield return new WaitForSecondsRealtime(0.3f);
+            CheckVision(local, w.Name + " (touche 1)");
+        }
+
+        private void CheckVision(NetworkPlayerController2D p, string what)
+        {
+            if (p.Weapon == null) return;
+            var w = p.Weapon.CurrentWeapon;
+            float got = p.ViewDistance;
+            if (Mathf.Abs(got - w.VisionRange) > 0.01f)
+            {
+                _visionMismatch++;
+                Warn($"Vision de {p.PlayerName.Value} : {got:0.0} u avec {w.Name} (attendu {w.VisionRange:0.0}) — {what}");
+            }
+        }
+
+        private void CheckLoadouts(MatchManager2v2 mgr, NetworkPlayerController2D[] players)
+        {
+            int ai = 0, armed = 0;
+            var names = new StringBuilder();
+            foreach (var p in players)
+            {
+                if (p == null || p.Weapon == null) continue;
+                if (p.IsAi.Value)
+                {
+                    ai++;
+                    if (p.Weapon.PrimaryIndex.Value >= 0) armed++;
+                    names.Append($"{p.PlayerName.Value}={p.Weapon.CurrentWeapon.Name}({p.Weapon.Credits.Value}), ");
+                }
+                if (p.IsAlive.Value) CheckVision(p, "début de manche");
+            }
+            Log($"Manche {mgr.CurrentRound.Value} — bots armés {armed}/{ai} : {names.ToString().TrimEnd(',', ' ')}");
+            if (mgr.CurrentRound.Value >= 2 && ai > 0 && armed == 0) Warn($"Aucun bot n'a acheté d'arme à la manche {mgr.CurrentRound.Value}");
+        }
+
         private void ReportPacing()
         {
             int fired = Breachline.Combat.NetworkWeapon2D.PelletsFired, hit = Breachline.Combat.NetworkProjectile2D.PelletsHit;
             Log($"Précision globale : {hit}/{fired} plombs ({(fired > 0 ? 100f * hit / fired : 0f):0}%)");
+            Log($"Achats : {_purchases} réussi(s), {_buyFailures} échec(s), or par manche {string.Join(" ", _creditLog)}, écarts de vision {_visionMismatch}");
+            if (_purchases == 0) Warn("Aucun achat réussi pendant la partie");
             Log($"Bruits émis : {NoiseSystem.EmittedCount}, repères affichés : {NoiseSystem.MarkerCount}, dernières positions : {LastSeenMarker.Count}");
             Log($"Saccades (>100 ms hors captures) : {_hitches}");
             if (_hitches > 3) Warn($"{_hitches} saccades de plus de 100 ms pendant la partie");

@@ -236,7 +236,7 @@ MonoBehaviour:
   dashSpeed: 13
   dashDuration: 0.16
   dashCooldown: 5
-  baseMaxHealth: 100
+  baseHealth: 150
   visionCone: {fileID: 3404585352415071071}
 --- !u!114 &2399173112862096171
 MonoBehaviour:

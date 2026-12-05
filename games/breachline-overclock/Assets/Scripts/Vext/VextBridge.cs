@@ -56,6 +56,8 @@ namespace Breachline.Vext
         public float AutoTestSeconds;
         /// <summary>Durée d'une manche en secondes (--round-seconds, 0 = valeur par défaut).</summary>
         public float RoundSeconds;
+        /// <summary>Joueurs par équipe pour une partie contre des bots (--team-size 3/4/5).</summary>
+        public int TeamSize;
         /// <summary>Le joueur local est piloté automatiquement (bot ou auto-test).</summary>
         public bool AutoPilot => IsBot || !string.IsNullOrEmpty(AutoTestDir);
         public bool HasAuth => !string.IsNullOrEmpty(AuthToken);
@@ -193,6 +195,9 @@ namespace Breachline.Vext
                             break;
                         case "--autotest":
                             cfg.AutoTestDir = args[++i];
+                            break;
+                        case "--team-size":
+                            if (int.TryParse(args[++i], out int ts)) cfg.TeamSize = ts;
                             break;
                         case "--round-seconds":
                             if (float.TryParse(args[++i], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float rs)) cfg.RoundSeconds = rs;

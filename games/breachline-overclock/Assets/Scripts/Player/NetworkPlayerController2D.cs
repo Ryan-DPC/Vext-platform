@@ -63,6 +63,32 @@ namespace Breachline.Player
         public readonly NetworkVariable<FixedString64Bytes> PlayerName = new NetworkVariable<FixedString64Bytes>(
             "Operator", NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
 
+        /// <summary>Bot piloté par le serveur (complète les équipes en 3v3 / 4v4 / 5v5).</summary>
+        public readonly NetworkVariable<bool> IsAi = new NetworkVariable<bool>(
+            false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        /// <summary>Joueur humain contrôlé sur cette machine.</summary>
+        public bool IsLocalHuman => IsOwner && !IsAi.Value;
+        /// <summary>Piloté par l'IA : bot serveur, ou joueur local en pilote automatique (auto-test, bot ami).</summary>
+        public bool UsesBotBrain => IsAi.Value || (IsLocalHuman && VextBridge.Config.AutoPilot);
+
+        private Breachline.Combat.NetworkWeapon2D _weapon;
+        public Breachline.Combat.NetworkWeapon2D Weapon => _weapon != null ? _weapon : (_weapon = GetComponent<Breachline.Combat.NetworkWeapon2D>());
+
+        /// <summary>À appeler sur le serveur avant Spawn() pour créer un bot.</summary>
+        public void MarkAiServer(string botName, int skin, int team)
+        {
+            // Écrit dans les NetworkVariables au moment du spawn (OnNetworkSpawn), pas avant
+            _pendingAi = true;
+            _pendingAiName = botName;
+            _pendingAiSkin = skin;
+            _pendingAiTeam = team;
+        }
+
+        private bool _pendingAi;
+        private string _pendingAiName;
+        private int _pendingAiSkin, _pendingAiTeam;
+
         private Rigidbody2D _rb;
         private SpriteRenderer _spriteRenderer;
         private Camera _mainCam;
@@ -96,6 +122,13 @@ namespace Breachline.Player
 
         public override void OnNetworkSpawn()
         {
+            if (IsServer && _pendingAi)
+            {
+                IsAi.Value = true;
+                PlayerName.Value = _pendingAiName;
+                SkinIndex.Value = _pendingAiSkin;
+                TeamId.Value = _pendingAiTeam;
+            }
             if (!AllPlayers.Contains(this)) AllPlayers.Add(this);
             TeamId.OnValueChanged += OnTeamChanged;
             SkinIndex.OnValueChanged += OnSkinChanged;
@@ -104,7 +137,7 @@ namespace Breachline.Player
             ApplyTeamColor(TeamId.Value);
             if (!Application.isBatchMode) Breachline.UI.PlayerOverheadUI.Attach(this);
 
-            if (IsOwner)
+            if (IsLocalHuman)
             {
                 Local = this;
                 _mainCam = Camera.main;
@@ -137,12 +170,12 @@ namespace Breachline.Player
         private void OnHealthChanged(int previous, int current)
         {
             if (current >= previous || Application.isBatchMode) return;
-            bool seen = IsOwner || (_spriteRenderer != null && _spriteRenderer.enabled);
+            bool seen = IsLocalHuman || (_spriteRenderer != null && _spriteRenderer.enabled);
             if (!seen) return;
             _flashUntil = Time.time + 0.09f;
             if (_spriteRenderer != null) _spriteRenderer.color = Color.white;
-            Breachline.UI.DamagePopup.Spawn(GetInstanceID(), transform.position, previous - current, IsOwner);
-            if (IsOwner) Breachline.UI.CameraFollow2D.Shake(0.12f + 0.004f * (previous - current));
+            Breachline.UI.DamagePopup.Spawn(GetInstanceID(), transform.position, previous - current, IsLocalHuman);
+            if (IsLocalHuman) Breachline.UI.CameraFollow2D.Shake(0.12f + 0.004f * (previous - current));
         }
 
         private void OnAliveChanged(bool previous, bool alive)
@@ -150,10 +183,10 @@ namespace Breachline.Player
             ApplyTeamColor(TeamId.Value);
             if (!alive && !Application.isBatchMode)
             {
-                bool seen = IsOwner || (_spriteRenderer != null && _spriteRenderer.enabled);
+                bool seen = IsLocalHuman || (_spriteRenderer != null && _spriteRenderer.enabled);
                 if (seen) Breachline.Audio.Sfx.PlayAt(Breachline.Audio.SfxId.Death, transform.position);
                 if (seen) Breachline.Combat.BulletImpactVFX.SpawnDeath(transform.position, OperatorSkins.ResolveColor(SkinIndex.Value, TeamId.Value));
-                if (IsOwner) Breachline.UI.CameraFollow2D.Shake(0.35f);
+                if (IsLocalHuman) Breachline.UI.CameraFollow2D.Shake(0.35f);
             }
         }
 
@@ -240,6 +273,8 @@ namespace Breachline.Player
             if (_rb != null) _rb.linearVelocity = Vector2.zero;
         }
 
+        public const int KillReward = 200;
+
         public void TakeDamageServer(int rawDamage, ulong attackerClientId = ulong.MaxValue)
         {
             if (!IsServer || !IsAlive.Value) return;
@@ -252,13 +287,19 @@ namespace Breachline.Player
             if (next <= 0)
             {
                 IsAlive.Value = false;
+                Weapon?.OnDeathServer();
                 string killerName = "?";
                 int killerTeam = -1;
-                if (NetworkManager != null && NetworkManager.ConnectedClients.TryGetValue(attackerClientId, out var client)
-                    && client.PlayerObject != null)
+                // attackerClientId = NetworkObjectId du tireur (bots serveur compris)
+                if (NetworkManager != null && NetworkManager.SpawnManager.SpawnedObjects.TryGetValue(attackerClientId, out var killerObj))
                 {
-                    var killer = client.PlayerObject.GetComponent<NetworkPlayerController2D>();
-                    if (killer != null) { killerName = killer.PlayerName.Value.ToString(); killerTeam = killer.TeamId.Value; }
+                    var killer = killerObj.GetComponent<NetworkPlayerController2D>();
+                    if (killer != null)
+                    {
+                        killerName = killer.PlayerName.Value.ToString();
+                        killerTeam = killer.TeamId.Value;
+                        if (killerTeam != TeamId.Value) killer.Weapon?.AddCreditsServer(KillReward);
+                    }
                 }
                 Debug.Log($"[Match] {killerName} élimine {PlayerName.Value}");
                 KilledClientRpc(killerName, killerTeam);
@@ -307,6 +348,44 @@ namespace Breachline.Player
         private Vector2 _botStrafeDir;
         private float _botNextLog;
 
+        private int _botBoughtRound = -1;
+
+        /// <summary>
+        /// Achat du bot selon son or : gros budget = fusil / précision / lourde, moyen = PM / pompe,
+        /// petit = pistolet ou économie (on garde l'argent).
+        /// </summary>
+        private void BotBuy()
+        {
+            var mgr = Breachline.Game.MatchManager2v2.Instance;
+            var w = Weapon;
+            if (mgr == null || w == null || !mgr.BuyPhaseActive) return;
+            if (_botBoughtRound == mgr.CurrentRound.Value) return;
+            if (Random.value > 0.6f * Time.deltaTime * 10f) return; // petite hésitation, pas tous à la même image
+            _botBoughtRound = mgr.CurrentRound.Value;
+            if (w.PrimaryIndex.Value >= 0) return; // arme gardée de la manche précédente
+
+            int credits = w.Credits.Value;
+            var choices = new System.Collections.Generic.List<int>();
+            var cats = credits >= 2900
+                ? new[] { Breachline.Combat.WeaponCategory.Fusil, Breachline.Combat.WeaponCategory.Precision, Breachline.Combat.WeaponCategory.Lourde }
+                : credits >= 1500
+                    ? new[] { Breachline.Combat.WeaponCategory.Pm, Breachline.Combat.WeaponCategory.Pompe }
+                    : credits >= 500 && Random.value < 0.5f
+                        ? new[] { Breachline.Combat.WeaponCategory.Pistolet }
+                        : new Breachline.Combat.WeaponCategory[0];
+            var all = Breachline.Combat.WeaponCatalog.All;
+            for (int i = 0; i < all.Count; i++)
+            {
+                if (!Breachline.Combat.WeaponCatalog.InShop(i) || all[i].Price > credits) continue;
+                if (System.Array.IndexOf(cats, all[i].Category) < 0) continue;
+                // Le gros fusil de précision reste rare
+                if (all[i].Type == Breachline.Combat.WeaponType.Sniper && Random.value > 0.25f) continue;
+                choices.Add(i);
+            }
+            if (choices.Count == 0) return;
+            w.RequestBuy(choices[Random.Range(0, choices.Count)]);
+        }
+
         /// <summary>Vrai quand le bot veut tirer (lu par NetworkWeapon2D).</summary>
         public bool BotWantsFire { get; private set; }
 
@@ -319,7 +398,7 @@ namespace Breachline.Player
             var zones = Breachline.Game.ControlZone.All;
             _botSite = zones.Count > 0 ? zones[Random.Range(0, zones.Count)] : null;
             _botSiteOffset = Random.insideUnitCircle * 0.5f;
-            _botStagingOffset = Random.insideUnitCircle * 1.5f;
+            _botStagingOffset = new Vector2(Random.Range(-2.5f, 2.5f), Random.Range(-4.5f, 4.5f)); // on s'étale en équipe
         }
 
         private Breachline.Game.ControlZone _botSite;
@@ -416,8 +495,9 @@ namespace Breachline.Player
 
             if (Frozen)
             {
-                // Préparation : on regarde vers l'objectif
+                // Phase d'achat : on achète, on regarde vers l'objectif
                 aim = _botObjective - pos;
+                if (IsAi.Value || VextBridge.Config.IsBot) BotBuy();
             }
             else if (target != null)
             {
@@ -501,7 +581,7 @@ namespace Breachline.Player
                 BotWantsFire = false;
                 return;
             }
-            if (VextBridge.Config.AutoPilot)
+            if (UsesBotBrain)
             {
                 BotUpdate();
                 return;
@@ -583,13 +663,19 @@ namespace Breachline.Player
         private void LateUpdate()
         {
             TrackFootsteps();
+            // Vision selon l'arme en main (calculée partout : le serveur s'en sert pour les bots)
+            if (visionCone != null && Weapon != null)
+            {
+                var w = Weapon.CurrentWeapon;
+                visionCone.SetProfile(w.VisionRange, w.VisionAngle);
+            }
             if (_flashUntil > 0f && Time.time >= _flashUntil)
             {
                 _flashUntil = 0f;
                 ApplyTeamColor(TeamId.Value);
             }
 
-            if (!IsOwner || visionCone == null) return;
+            if (!IsLocalHuman || visionCone == null) return;
 
             for (int i = 0; i < AllPlayers.Count; i++)
             {

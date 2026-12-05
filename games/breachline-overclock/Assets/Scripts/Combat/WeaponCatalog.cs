@@ -38,7 +38,16 @@ namespace Breachline.Combat
         public int Pellets;
         public float SpreadDegrees;
         public int BonusRicochets;
+        // Boutique et vision (remplis par WeaponCatalog)
+        public WeaponCategory Category;
+        public int Price;
+        /// <summary>Portée du cône de vision quand cette arme est en main.</summary>
+        public float VisionRange;
+        /// <summary>Ouverture du cône de vision (degrés) quand cette arme est en main.</summary>
+        public float VisionAngle;
     }
+
+    public enum WeaponCategory { Pistolet, Pm, Pompe, Fusil, Precision, Lourde }
 
     public static class WeaponCatalog
     {
@@ -67,6 +76,92 @@ namespace Breachline.Combat
         };
 
         public static IReadOnlyList<WeaponStats> All => Weapons;
+
+        /// <summary>Arme de poing gratuite, toujours en deuxième emplacement.</summary>
+        public static int SidearmIndex => IndexOf(WeaponType.RustyPistol);
+
+        static WeaponCatalog()
+        {
+            for (int i = 0; i < Weapons.Count; i++)
+            {
+                var w = Weapons[i];
+                var (cat, price) = Shop(w.Type);
+                var (range, angle) = Vision(cat, w.Type);
+                w.Category = cat;
+                w.Price = price;
+                w.VisionRange = range;
+                w.VisionAngle = angle;
+                Weapons[i] = w;
+            }
+        }
+
+        public static int IndexOf(WeaponType type)
+        {
+            for (int i = 0; i < Weapons.Count; i++) if (Weapons[i].Type == type) return i;
+            return 0;
+        }
+
+        /// <summary>En vente dans la phase d'achat (le pistolet gratuit et l'arme d'entraînement n'y sont pas).</summary>
+        public static bool InShop(int index) => index >= 0 && index < Weapons.Count && Weapons[index].Price > 0;
+
+        private static (WeaponCategory, int) Shop(WeaponType t)
+        {
+            switch (t)
+            {
+                case WeaponType.RustyPistol: return (WeaponCategory.Pistolet, 0);
+                case WeaponType.TrainingBb: return (WeaponCategory.Pistolet, 0);
+                case WeaponType.BouncerNine: return (WeaponCategory.Pistolet, 500);
+                case WeaponType.ViperDuals: return (WeaponCategory.Pistolet, 800);
+                case WeaponType.Smg: return (WeaponCategory.Pm, 1500);
+                case WeaponType.VectorPdw: return (WeaponCategory.Pm, 1700);
+                case WeaponType.ScrapBlunderbuss: return (WeaponCategory.Pompe, 1000);
+                case WeaponType.Shotgun: return (WeaponCategory.Pompe, 1700);
+                case WeaponType.RiotSweeper: return (WeaponCategory.Pompe, 1900);
+                case WeaponType.FlakCannon: return (WeaponCategory.Pompe, 2100);
+                case WeaponType.BurstRifle: return (WeaponCategory.Fusil, 2500);
+                case WeaponType.PulseRepeater: return (WeaponCategory.Fusil, 2700);
+                case WeaponType.Carbine: return (WeaponCategory.Fusil, 2900);
+                case WeaponType.EchoCarbine: return (WeaponCategory.Fusil, 3000);
+                case WeaponType.TitanSlug: return (WeaponCategory.Fusil, 2400);
+                case WeaponType.NeedleDmr: return (WeaponCategory.Precision, 2600);
+                case WeaponType.HeliosBeam: return (WeaponCategory.Precision, 3400);
+                case WeaponType.Railgun: return (WeaponCategory.Precision, 3600);
+                case WeaponType.Sniper: return (WeaponCategory.Precision, 4700);
+                case WeaponType.ApexLmg: return (WeaponCategory.Lourde, 3200);
+                default: return (WeaponCategory.Fusil, 2500);
+            }
+        }
+
+        /// <summary>
+        /// Vision selon l'arme en main : précision = loin et étroit, pompe = près et large, fusil = intermédiaire.
+        /// </summary>
+        private static (float range, float angle) Vision(WeaponCategory cat, WeaponType t)
+        {
+            if (t == WeaponType.Sniper) return (24f, 40f);
+            switch (cat)
+            {
+                case WeaponCategory.Pistolet: return (12f, 88f);
+                case WeaponCategory.Pm: return (11f, 100f);
+                case WeaponCategory.Pompe: return (9f, 118f);
+                case WeaponCategory.Fusil: return (15f, 78f);
+                case WeaponCategory.Precision: return (20f, 52f);
+                case WeaponCategory.Lourde: return (14f, 72f);
+                default: return (14f, 90f);
+            }
+        }
+
+        public static string CategoryLabel(WeaponCategory c)
+        {
+            switch (c)
+            {
+                case WeaponCategory.Pistolet: return "Pistolets";
+                case WeaponCategory.Pm: return "PM";
+                case WeaponCategory.Pompe: return "Fusils à pompe";
+                case WeaponCategory.Fusil: return "Fusils";
+                case WeaponCategory.Precision: return "Précision";
+                default: return "Lourdes";
+            }
+        }
 
         public static WeaponStats GetByIndex(int index)
         {

@@ -54,11 +54,12 @@ namespace Breachline.PlayModeTests
             Assert.AreEqual(100, ctrl.Health.Value);
 
             ctrl.SelectSkinServerRpc(2);
-            weapon.SelectWeaponServerRpc(1);
+            weapon.RequestSwitch(1);
             yield return null;
 
             Assert.AreEqual(2, ctrl.SkinIndex.Value);
-            Assert.AreEqual(1, weapon.WeaponIndex.Value);
+            // Sans arme principale achetée, on tient le pistolet gratuit
+            Assert.AreEqual(WeaponCatalog.SidearmIndex, weapon.WeaponIndex.Value);
 
             ctrl.TakeDamageServer(100);
             yield return null;
@@ -69,7 +70,7 @@ namespace Breachline.PlayModeTests
             ctrl.ResetForRoundServer(new Vector2(-5f, 2f));
             yield return null;
 
-            Assert.AreEqual(100, ctrl.Health.Value);
+            Assert.AreEqual(ctrl.MaxHealth, ctrl.Health.Value);
             Assert.IsTrue(ctrl.IsAlive.Value);
         }
     }

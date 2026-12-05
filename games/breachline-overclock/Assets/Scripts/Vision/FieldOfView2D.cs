@@ -50,6 +50,15 @@ namespace Breachline.Vision
             }
         }
 
+        /// <summary>Profil de vision de l'arme en main (portée, ouverture).</summary>
+        public void SetProfile(float range, float angle)
+        {
+            if (Mathf.Approximately(viewDistance, range) && Mathf.Approximately(baseFovAngle, angle)) return;
+            viewDistance = range;
+            baseFovAngle = angle;
+            _dirty = true;
+        }
+
         public void SetBonusAngle(float bonusAngle)
         {
             if (Mathf.Approximately(_bonusAngle, bonusAngle)) return;

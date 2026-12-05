@@ -472,14 +472,16 @@ namespace Breachline.Editor
             CreateControlZone("Site_B", "B", new Vector2(0f, -9.4f), 2.6f);
 
             // Spawns
-            Transform[] t0 = {
-                CreateSpawn("Team0Spawn_0", new Vector2(-23.0f, 4.5f)),
-                CreateSpawn("Team0Spawn_1", new Vector2(-23.0f, -4.5f))
-            };
-            Transform[] t1 = {
-                CreateSpawn("Team1Spawn_0", new Vector2(23.0f, 4.5f)),
-                CreateSpawn("Team1Spawn_1", new Vector2(23.0f, -4.5f))
-            };
+            // 5 places par équipe (jusqu'au 5v5), étagées dans la zone de spawn
+            float[] spawnY = { 4.5f, -4.5f, 0f, 7.5f, -7.5f };
+            float[] spawnX = { 23.0f, 23.0f, 21.5f, 21.5f, 21.5f };
+            var t0 = new Transform[spawnY.Length];
+            var t1 = new Transform[spawnY.Length];
+            for (int i = 0; i < spawnY.Length; i++)
+            {
+                t0[i] = CreateSpawn($"Team0Spawn_{i}", new Vector2(-spawnX[i], spawnY[i]));
+                t1[i] = CreateSpawn($"Team1Spawn_{i}", new Vector2(spawnX[i], spawnY[i]));
+            }
 
             // NetworkManager
             var nmGo = new GameObject("NetworkManager");

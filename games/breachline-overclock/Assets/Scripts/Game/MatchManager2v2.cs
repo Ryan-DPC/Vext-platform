@@ -49,7 +49,31 @@ namespace Breachline.Game
         // ---- Rythme stratégique ----
         [Header("Manche (rythme lent)")]
         [SerializeField] private float roundSeconds = 120f;
-        [SerializeField] private float prepSeconds = 5f;
+        [Tooltip("Phase d'achat : on choisit son arme, personne ne bouge")]
+        [SerializeField] private float buySeconds = 20f;
+        [Tooltip("Cartes Overclock entre les manches (en pause : remplacées par l'économie)")]
+        [SerializeField] private bool cardDraftEnabled = false;
+
+        // ---- Économie (or) ----
+        public const int StartCredits = 800;
+        public const int WinReward = 3000;
+        public const int LossReward = 1900;
+        public const int LossStreakBonus = 500;
+        private readonly int[] _lossStreak = new int[2];
+
+        /// <summary>Joueurs par équipe (affichage) ; 0 = libre.</summary>
+        public readonly NetworkVariable<int> TeamSize = new NetworkVariable<int>(
+            0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        /// <summary>Partie contre des bots : taille d'équipe demandée par le menu (lu par le serveur au démarrage).</summary>
+        public static int RequestedBotTeamSize;
+        private const ulong AiKeyBase = 1_000_000UL;
+        private int _botCounter;
+        private static readonly string[] BotNames = { "Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel", "India", "Juliett" };
+
+        /// <summary>Phase d'achat en cours (début de manche, joueurs gelés).</summary>
+        public bool BuyPhaseActive => Phase.Value == MatchPhase.PlayingRound && PrepSecondsLeft.Value > 0 && !RoundEnding.Value;
+        public float BuySeconds => buySeconds;
         [Tooltip("Secondes de présence seule sur un site pour le capturer")]
         [SerializeField] private float captureTime = 20f;
         [Tooltip("Secondes après la préparation avant que les sites s'ouvrent (phase de placement / reconnaissance)")]
@@ -140,9 +164,9 @@ namespace Breachline.Game
             controller.TeamId.Value = team0Count <= team1Count ? 0 : 1;
             _players[clientId] = controller;
 
-            if (Phase.Value == MatchPhase.WaitingForPlayers && _players.Count >= 2)
+            if (Phase.Value == MatchPhase.WaitingForPlayers && RequestedBotTeamSize <= 0 && _players.Count >= 2)
             {
-                StartNextRoundServer();
+                StartMatchServer();
             }
         }
 
@@ -178,6 +202,19 @@ namespace Breachline.Game
         {
             if (!IsServer) return;
 
+            // Partie contre des bots : on complète les deux équipes dès que l'hôte est là
+            if (Phase.Value == MatchPhase.WaitingForPlayers && RequestedBotTeamSize > 0 && _players.Count >= 1)
+            {
+                int size = Mathf.Clamp(RequestedBotTeamSize, 1, 5);
+                RequestedBotTeamSize = 0;
+                TeamSize.Value = size;
+                while (CountTeam(0) < size) SpawnAiServer(0);
+                while (CountTeam(1) < size) SpawnAiServer(1);
+                Debug.Log($"[Match] Partie {size}v{size} contre des bots ({_players.Count} joueurs)");
+                StartMatchServer();
+                return;
+            }
+
             if (Phase.Value == MatchPhase.PlayingRound)
             {
                 if (_roundEndAt > 0f)
@@ -187,7 +224,8 @@ namespace Breachline.Game
                     {
                         _roundEndAt = -1f;
                         if (_pendingMatchOver) Phase.Value = MatchPhase.MatchOver;
-                        else StartCardDraftServer(_pendingLoser);
+                        else if (cardDraftEnabled) StartCardDraftServer(_pendingLoser);
+                        else StartNextRoundServer();
                     }
                     return;
                 }
@@ -322,6 +360,13 @@ namespace Breachline.Game
 
             if (winnerTeam == 0) Team0Score.Value++;
             else Team1Score.Value++;
+            // Or de fin de manche : victoire, ou défaite + bonus de série de défaites
+            _lossStreak[winnerTeam] = 0;
+            _lossStreak[loserTeam] = Mathf.Min(_lossStreak[loserTeam] + 1, 3);
+            int lossPay = LossReward + LossStreakBonus * (_lossStreak[loserTeam] - 1);
+            foreach (var p in _players.Values)
+                p.Weapon?.AddCreditsServer(p.TeamId.Value == winnerTeam ? WinReward : lossPay);
+            Debug.Log($"[Économie] Victoire +{WinReward} or, défaite +{lossPay} or");
             Debug.Log($"[Match] Manche {CurrentRound.Value} gagnée par l'équipe {(winnerTeam == 0 ? "BLEUE" : "ROUGE")} ({Team0Score.Value}-{Team1Score.Value})");
             LogRoundEnd(reason == RoundEndReason.Capture ? $"capture du site {LastCapturedSite.Value}" : reason == RoundEndReason.Timeout ? "temps écoulé" : "élimination");
 
@@ -378,18 +423,50 @@ namespace Breachline.Game
             }
         }
 
+        /// <summary>Crée un bot serveur dans l'équipe donnée.</summary>
+        private void SpawnAiServer(int team)
+        {
+            var prefab = NetworkManager.NetworkConfig.PlayerPrefab;
+            if (prefab == null) return;
+            var go = Instantiate(prefab);
+            var ctrl = go.GetComponent<NetworkPlayerController2D>();
+            string botName = $"Bot {BotNames[_botCounter % BotNames.Length]}";
+            _botCounter++;
+            ctrl.MarkAiServer(botName, 0, team); // couleur d'équipe : lisible en 5v5
+            go.GetComponent<NetworkObject>().Spawn(true);
+            _players[AiKeyBase + (ulong)_botCounter] = ctrl;
+        }
+
+        /// <summary>Bouton « ajouter un bot » (salon en attente) : bot serveur dans l'équipe la moins remplie.</summary>
+        public void AddBotServer()
+        {
+            if (!IsServer || Phase.Value != MatchPhase.WaitingForPlayers) return;
+            SpawnAiServer(CountTeam(0) <= CountTeam(1) ? 0 : 1);
+            if (_players.Count >= 2) StartMatchServer();
+        }
+
+        /// <summary>Début de partie : or de départ, armes remises à zéro.</summary>
+        private void StartMatchServer()
+        {
+            _lossStreak[0] = _lossStreak[1] = 0;
+            if (TeamSize.Value == 0) TeamSize.Value = Mathf.Max(CountTeam(0), CountTeam(1));
+            foreach (var p in _players.Values) p.Weapon?.ResetEconomyServer(StartCredits);
+            StartNextRoundServer();
+        }
+
         private void StartNextRoundServer()
         {
             _roundEndAt = -1f;
             RoundEnding.Value = false;
-            _prepEnd = Time.time + prepSeconds;
+            _prepEnd = Time.time + buySeconds;
+            foreach (var p in _players.Values) p.Weapon?.BeginBuyPhaseServer();
             _roundDeadline = _prepEnd + RoundDuration;
             _sitesOpenAt = _prepEnd + UnlockDelay;
             SitesLockedFor.Value = Mathf.CeilToInt(UnlockDelay);
             _firstContactTime = -1f;
             _pelletsFiredAtStart = Breachline.Combat.NetworkWeapon2D.PelletsFired;
             _pelletsHitAtStart = Breachline.Combat.NetworkProjectile2D.PelletsHit;
-            PrepSecondsLeft.Value = Mathf.CeilToInt(prepSeconds);
+            PrepSecondsLeft.Value = Mathf.CeilToInt(buySeconds);
             RoundSecondsLeft.Value = Mathf.CeilToInt(RoundDuration);
             CaptureA.Value = 0f;
             CaptureB.Value = 0f;
