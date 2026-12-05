@@ -231,10 +231,11 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   ShowTopMostFoldoutHeaderGroup: 1
-  baseMoveSpeed: 6.5
-  dashSpeed: 18
-  dashDuration: 0.14
-  baseDashCooldown: 2.2
+  runSpeed: 4.4
+  walkSpeed: 2.4
+  dashSpeed: 13
+  dashDuration: 0.16
+  dashCooldown: 5
   baseMaxHealth: 100
   visionCone: {fileID: 3404585352415071071}
 --- !u!114 &2399173112862096171

@@ -51,7 +51,17 @@ namespace Breachline.Game
         [SerializeField] private float roundSeconds = 120f;
         [SerializeField] private float prepSeconds = 5f;
         [Tooltip("Secondes de présence seule sur un site pour le capturer")]
-        [SerializeField] private float captureSeconds = 12f;
+        [SerializeField] private float captureTime = 20f;
+        [Tooltip("Secondes après la préparation avant que les sites s'ouvrent (phase de placement / reconnaissance)")]
+        [SerializeField] private float siteUnlockSeconds = 30f;
+        private float _sitesOpenAt;
+
+        /// <summary>Secondes avant l'ouverture des sites (0 = ouverts).</summary>
+        public readonly NetworkVariable<int> SitesLockedFor = new NetworkVariable<int>(
+            0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        public bool SitesOpen => SitesLockedFor.Value <= 0;
+        /// <summary>Ouverture des sites : au plus un quart de la manche (manches courtes de test).</summary>
+        private float UnlockDelay => Mathf.Min(siteUnlockSeconds, RoundDuration * 0.25f);
         private float _roundDeadline;
         private float _prepEnd;
         private float _roundStartTime;
@@ -155,6 +165,9 @@ namespace Breachline.Game
             var a = ZoneA; var b = ZoneB;
             if (a != null) { a.Progress = CaptureA.Value; a.Contested = ContestedA.Value; }
             if (b != null) { b.Progress = CaptureB.Value; b.Contested = ContestedB.Value; }
+            bool locked = Phase.Value == MatchPhase.PlayingRound && SitesLockedFor.Value > 0;
+            if (a != null) a.LockedFor = locked ? SitesLockedFor.Value : 0;
+            if (b != null) b.LockedFor = locked ? SitesLockedFor.Value : 0;
         }
 
         private void Update()
@@ -184,6 +197,13 @@ namespace Breachline.Game
                 if (RoundSecondsLeft.Value != left) RoundSecondsLeft.Value = left;
                 TrackFirstContact();
                 if (left <= 0) { EndRoundOnTimeout(); return; }
+                int locked = Mathf.Max(0, Mathf.CeilToInt(_sitesOpenAt - Time.time));
+                if (SitesLockedFor.Value != locked)
+                {
+                    SitesLockedFor.Value = locked;
+                    if (locked == 0) Debug.Log("[Match] Sites ouverts");
+                }
+                if (locked > 0) { CheckRoundElimination(); return; }
                 if (UpdateCapture(ZoneA, CaptureA, ContestedA) || UpdateCapture(ZoneB, CaptureB, ContestedB)) return;
                 CheckRoundElimination();
             }
@@ -207,7 +227,7 @@ namespace Breachline.Game
             if (contested.Value != isContested) contested.Value = isContested;
 
             float v = progress.Value;
-            float step = Time.deltaTime / Mathf.Max(1f, captureSeconds);
+            float step = Time.deltaTime / Mathf.Max(1f, captureTime);
             if (isContested) { }
             else if (blue > 0) v += v < 0f ? step * 2f : step;   // neutraliser l'adversaire va deux fois plus vite
             else if (red > 0) v -= v > 0f ? step * 2f : step;
@@ -358,6 +378,8 @@ namespace Breachline.Game
             _roundEndAt = -1f;
             _prepEnd = Time.time + prepSeconds;
             _roundDeadline = _prepEnd + RoundDuration;
+            _sitesOpenAt = _prepEnd + UnlockDelay;
+            SitesLockedFor.Value = Mathf.CeilToInt(UnlockDelay);
             _firstContactTime = -1f;
             _pelletsFiredAtStart = Breachline.Combat.NetworkWeapon2D.PelletsFired;
             _pelletsHitAtStart = Breachline.Combat.NetworkProjectile2D.PelletsHit;

@@ -313,17 +313,55 @@ namespace Breachline.Player
             if (round == _botObjectiveRound) return;
             _botObjectiveRound = round;
             var zones = Breachline.Game.ControlZone.All;
-            if (zones.Count > 0)
+            _botSite = zones.Count > 0 ? zones[Random.Range(0, zones.Count)] : null;
+            _botSiteOffset = Random.insideUnitCircle * 0.5f;
+            _botStagingOffset = Random.insideUnitCircle * 1.5f;
+        }
+
+        private Breachline.Game.ControlZone _botSite;
+        private Vector2 _botSiteOffset, _botStagingOffset;
+        private float _botExecuteAt = -1f;
+        private bool _botSneak;
+
+        /// <summary>
+        /// Objectif du moment : sites fermés = position d'attente de son côté (reconnaissance) ;
+        /// sites ouverts = défendre un site que l'adversaire prend, sinon prendre le sien.
+        /// </summary>
+        private void BotUpdateObjective(Vector2 pos)
+        {
+            var mgr = Breachline.Game.MatchManager2v2.Instance;
+            if (_botSite == null) { _botObjective = Vector2.zero; _botObjectiveName = "centre"; return; }
+            float home = TeamId.Value == 0 ? -1f : 1f;
+            Vector2 site = _botSite.transform.position;
+            _botSneak = false;
+            Vector2 staging = new Vector2(home * 13f, site.y * 0.55f) + _botStagingOffset;
+            if (mgr != null && !mgr.SitesOpen)
             {
-                var z = zones[Random.Range(0, zones.Count)];
-                _botObjective = (Vector2)z.transform.position + Random.insideUnitCircle * (z.Radius * 0.5f);
-                _botObjectiveName = z.Label;
+                _botExecuteAt = -1f;
+                _botObjective = staging;
+                _botObjectiveName = $"attente {_botSite.Label}";
+                return;
             }
-            else
+            // Défense prioritaire : un site penche vers l'adversaire et on n'y est pas
+            float enemySign = TeamId.Value == 0 ? -1f : 1f;
+            foreach (var z in Breachline.Game.ControlZone.All)
             {
-                _botObjective = Vector2.zero;
-                _botObjectiveName = "centre";
+                if (z.Contains(pos) || z.Progress * enemySign < 0.1f) continue;
+                _botObjective = (Vector2)z.transform.position + _botSiteOffset;
+                _botObjectiveName = $"défense {z.Label}";
+                return;
             }
+            // Timing d'exécution variable : on ne fonce pas tous à l'ouverture
+            if (_botExecuteAt < 0f) _botExecuteAt = Time.time + Random.Range(3f, 14f);
+            if (Time.time < _botExecuteAt)
+            {
+                _botObjective = staging;
+                _botObjectiveName = $"timing {_botSite.Label}";
+                return;
+            }
+            _botSneak = true;
+            _botObjective = site + _botSiteOffset * _botSite.Radius;
+            _botObjectiveName = _botSite.Label;
         }
 
         /// <summary>Direction vers la cible en contournant les obstacles proches (essais à ±30°, ±60°…).</summary>
@@ -355,6 +393,7 @@ namespace Breachline.Player
             if (_dashCooldownTimer > 0f) _dashCooldownTimer -= Time.deltaTime;
             BotPickObjective();
             Vector2 pos = transform.position;
+            BotUpdateObjective(pos);
 
             // Ennemi visible le plus proche
             NetworkPlayerController2D target = null;
@@ -407,16 +446,23 @@ namespace Breachline.Player
                 if (dist > 1.2f)
                 {
                     move = BotSteer(toObj);
-                    _walking = dist < 8f; // approche silencieuse
+                    // Course seulement pour se replacer de son côté ; approche des sites en silence
+                    _walking = dist < 8f || _botSneak;
                     aim = move;
                 }
                 else
                 {
-                    // Tient le site : balaye du regard
+                    // Tient la position : balaye du regard (en attente : surtout vers le centre de l'arène)
                     if (Time.time >= _botNextScan)
                     {
                         _botNextScan = Time.time + Random.Range(1.2f, 2.5f);
-                        _botScanAngle = Random.Range(0f, 360f);
+                        var mm = Breachline.Game.MatchManager2v2.Instance;
+                        if (mm != null && !mm.SitesOpen)
+                        {
+                            Vector2 toMid = -pos;
+                            _botScanAngle = Mathf.Atan2(toMid.y, toMid.x) * Mathf.Rad2Deg - 90f + Random.Range(-50f, 50f);
+                        }
+                        else _botScanAngle = Random.Range(0f, 360f);
                     }
                     aim = Quaternion.Euler(0f, 0f, _botScanAngle) * Vector2.up;
                 }

@@ -333,6 +333,8 @@ namespace Breachline.UI
         {
             if (mgr.PrepSecondsLeft.Value > 0)
                 return $"<color=#F5A00A>Préparation — départ dans {mgr.PrepSecondsLeft.Value}</color>   ·   placez-vous, observez";
+            if (!mgr.SitesOpen)
+                return $"<color=#C9D1DE>Sites ouverts dans {mgr.SitesLockedFor.Value}s</color>   ·   placez-vous, repérez l'adversaire";
             return $"{SiteStatus("A", mgr.CaptureA.Value, mgr.ContestedA.Value)}      {SiteStatus("B", mgr.CaptureB.Value, mgr.ContestedB.Value)}";
         }
 

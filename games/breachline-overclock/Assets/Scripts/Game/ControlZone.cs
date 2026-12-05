@@ -20,6 +20,8 @@ namespace Breachline.Game
         /// <summary>Progression affichée : -1 (rouge) … 0 (neutre) … +1 (bleu).</summary>
         public float Progress { get; set; }
         public bool Contested { get; set; }
+        /// <summary>Secondes avant ouverture (0 = capturable).</summary>
+        public int LockedFor { get; set; }
 
         private SpriteRenderer _disc;
         private LineRenderer _ring;
@@ -121,7 +123,7 @@ namespace Breachline.Game
             Color team = p >= 0f ? Blue : Red;
             Color neutral = new Color(0.85f, 0.88f, 0.95f);
             Color tint = Color.Lerp(neutral, team, Mathf.Abs(p));
-            _disc.color = new Color(tint.r, tint.g, tint.b, 0.07f + 0.08f * Mathf.Abs(p));
+            _disc.color = new Color(tint.r, tint.g, tint.b, (LockedFor > 0 ? 0.035f : 0.07f) + 0.08f * Mathf.Abs(p));
             Color ringColor = Contested ? Color.Lerp(new Color(1f, 0.8f, 0.2f), Color.white, Mathf.PingPong(Time.time * 3f, 1f)) : tint;
             _ring.startColor = _ring.endColor = new Color(ringColor.r, ringColor.g, ringColor.b, 0.55f);
             _progressArc.enabled = Mathf.Abs(p) > 0.005f;
@@ -129,6 +131,13 @@ namespace Breachline.Game
             {
                 SetCircle(_progressArc, Mathf.Abs(p));
                 _progressArc.startColor = _progressArc.endColor = team;
+            }
+            if (LockedFor > 0)
+            {
+                _ring.startColor = _ring.endColor = new Color(0.6f, 0.64f, 0.72f, 0.3f);
+                _letter.text = $"{label}\n<size=30>{LockedFor}s</size>";
+                _letter.color = new Color(0.7f, 0.74f, 0.82f, 0.6f);
+                return;
             }
             _letter.text = Mathf.Abs(p) > 0.005f ? $"{label}\n<size=36>{Mathf.Abs(p) * 100f:0}%</size>" : label;
             _letter.color = new Color(tint.r, tint.g, tint.b, 0.9f);
