@@ -1,6 +1,6 @@
 <script setup>
 import { defineAsyncComponent, onMounted, watch } from 'vue'
-import { RouterView } from 'vue-router'
+import { RouterView, useRouter } from 'vue-router'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import ToastNotification from './components/ToastNotification.vue'
 import AlertModal from './components/AlertModal.vue'
@@ -20,6 +20,9 @@ import { useThemeStore } from '@/stores/themeStore'
 import { useUpdaterStore } from '@/stores/updaterStore'
 import { useSteamPurchaseStore } from '@/stores/steamPurchaseStore'
 import { presenceTracker } from '@/services/presenceTracker'
+import { runLauncherAutotestIfRequested } from '@/services/launcherAutotest'
+
+const router = useRouter()
 
 const userStore = useUserStore()
 const friendsStore = useFriendsStore()
@@ -57,6 +60,11 @@ onMounted(async () => {
   setTimeout(() => {
     updaterStore.checkForUpdates(true)
   }, 3000)
+
+  // Mode --autotest <dossier> : exécute le scénario de test et quitte
+  setTimeout(() => {
+    void runLauncherAutotestIfRequested(router)
+  }, 1500)
 })
 </script>
 

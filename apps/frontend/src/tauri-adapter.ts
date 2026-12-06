@@ -59,6 +59,9 @@ interface TauriAPI {
     cancelInstall: () => Promise<void>;
     setMinimizeToTray: (enabled: boolean) => Promise<void>;
     setAutostart: (enabled: boolean) => Promise<void>;
+    getAutotestDir: () => Promise<string | null>;
+    writeAutotestReport: (dir: string, content: string, exitApp: boolean) => Promise<void>;
+    isSteamWindowVisible: () => Promise<boolean>;
     installGame: (downloadUrl: string, installPath: string, folderName: string, gameId: string, gameName: string, version: string, manifest: any) => Promise<any>;
     getInstalledVersion: (installPath: string, folderName: string) => Promise<string | null>;
     checkGameInstalled: (installPath: string, folderName: string) => Promise<boolean>;
@@ -505,6 +508,9 @@ const tauriAPI: TauriAPI = {
         return (await invoke('steam_openid_login')) as string;
     },
 
+    getAutotestDir: async () => { if (!(window as any).__TAURI_INTERNALS__) return null; try { return (await invoke('get_autotest_dir')) as string | null; } catch { return null; } },
+    writeAutotestReport: async (dir: string, content: string, exitApp: boolean) => { if (!(window as any).__TAURI_INTERNALS__) return; await invoke('write_autotest_report', { dir, content, exitApp }); },
+    isSteamWindowVisible: async () => { if (!(window as any).__TAURI_INTERNALS__) return false; try { return Boolean(await invoke('is_steam_window_visible')); } catch { return false; } },
     fetchSteamOwnedGames: async (steamId: string, apiKey: string) => {
         if (!(window as any).__TAURI_INTERNALS__) return [];
         try {

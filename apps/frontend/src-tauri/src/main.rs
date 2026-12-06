@@ -142,7 +142,47 @@ fn main() {
                 }
             }
         })
+#[tauri::command]
+fn get_autotest_dir() -> Option<String> {
+    let mut args = std::env::args();
+    while let Some(arg) = args.next() {
+        if arg == "--autotest" {
+            return args.next().filter(|s| !s.trim().is_empty());
+        }
+    }
+    None
+}
+
+#[tauri::command]
+fn write_autotest_report(app: tauri::AppHandle, dir: String, content: String, exit_app: bool) -> Result<(), String> {
+    let path = std::path::PathBuf::from(&dir);
+    std::fs::create_dir_all(&path).map_err(|e| format!("create_dir_all: {}", e))?;
+    std::fs::write(path.join("report.txt"), content.as_bytes()).map_err(|e| format!("write report: {}", e))?;
+    if exit_app {
+        app.exit(0);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn is_steam_window_visible() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(out) = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", "(Get-Process steam -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -ne '' }).Count"])
+            .output()
+        {
+            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            return s.parse::<u32>().unwrap_or(0) > 0;
+        }
+    }
+    false
+}
+
         .invoke_handler(tauri::generate_handler![
+            get_autotest_dir,
+            write_autotest_report,
+            is_steam_window_visible,
             install_game,
             uninstall_game,
             is_game_installed,
