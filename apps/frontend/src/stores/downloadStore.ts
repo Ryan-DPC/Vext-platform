@@ -113,6 +113,8 @@ export const useDownloadStore = defineStore('download', () => {
     cancelledId = cur.id
     if (cur.platform === 'vext') {
       void tauriAPI.cancelInstall()
+    } else if (cur.platform === 'steam' && cur.appId) {
+      void tauriAPI.uninstallSteamGame(cur.appId)
     }
     pushHistory({
       id: cur.id,
@@ -200,7 +202,9 @@ export const useDownloadStore = defineStore('download', () => {
 
     let missing = 0
     for (let i = 0; i < 3600; i++) {
+      if (cancelledId === task.id) return
       await new Promise((r) => setTimeout(r, 2000))
+      if (cancelledId === task.id) return
       const p = await tauriAPI.steamInstallProgress(String(task.appId))
       if (p.state === 'installed') break
       // Steam a mis le téléchargement en pause sur une erreur (disque plein…) : on l'affiche au lieu de rester à 0 %

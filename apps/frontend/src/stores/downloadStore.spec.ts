@@ -1,10 +1,25 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useDownloadStore } from './downloadStore'
+import tauriAPI from '../tauri-adapter'
+
+vi.mock('../tauri-adapter', () => ({
+  default: {
+    cancelInstall: vi.fn().mockResolvedValue(undefined),
+    uninstallSteamGame: vi.fn().mockResolvedValue('ok'),
+    installGame: vi.fn().mockResolvedValue(undefined),
+    installSteamGame: vi.fn().mockResolvedValue('ok'),
+    steamInstallProgress: vi.fn().mockResolvedValue({ state: 'installed', progress: 100, downloaded: 0, total: 0 }),
+    onInstallProgress: vi.fn(),
+    onInstallComplete: vi.fn()
+  }
+}))
 
 describe('downloadStore', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
+    localStorage.clear()
+    vi.clearAllMocks()
   })
 
   it('ajoute les jeux en file FIFO et évite les doublons', () => {
@@ -28,5 +43,77 @@ describe('downloadStore', () => {
     store.removeFromQueue('a')
     expect(store.isQueued('a')).toBe(false)
     expect(store.queuePosition('b')).toBe(1)
+  })
+
+  it('met en pause et reprend le téléchargement actif', () => {
+    const store = useDownloadStore()
+    store.active = {
+      id: 'breachline',
+      name: 'Breachline',
+      platform: 'vext',
+      progress: 40,
+      speed: '10 Mo/s',
+      downloaded: '400 Mo',
+      total: '1 Go',
+      eta: '1m',
+      type: 'download',
+      statusText: '10 Mo/s'
+    }
+
+    store.togglePause()
+    expect(store.isPaused).toBe(true)
+    expect(store.active?.statusText).toBe('En pause')
+
+    store.togglePause()
+    expect(store.isPaused).toBe(false)
+    expect(store.active?.statusText).toBe('10 Mo/s')
+  })
+
+  it('annule un téléchargement Vext, appelle cancelInstall et enregistre dans l’historique', () => {
+    const store = useDownloadStore()
+    store.active = {
+      id: 'breachline',
+      name: 'Breachline',
+      platform: 'vext',
+      progress: 25,
+      speed: '5 Mo/s',
+      downloaded: '250 Mo',
+      total: '1 Go',
+      eta: '2m',
+      type: 'download',
+      statusText: '5 Mo/s'
+    }
+
+    store.cancelActive()
+    expect(tauriAPI.cancelInstall).toHaveBeenCalledTimes(1)
+    expect(store.active).toBeNull()
+    expect(store.isPaused).toBe(false)
+    expect(store.history).toHaveLength(1)
+    expect(store.history[0]?.status).toBe('cancelled')
+  })
+
+  it('annule un téléchargement Steam et appelle uninstallSteamGame', () => {
+    const store = useDownloadStore()
+    store.active = {
+      id: '346110',
+      name: 'ARK: Survival Evolved',
+      platform: 'steam',
+      appId: '346110',
+      progress: 12,
+      speed: '',
+      downloaded: '10 Go',
+      total: '86 Go',
+      eta: '',
+      type: 'download',
+      statusText: 'Téléchargement…'
+    }
+
+    store.cancelActive()
+    expect(tauriAPI.uninstallSteamGame).toHaveBeenCalledWith('346110')
+    expect(store.active).toBeNull()
+    expect(store.history[0]).toMatchObject({ id: '346110', status: 'cancelled' })
+
+    store.clearHistory()
+    expect(store.history).toHaveLength(0)
   })
 })
