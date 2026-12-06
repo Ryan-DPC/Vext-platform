@@ -774,6 +774,14 @@ namespace Breachline.Testing
             if (Breachline.Combat.NetworkProjectile2D.PelletsHit > 0 && NetworkPlayerController2D.HitSlows == 0) Warn("Impacts sans ralentissement");
             Log($"Viseur : écart immobile {_gapStill:0.0}px, en course {_gapMoving:0.0}px");
             Log($"Track C : scoreboard {TacticalHud.ScoreboardOpens}, indicateurs dégâts {CombatHud.DamageIndicatorsShown}, dernier bonus défaite {MatchManager2v2.LastLossBonusApplied}, images décalé {_peekFrames}");
+            var sidearm = WeaponCatalog.GetByIndex(WeaponCatalog.SidearmIndex);
+            if (sidearm.Range > 9.5f || sidearm.VisionRange > 7.5f)
+                _errors.Add($"ERREUR: portée/vision pistolet hors plage (portée {sidearm.Range:0.0}u, vision {sidearm.VisionRange:0.0}u)");
+            var sniper = WeaponCatalog.GetByIndex(WeaponCatalog.IndexOf(WeaponType.Sniper));
+            var shotgun = WeaponCatalog.GetByIndex(WeaponCatalog.IndexOf(WeaponType.Shotgun));
+            if (sniper.VisionAngle > 15f || shotgun.VisionAngle < 130f || sniper.VisionRange <= shotgun.VisionRange)
+                _errors.Add($"ERREUR: cône vision sniper/pompe invalide (sniper {sniper.VisionRange:0.0}u/{sniper.VisionAngle:0}° vs pompe {shotgun.VisionRange:0.0}u/{shotgun.VisionAngle:0}°)");
+            Log($"Armes (pistolet) : portée {sidearm.Range:0.0}u, vision {sidearm.VisionRange:0.0}u | sniper {sniper.VisionRange:0.0}u/{sniper.VisionAngle:0}° | pompe {shotgun.VisionRange:0.0}u/{shotgun.VisionAngle:0}°");
             if (_gapStill >= 0f && _gapMoving >= 0f && _gapMoving <= _gapStill + 2f)
                 Warn("Le viseur ne s'écarte pas en courant (pénalité de mouvement invisible)");
 

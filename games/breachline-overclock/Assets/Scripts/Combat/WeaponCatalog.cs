@@ -181,12 +181,12 @@ namespace Breachline.Combat
             switch (cat)
             {
                 // range = portée max des balles ; movePen = pénalité de précision en mouvement (×)
-                case WeaponCategory.Pistolet: crit = 0.03f; fs = 7f; fe = 13f; fmin = 0.7f; move = 1f; recoil = 1.2f; range = 15f; movePen = 0.9f; break;
-                case WeaponCategory.Pm: crit = 0.02f; fs = 6f; fe = 12f; fmin = 0.65f; move = 1f; recoil = 0.8f; range = 14f; movePen = 0.7f; break;
-                case WeaponCategory.Pompe: crit = 0f; fs = 3f; fe = 6.5f; fmin = 0.2f; move = 0.95f; recoil = 0f; range = 7.5f; movePen = 1f; break;
-                case WeaponCategory.Fusil: crit = 0.05f; fs = 10f; fe = 18f; fmin = 0.8f; move = 0.92f; recoil = 1.0f; range = 24f; movePen = 1.2f; break;
-                case WeaponCategory.Precision: crit = 0.08f; critMult = 2f; move = 0.85f; recoil = 0f; range = 40f; movePen = 2.2f; break;
-                case WeaponCategory.Lourde: crit = 0.02f; fs = 10f; fe = 18f; fmin = 0.8f; move = 0.8f; recoil = 0.45f; range = 22f; movePen = 1.5f; break;
+                case WeaponCategory.Pistolet: crit = 0.03f; fs = 7f; fe = 13f; fmin = 0.7f; move = 1f; recoil = 1.2f; range = 8.5f; movePen = 0.9f; break;
+                case WeaponCategory.Pm: crit = 0.02f; fs = 6f; fe = 12f; fmin = 0.65f; move = 1f; recoil = 0.8f; range = 11.5f; movePen = 0.7f; break;
+                case WeaponCategory.Pompe: crit = 0f; fs = 3f; fe = 6.5f; fmin = 0.2f; move = 0.95f; recoil = 0f; range = 4.5f; movePen = 1f; break;
+                case WeaponCategory.Fusil: crit = 0.05f; fs = 10f; fe = 18f; fmin = 0.8f; move = 0.92f; recoil = 1.0f; range = 17f; movePen = 1.2f; break;
+                case WeaponCategory.Precision: crit = 0.08f; critMult = 2f; move = 0.85f; recoil = 0f; range = 26f; movePen = 2.2f; break;
+                case WeaponCategory.Lourde: crit = 0.02f; fs = 10f; fe = 18f; fmin = 0.8f; move = 0.8f; recoil = 0.45f; range = 15f; movePen = 1.5f; break;
             }
             switch (w.Type)
             {
@@ -196,10 +196,10 @@ namespace Breachline.Combat
                 case WeaponType.ViperDuals: dmg = 10; pellets = 2; break;
                 case WeaponType.Smg: dmg = 15; break;
                 case WeaponType.VectorPdw: dmg = 12; break;
-                case WeaponType.ScrapBlunderbuss: dmg = 12; pellets = 9; range = 5.5f; break;
+                case WeaponType.ScrapBlunderbuss: dmg = 12; pellets = 9; range = 3.5f; break;
                 case WeaponType.Shotgun: dmg = 20; pellets = 5; break;
                 case WeaponType.RiotSweeper: dmg = 16; pellets = 6; break;
-                case WeaponType.FlakCannon: dmg = 12; pellets = 8; range = 9f; break;
+                case WeaponType.FlakCannon: dmg = 12; pellets = 8; range = 5.5f; break;
                 case WeaponType.BurstRifle: dmg = 12; pellets = 3; crit = 0.04f; break;
                 case WeaponType.PulseRepeater: dmg = 27; break;
                 case WeaponType.Carbine: dmg = 34; break;
@@ -208,7 +208,7 @@ namespace Breachline.Combat
                 case WeaponType.NeedleDmr: dmg = 45; break;
                 case WeaponType.HeliosBeam: dmg = 40; break;
                 case WeaponType.Railgun: dmg = 70; break;
-                case WeaponType.Sniper: dmg = 85; crit = 0.10f; move = 0.8f; movePen = 3f; break;
+                case WeaponType.Sniper: dmg = 85; crit = 0.10f; move = 0.8f; movePen = 3f; range = 32f; break;
                 case WeaponType.ApexLmg: dmg = 26; break;
             }
             w.DamagePerPellet = dmg; w.Pellets = pellets;
@@ -252,17 +252,17 @@ namespace Breachline.Combat
         {
             // Vision réduite (v0.12) : on voit moins loin, l'information se gagne (capteurs, pings, repérage)
             // Armes de précision : on voit loin mais dans une ligne étroite
-            if (t == WeaponType.Sniper) return (19f, 22f);
-            if (t == WeaponType.Railgun) return (16f, 28f);
+            if (t == WeaponType.Sniper) return (20f, 12f);
+            if (t == WeaponType.Railgun) return (16.5f, 18f);
             switch (cat)
             {
-                case WeaponCategory.Pistolet: return (9f, 84f);
-                case WeaponCategory.Pm: return (8.5f, 96f);
-                case WeaponCategory.Pompe: return (7f, 112f);
-                case WeaponCategory.Fusil: return (11f, 74f);
-                case WeaponCategory.Precision: return (14.5f, 36f);
-                case WeaponCategory.Lourde: return (10.5f, 70f);
-                default: return (10f, 86f);
+                case WeaponCategory.Pistolet: return (6.8f, 92f);
+                case WeaponCategory.Pm: return (6.5f, 108f);
+                case WeaponCategory.Pompe: return (5.0f, 140f);
+                case WeaponCategory.Fusil: return (9.5f, 62f);
+                case WeaponCategory.Precision: return (13.5f, 26f);
+                case WeaponCategory.Lourde: return (8.5f, 68f);
+                default: return (7.5f, 86f);
             }
         }
 
