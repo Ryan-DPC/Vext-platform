@@ -37,7 +37,7 @@ export default defineConfig(({ mode }) => {
     build: {
       target: 'es2021', // Chromium compatibility (matches Crimsons)
       minify: 'esbuild', // Fast minification
-      cssCodeSplit: true,
+      cssCodeSplit: false,
       rollupOptions: {
         output: {
           manualChunks: {
