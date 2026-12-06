@@ -19,6 +19,47 @@ use steam::{
     disconnect_steam_account, steam_openid_login, fetch_steam_owned_games,
 };
 use updater::{check_for_update, download_and_install_update};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static MINIMIZE_TO_TRAY: AtomicBool = AtomicBool::new(false);
+
+#[tauri::command]
+fn set_minimize_to_tray(enabled: bool) {
+    MINIMIZE_TO_TRAY.store(enabled, Ordering::SeqCst);
+}
+
+#[tauri::command]
+fn set_autostart(enabled: bool) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+
+        if enabled {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let exe_str = format!("\"{}\"", exe.to_string_lossy());
+            let status = std::process::Command::new("reg")
+                .args(["add", RUN_KEY, "/v", "VEXT", "/t", "REG_SZ", "/d", &exe_str, "/f"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .status()
+                .map_err(|e| e.to_string())?;
+            if !status.success() {
+                return Err("Impossible d'activer le démarrage automatique".to_string());
+            }
+        } else {
+            let _ = std::process::Command::new("reg")
+                .args(["delete", RUN_KEY, "/v", "VEXT", "/f"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .status();
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = enabled;
+    }
+    Ok(())
+}
 
 fn main() {
     // Ignore SSL certificate errors for local development and custom hosts
@@ -93,6 +134,14 @@ fn main() {
 
             Ok(())
         })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if MINIMIZE_TO_TRAY.load(Ordering::Relaxed) {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             install_game,
             uninstall_game,
@@ -101,6 +150,10 @@ fn main() {
             launch_game,
             select_folder,
             list_drives,
+            installation::cancel_install,
+            installation::open_folder,
+            set_minimize_to_tray,
+            set_autostart,
             scan_steam_games,
             launch_steam_game,
             install_steam_game,

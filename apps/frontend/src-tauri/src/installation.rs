@@ -9,6 +9,9 @@ use std::io::Write;
 use tauri::{Window, Emitter};
 
 use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static INSTALL_CANCELLED: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -217,6 +220,7 @@ pub async fn install_game(
     game_name: String,
     version: Option<String>,
 ) -> Result<String, String> {
+    INSTALL_CANCELLED.store(false, Ordering::SeqCst);
     safe_folder_name(&folder_name)?;
     let client = Client::new();
     let vextapps_dir = resolve_vextapps_dir(&install_path);
@@ -282,6 +286,11 @@ pub async fn install_game(
     });
 
     while let Some(item) = stream.next().await {
+        if INSTALL_CANCELLED.load(Ordering::Relaxed) {
+            drop(file);
+            let _ = fs::remove_file(&file_path);
+            return Err("Téléchargement annulé".to_string());
+        }
         let chunk = item.map_err(|e| e.to_string())?;
         file.write_all(&chunk).map_err(|e| e.to_string())?;
         downloaded += chunk.len() as u64;
@@ -548,4 +557,35 @@ pub fn is_game_installed(install_path: String, folder_name: String) -> bool {
         return false;
     }
     resolve_existing_game_dir(&install_path, &folder_name).is_some()
+}
+
+#[tauri::command]
+pub fn cancel_install() {
+    INSTALL_CANCELLED.store(true, Ordering::SeqCst);
+}
+
+#[tauri::command]
+pub fn open_folder(path: String) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }

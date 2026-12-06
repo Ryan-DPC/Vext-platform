@@ -1,6 +1,9 @@
 <script setup>
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { wsConnected } from '@/services/native-socket';
+import { useUserStore } from '@/stores/userStore';
 
+const userStore = useUserStore();
 const isTauri = !!window.__TAURI_INTERNALS__;
 let appWindow;
 
@@ -21,6 +24,12 @@ const close = () => appWindow?.close();
   <div class="titlebar" data-tauri-drag-region>
     <div class="titlebar-logo" data-tauri-drag-region>
         <span class="text-xs font-bold tracking-widest text-gray-500 uppercase select-none">VEXT</span>
+        <span
+          v-if="userStore.isAuthenticated && !wsConnected"
+          class="ws-offline-dot"
+          title="Reconnexion au serveur en cours..."
+          aria-label="Reconnexion au serveur en cours"
+        />
     </div>
     <div class="titlebar-controls">
       <div class="titlebar-button" @click="minimize">
@@ -59,11 +68,26 @@ const close = () => appWindow?.close();
 .titlebar-logo {
   display: flex;
   align-items: center;
+  gap: 8px;
   font-size: 13px;
   color: #fff;
   font-weight: 600;
   pointer-events: none;
   letter-spacing: 0.5px;
+}
+
+.ws-offline-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: #f59e0b;
+  box-shadow: 0 0 6px rgba(245, 158, 11, 0.7);
+  animation: ws-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes ws-pulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 1; }
 }
 
 .titlebar-controls {

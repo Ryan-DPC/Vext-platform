@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { RouterLink, useRoute } from 'vue-router'
 import { computed, ref } from 'vue'
+import { useFriendsStore } from '../stores/friendsStore'
 import DownloadBar from './DownloadBar.vue'
 
 const route = useRoute()
+const friendsStore = useFriendsStore()
 
 const isActive = (path: string) => computed(() => route.path === path || route.path.startsWith(path + '/'))
 
@@ -42,6 +44,12 @@ const isExpanded = ref(false)
         >
           <div class="icon">
               <i :class="item.icon"></i>
+              <span
+                v-if="item.path === '/social' && friendsStore.friendRequests.length > 0"
+                class="nav-badge-dot"
+              >
+                {{ friendsStore.friendRequests.length }}
+              </span>
           </div>
           <div class="active-indicator" v-if="isActive(item.path).value"></div>
         </RouterLink>
@@ -61,6 +69,12 @@ const isExpanded = ref(false)
           @mouseenter="hoveredIndex = index"
         >
           <span class="label">{{ item.name }}</span>
+          <span
+            v-if="item.path === '/social' && friendsStore.friendRequests.length > 0"
+            class="nav-badge-pill"
+          >
+            {{ friendsStore.friendRequests.length }}
+          </span>
         </RouterLink>
       </div>
     </div>
@@ -131,6 +145,41 @@ const isExpanded = ref(false)
 
 .icon {
   font-size: 1.2rem;
+  position: relative;
+}
+
+.nav-badge-dot {
+  position: absolute;
+  top: -6px;
+  right: -8px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--accent-primary, #ff7eb3);
+  color: #fff;
+  font-size: 0.65rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+.nav-badge-pill {
+  margin-left: auto;
+  margin-right: 14px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent-primary, #ff7eb3);
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .active-indicator {

@@ -8,9 +8,11 @@ const defaultGameImg = `${getApiUrl()}/public/default-game.svg`;
 import { statsService } from '../services/stats.service';
 import { useUserStore } from '@/stores/userStore';
 import { useAlertStore } from '@/stores/alertStore';
+import { useDownloadStore } from '@/stores/downloadStore';
 
 const userStore = useUserStore();
 const alertStore = useAlertStore();
+const downloadStore = useDownloadStore();
 import tauriAPI from '../tauri-adapter';
 import { checkVextUpdate } from '../utils/vextGameUpdates';
 import InstallPathSelector from '../components/InstallPathSelector.vue';
@@ -26,6 +28,9 @@ const isPurchasing = ref(false)
 // Installation state
 const isInstalled = ref(false)
 const hasUpdate = ref(false)
+const isRunning = ref(false)
+const patchNotes = ref<string>('')
+const showMoreMenu = ref(false)
 const installingGameId = ref<string | null>(null)
 const isInstalling = ref(false)
 const installProgress = ref({
@@ -67,6 +72,7 @@ onMounted(async () => {
                     genre: rawGame.genre,
                     enabled: rawGame.status === 'disponible' || rawGame.status === 'available' || rawGame.enabled
                 }
+                patchNotes.value = rawGame.changelog || rawGame.notes || ''
             }
         } catch (err: any) {
             throw err
@@ -191,6 +197,9 @@ const installGame = async () => {
         console.log('Fetching manifest for game:', game.value.slug)
         const manifestResponse = await axios.get(`/games/${game.value.slug}/manifest`)
         const manifest = manifestResponse.data
+        if (manifest.notes || manifest.changelog) {
+            patchNotes.value = manifest.notes || manifest.changelog
+        }
 
         // Support both downloadUrl and zipUrl
         const downloadUrl = manifest.downloadUrl || manifest.zipUrl
@@ -200,16 +209,19 @@ const installGame = async () => {
             throw new Error('Download URL not found in manifest')
         }
 
-        // 4. Start Installation via Tauri
-        await tauriAPI.installGame(
-            downloadUrl,
+        // 4. Start Installation via unified DownloadStore queue
+        const enqueued = downloadStore.enqueue({
+            id: game.value.slug,
+            name: game.value.gameName,
+            platform: 'vext',
+            folderName: game.value.slug,
             installPath,
-            game.value.slug, // folder name
-            game.value.slug, // game id
-            game.value.gameName,
-            version,
-            manifest // Pass manifest as required by new signature
-        )
+            downloadUrl,
+            version
+        })
+        if (!enqueued) {
+            isInstalling.value = false
+        }
 
     } catch (err: any) {
         console.error('Installation failed:', err)
@@ -223,10 +235,24 @@ const installGame = async () => {
 }
 
 const launchGame = async () => {
-    if (!(window as any).__TAURI__) return
+    if (!(window as any).__TAURI__ || isRunning.value) return
     
     const installPath = localStorage.getItem('vextInstallPath') || localStorage.getItem('etherInstallPath')
     if (!installPath) return
+
+    isRunning.value = true
+    let fallbackTimer: ReturnType<typeof setTimeout> | null = null
+    const resetRunning = () => {
+        isRunning.value = false
+        if (fallbackTimer) {
+            clearTimeout(fallbackTimer)
+            fallbackTimer = null
+        }
+        window.removeEventListener('focus', resetRunning)
+    }
+
+    window.addEventListener('focus', resetRunning, { once: true })
+    fallbackTimer = setTimeout(resetRunning, 30000)
 
     try {
         await statsService.startSession(game.value.slug);
@@ -235,12 +261,55 @@ const launchGame = async () => {
             token: localStorage.getItem('token')
         })
     } catch (err: any) {
+        resetRunning()
         alertStore.showAlert({
             title: 'Erreur de lancement',
             message: err.message,
             type: 'error'
         })
     }
+}
+
+const verifyFiles = async () => {
+    showMoreMenu.value = false
+    await checkInstallationStatus()
+    alertStore.showAlert({
+        title: 'Vérification des fichiers',
+        message: hasUpdate.value
+            ? 'Une mise à jour est disponible pour ce jeu.'
+            : isInstalled.value
+                ? 'Les fichiers du jeu sont présents et prêts.'
+                : 'Le jeu ne semble pas installé.',
+        type: isInstalled.value ? 'success' : 'warning'
+    })
+}
+
+const openInstallFolder = async () => {
+    showMoreMenu.value = false
+    const installPath = localStorage.getItem('vextInstallPath') || localStorage.getItem('etherInstallPath')
+    if (!installPath || !game.value) return
+    const fullPath = `${installPath.replace(/[\\/]+$/, '')}\\${game.value.slug}`
+
+    if (typeof (tauriAPI as any).openFolder === 'function') {
+        try {
+            await (tauriAPI as any).openFolder(fullPath)
+            return
+        } catch (e) {
+            console.error('Failed to open folder via Tauri:', e)
+        }
+    }
+
+    try {
+        await navigator.clipboard?.writeText(fullPath)
+    } catch {
+        // Ignore clipboard errors
+    }
+
+    alertStore.showAlert({
+        title: 'Dossier d\'installation',
+        message: `Chemin : ${fullPath}`,
+        type: 'info'
+    })
 }
 
 const purchaseGame = async () => {
@@ -547,19 +616,38 @@ const submitReview = async () => {
                                             <span>Mettre à jour</span>
                                         </button>
 
-                                        <button v-if="isInstalled" 
-                                                @click="launchGame" 
-                                                class="btn-play btn-block btn-glow">
-                                            <span class="play-icon">▶</span>
-                                            <span>Jouer</span>
-                                        </button>
-                                        
-                                        <button v-if="isInstalled" 
-                                                @click="uninstallGame" 
-                                                class="btn-uninstall">
-                                            <i class="fas fa-trash-alt"></i>
-                                            <span>Désinstaller</span>
-                                        </button>
+                                        <div v-if="isInstalled" class="primary-action-row">
+                                            <button @click="launchGame" 
+                                                    :disabled="isRunning"
+                                                    class="btn-play btn-block btn-glow">
+                                                <span v-if="isRunning" class="running-dot"></span>
+                                                <span v-else class="play-icon">▶</span>
+                                                <span>{{ isRunning ? 'En cours d\'exécution...' : 'Jouer' }}</span>
+                                            </button>
+
+                                            <div class="more-menu-wrapper">
+                                                <button @click="showMoreMenu = !showMoreMenu"
+                                                        class="btn-more"
+                                                        title="Options du jeu"
+                                                        type="button">
+                                                    ⋮
+                                                </button>
+                                                <div v-if="showMoreMenu" class="more-dropdown glass-panel">
+                                                    <button @click="verifyFiles" class="more-item" type="button">
+                                                        <i class="fas fa-check-circle"></i>
+                                                        <span>Vérifier les fichiers</span>
+                                                    </button>
+                                                    <button @click="openInstallFolder" class="more-item" type="button">
+                                                        <i class="fas fa-folder-open"></i>
+                                                        <span>Ouvrir le dossier d'installation</span>
+                                                    </button>
+                                                    <button @click="showMoreMenu = false; uninstallGame()" class="more-item danger" type="button">
+                                                        <i class="fas fa-trash-alt"></i>
+                                                        <span>Désinstaller</span>
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        </div>
                                     </div>
                                 </div>
 
@@ -571,6 +659,16 @@ const submitReview = async () => {
                                 </button>
                             </div>
                             
+                            <div v-if="hasUpdate || patchNotes" class="patch-notes-box">
+                                <div class="patch-notes-header">
+                                    <i class="fas fa-clipboard-list"></i>
+                                    <span>Notes de patch</span>
+                                </div>
+                                <p class="patch-notes-content">
+                                    {{ patchNotes || 'Nouvelle mise à jour disponible.' }}
+                                </p>
+                            </div>
+
                             <div v-if="game.price > 0" class="refund-note">
                                 <span>Remboursable sous 14 jours si &lt; 2h de jeu</span>
                             </div>
@@ -898,6 +996,127 @@ const submitReview = async () => {
 
 .play-icon {
     font-size: 0.85rem;
+}
+
+.running-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #34d399;
+    box-shadow: 0 0 8px #34d399;
+    animation: pulseDot 1.2s ease-in-out infinite;
+}
+
+@keyframes pulseDot {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.4; transform: scale(0.75); }
+}
+
+.primary-action-row {
+    display: flex;
+    align-items: stretch;
+    gap: 8px;
+    width: 100%;
+}
+
+.primary-action-row .btn-play {
+    flex: 1;
+}
+
+.more-menu-wrapper {
+    position: relative;
+}
+
+.btn-more {
+    height: 100%;
+    min-width: 42px;
+    padding: 0 12px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    color: #e5e7eb;
+    font-size: 1.2rem;
+    font-weight: 700;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: background 0.2s ease, border-color 0.2s ease;
+}
+
+.btn-more:hover {
+    background: rgba(255, 255, 255, 0.12);
+    border-color: rgba(255, 255, 255, 0.22);
+}
+
+.more-dropdown {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 8px);
+    min-width: 230px;
+    padding: 6px;
+    border-radius: 12px;
+    z-index: 30;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.more-item {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 12px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: #e5e7eb;
+    font-size: 0.85rem;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+}
+
+.more-item:hover {
+    background: rgba(255, 255, 255, 0.08);
+}
+
+.more-item.danger:hover {
+    background: rgba(248, 113, 113, 0.12);
+    color: #f87171;
+}
+
+.patch-notes-box {
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 10px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.patch-notes-header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: #fbbf24;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+}
+
+.patch-notes-content {
+    margin: 0;
+    font-size: 0.83rem;
+    line-height: 1.45;
+    color: #d1d5db;
+    white-space: pre-line;
+    max-height: 110px;
+    overflow-y: auto;
 }
 
 .btn-uninstall {

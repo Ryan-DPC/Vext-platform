@@ -52,6 +52,16 @@ const passwordForm = reactive({
 
 const statusMessage = ref('')
 const statusType = ref('')
+const minimizeToTray = ref(localStorage.getItem('vextMinimizeToTray') === 'true')
+const autoStart = ref(localStorage.getItem('vextAutoStart') === 'true')
+const toggleMinimizeToTray = () => {
+  localStorage.setItem('vextMinimizeToTray', String(minimizeToTray.value))
+  void tauriAPI.setMinimizeToTray(minimizeToTray.value)
+}
+const toggleAutoStart = () => {
+  localStorage.setItem('vextAutoStart', String(autoStart.value))
+  void tauriAPI.setAutostart(autoStart.value)
+}
 const pathSelector = ref<InstanceType<typeof InstallPathSelector> | null>(null)
 // Disques de bibliothèque (plusieurs, un par défaut) — partagés avec les installations Steam via Vext
 const libraries = ref<string[]>(getLibraries())
@@ -83,6 +93,10 @@ const makeDefaultLibrary = (p: string) => { setDefaultLibrary(p); refreshLibrari
 const dropLibrary = (p: string) => { removeLibrary(p); refreshLibraries() }
 
 onMounted(async () => {
+  if ((window as any).__TAURI_INTERNALS__) {
+    void tauriAPI.setMinimizeToTray(minimizeToTray.value)
+    void tauriAPI.setAutostart(autoStart.value)
+  }
   if (!userStore.user) {
     await userStore.fetchProfile()
   }
@@ -473,6 +487,30 @@ const unlinkEaAccount = async () => {
             <button type="button" class="btn-check-updates" style="margin-bottom: 12px;" @click="changeInstallDrive">
                 <i class="fas fa-plus"></i> Ajouter un disque
             </button>
+
+            <div class="section-label">Application (Bureau)</div>
+            <div class="toggle-group">
+                <div class="toggle-item">
+                    <div class="toggle-info">
+                        <span class="toggle-label">Réduire dans la barre des tâches à la fermeture</span>
+                        <span class="toggle-desc">Garde VEXT actif en arrière-plan lorsque vous fermez la fenêtre.</span>
+                    </div>
+                    <label class="switch">
+                        <input type="checkbox" v-model="minimizeToTray" @change="toggleMinimizeToTray">
+                        <span class="slider round"></span>
+                    </label>
+                </div>
+                <div class="toggle-item">
+                    <div class="toggle-info">
+                        <span class="toggle-label">Lancer VEXT au démarrage de Windows</span>
+                        <span class="toggle-desc">Démarre automatiquement VEXT à l'ouverture de votre session Windows.</span>
+                    </div>
+                    <label class="switch">
+                        <input type="checkbox" v-model="autoStart" @change="toggleAutoStart">
+                        <span class="slider round"></span>
+                    </label>
+                </div>
+            </div>
         </div>
 
         <!-- PROFILE TAB -->

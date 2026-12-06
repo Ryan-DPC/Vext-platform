@@ -651,4 +651,24 @@ const categories = [
 
 .genre-select { appearance: auto; cursor: pointer; }
 .genre-select option { background: #1a1325; color: #fff; }
+
+@media (max-width: 960px) {
+  .scroll-content { padding: 20px; }
+  .carousel-container { height: 360px; }
+  .hero-content { padding: 28px 32px; }
+  .hero-text h1 { font-size: 2.2rem; }
+  .hero-text p { max-width: 100%; font-size: 1rem; margin-bottom: 20px; }
+  .games-grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
+}
+
+@media (max-width: 680px) {
+  .scroll-content { padding: 14px; }
+  .hero-section { margin-bottom: 28px; }
+  .carousel-container { height: 300px; border-radius: 16px; }
+  .hero-content { padding: 20px; }
+  .hero-text h1 { font-size: 1.6rem; }
+  .hero-actions { flex-wrap: wrap; gap: 10px; }
+  .btn-neon, .btn-glass { padding: 12px 20px; font-size: 0.85rem; }
+  .games-grid { grid-template-columns: 1fr; gap: 14px; }
+}
 </style>

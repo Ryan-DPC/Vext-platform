@@ -27,17 +27,58 @@ export interface DownloadTask {
   statusText: string
 }
 
+export interface DownloadHistoryItem {
+  id: string
+  name: string
+  platform: DownloadPlatform
+  status: 'completed' | 'failed' | 'cancelled'
+  timestamp: number
+  error?: string
+}
+
 export type EnqueueInput = Pick<DownloadTask, 'id' | 'name' | 'platform'> &
   Partial<Pick<DownloadTask, 'folderName' | 'appId' | 'installPath' | 'downloadUrl' | 'version'>>
 
 const fmtMb = (n: number): string =>
   n / 1048576 >= 1024 ? `${(n / 1073741824).toFixed(1)} Go` : `${Math.round(n / 1048576)} Mo`
 
+const HISTORY_KEY = 'vextDownloadHistory'
+const loadHistory = (): DownloadHistoryItem[] => {
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY)
+    return raw ? JSON.parse(raw) : []
+  } catch {
+    return []
+  }
+}
+
 export const useDownloadStore = defineStore('download', () => {
   const active = ref<DownloadTask | null>(null)
   const queue = ref<DownloadTask[]>([])
+  const history = ref<DownloadHistoryItem[]>(loadHistory())
+  const isPaused = ref(false)
   const activeCardVisible = ref(false)
   let listenersReady = false
+  let cancelledId: string | null = null
+
+  const saveHistory = () => {
+    try {
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(history.value.slice(0, 20)))
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+
+  const pushHistory = (item: DownloadHistoryItem) => {
+    history.value.unshift(item)
+    if (history.value.length > 20) history.value = history.value.slice(0, 20)
+    saveHistory()
+  }
+
+  const clearHistory = () => {
+    history.value = []
+    try { localStorage.removeItem(HISTORY_KEY) } catch {}
+  }
 
   const setActiveCardVisible = (visible: boolean) => {
     activeCardVisible.value = visible
@@ -52,6 +93,40 @@ export const useDownloadStore = defineStore('download', () => {
 
   const removeFromQueue = (id: string) => {
     queue.value = queue.value.filter((t) => t.id !== id)
+  }
+
+  const togglePause = () => {
+    isPaused.value = !isPaused.value
+    if (active.value) {
+      active.value.statusText = isPaused.value
+        ? 'En pause'
+        : (active.value.type === 'extract' ? 'Extraction…' : (active.value.speed || 'Téléchargement…'))
+    }
+    if (!isPaused.value && !active.value && queue.value.length > 0) {
+      void processNext()
+    }
+  }
+
+  const cancelActive = () => {
+    if (!active.value) return
+    const cur = active.value
+    cancelledId = cur.id
+    if (cur.platform === 'vext') {
+      void tauriAPI.cancelInstall()
+    }
+    pushHistory({
+      id: cur.id,
+      name: cur.name,
+      platform: cur.platform,
+      status: 'cancelled',
+      timestamp: Date.now()
+    })
+    active.value = null
+    isPaused.value = false
+    activeCardVisible.value = false
+    if (queue.value.length > 0) {
+      void processNext()
+    }
   }
 
   const initListeners = () => {
@@ -144,8 +219,9 @@ export const useDownloadStore = defineStore('download', () => {
   }
 
   const processNext = async () => {
-    if (active.value || queue.value.length === 0) return
+    if (isPaused.value || active.value || queue.value.length === 0) return
     const next = queue.value.shift()!
+    cancelledId = null
     active.value = next
     const alertStore = useAlertStore()
 
@@ -155,16 +231,38 @@ export const useDownloadStore = defineStore('download', () => {
       } else {
         await runVextTask(next)
       }
+      if (cancelledId !== next.id) {
+        pushHistory({
+          id: next.id,
+          name: next.name,
+          platform: next.platform,
+          status: 'completed',
+          timestamp: Date.now()
+        })
+      }
     } catch (error: any) {
-      alertStore.showAlert({
-        title: 'Erreur Installation',
-        message: typeof error === 'string' ? error : (error?.message || "Erreur lors de l'installation"),
-        type: 'error'
-      })
+      const msg = typeof error === 'string' ? error : (error?.message || "Erreur lors de l'installation")
+      if (cancelledId !== next.id) {
+        pushHistory({
+          id: next.id,
+          name: next.name,
+          platform: next.platform,
+          status: 'failed',
+          timestamp: Date.now(),
+          error: msg
+        })
+        alertStore.showAlert({
+          title: 'Erreur Installation',
+          message: msg,
+          type: 'error'
+        })
+      }
     } finally {
-      active.value = null
-      activeCardVisible.value = false
-      if (queue.value.length > 0) {
+      if (active.value?.id === next.id) {
+        active.value = null
+        activeCardVisible.value = false
+      }
+      if (!isPaused.value && queue.value.length > 0) {
         void processNext()
       }
     }
@@ -192,12 +290,17 @@ export const useDownloadStore = defineStore('download', () => {
   return {
     active,
     queue,
+    history,
+    isPaused,
     activeCardVisible,
     setActiveCardVisible,
     isInstalling,
     isQueued,
     queuePosition,
     removeFromQueue,
+    togglePause,
+    cancelActive,
+    clearHistory,
     initListeners,
     enqueue,
     processNext

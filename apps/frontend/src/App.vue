@@ -7,6 +7,9 @@ import AlertModal from './components/AlertModal.vue'
 import ContextMenu from './components/ContextMenu.vue'
 import SakuraBackground from './components/SakuraBackground.vue'
 import TitleBar from '@/components/TitleBar.vue' // Import TitleBar
+import OfflineBanner from '@/components/OfflineBanner.vue'
+import UpdateBanner from '@/components/UpdateBanner.vue'
+import CommandPalette from '@/components/CommandPalette.vue'
 const UpdateModal = defineAsyncComponent(() => import('./components/UpdateModal.vue'))
 const ChatPopup = defineAsyncComponent(() => import('@/components/ChatPopup.vue'))
 import { useDownloadStore } from '@/stores/downloadStore'
@@ -59,6 +62,9 @@ onMounted(async () => {
 
 <template>
   <TitleBar /> <!-- Add TitleBar -->
+  <OfflineBanner />
+  <UpdateBanner />
+  <CommandPalette />
   <div class="app-content">
     <RouterView />
   </div>

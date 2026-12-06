@@ -6,11 +6,12 @@ defineProps<{ expanded?: boolean }>()
 
 const downloadStore = useDownloadStore()
 const showQueue = ref(false)
+const showHistory = ref(false)
 </script>
 
 <template>
   <div
-    v-if="(downloadStore.active || downloadStore.queue.length > 0) && !downloadStore.activeCardVisible"
+    v-if="(downloadStore.active || downloadStore.queue.length > 0 || downloadStore.history.length > 0) && !downloadStore.activeCardVisible"
     class="dl-sidebar-widget"
   >
     <!-- Collapsed (60px sidebar): minimal download icon + % + thin bar -->
@@ -43,10 +44,45 @@ const showQueue = ref(false)
         </div>
       </div>
 
+      <div v-if="showHistory && downloadStore.history.length > 0" class="queue-list">
+        <div class="queue-header">
+          <span>Historique ({{ downloadStore.history.length }})</span>
+          <div class="queue-header-actions">
+            <button type="button" class="queue-clear" @click="downloadStore.clearHistory()">Vider</button>
+            <button type="button" class="queue-close" @click="showHistory = false">&times;</button>
+          </div>
+        </div>
+        <div v-for="(item, idx) in downloadStore.history.slice(0, 6)" :key="`${item.id}-${idx}`" class="queue-item">
+          <i
+            class="fas"
+            :class="item.status === 'completed' ? 'fa-check-circle text-ok' : item.status === 'cancelled' ? 'fa-ban text-muted' : 'fa-exclamation-circle text-err'"
+          ></i>
+          <span class="queue-name" :title="item.error || item.name">{{ item.name }}</span>
+        </div>
+      </div>
+
       <div v-if="downloadStore.active" class="dl-card">
         <div class="dl-header">
-          <i class="fas fa-download dl-pulse"></i>
+          <i class="fas" :class="downloadStore.isPaused ? 'fa-pause' : 'fa-download dl-pulse'"></i>
           <span class="dl-title" :title="downloadStore.active.name">{{ downloadStore.active.name }}</span>
+          <div class="dl-controls">
+            <button
+              type="button"
+              class="dl-ctrl-btn"
+              :title="downloadStore.isPaused ? 'Reprendre' : 'Pause'"
+              @click="downloadStore.togglePause()"
+            >
+              <i class="fas" :class="downloadStore.isPaused ? 'fa-play' : 'fa-pause'"></i>
+            </button>
+            <button
+              type="button"
+              class="dl-ctrl-btn dl-ctrl-cancel"
+              title="Annuler"
+              @click="downloadStore.cancelActive()"
+            >
+              <i class="fas fa-times"></i>
+            </button>
+          </div>
         </div>
         <div class="dl-track">
           <div class="dl-fill" :style="{ width: downloadStore.active.progress + '%' }"></div>
@@ -54,19 +90,43 @@ const showQueue = ref(false)
         <div class="dl-meta">
           <span class="dl-sub">
             {{ downloadStore.active.progress }}%
-            <template v-if="downloadStore.active.total"> · {{ downloadStore.active.downloaded }} / {{ downloadStore.active.total }}</template>
+            <template v-if="downloadStore.isPaused"> · En pause</template>
+            <template v-else-if="downloadStore.active.speed"> · {{ downloadStore.active.speed }}</template>
+            <template v-if="!downloadStore.isPaused && downloadStore.active.eta"> · ETA {{ downloadStore.active.eta }}</template>
+            <template v-else-if="downloadStore.active.total"> · {{ downloadStore.active.downloaded }} / {{ downloadStore.active.total }}</template>
             <template v-else-if="downloadStore.active.statusText"> · {{ downloadStore.active.statusText }}</template>
           </span>
-          <button
-            v-if="downloadStore.queue.length > 0"
-            type="button"
-            class="queue-pill"
-            @click="showQueue = !showQueue"
-          >
-            +{{ downloadStore.queue.length }} en file
-          </button>
+          <div class="dl-pills">
+            <button
+              v-if="downloadStore.queue.length > 0"
+              type="button"
+              class="queue-pill"
+              @click="showQueue = !showQueue; showHistory = false"
+            >
+              +{{ downloadStore.queue.length }} en file
+            </button>
+            <button
+              v-if="downloadStore.history.length > 0"
+              type="button"
+              class="queue-pill"
+              title="Historique"
+              @click="showHistory = !showHistory; showQueue = false"
+            >
+              <i class="fas fa-history"></i>
+            </button>
+          </div>
         </div>
       </div>
+
+      <button
+        v-else-if="downloadStore.history.length > 0"
+        type="button"
+        class="history-idle-btn"
+        @click="showHistory = !showHistory"
+      >
+        <i class="fas fa-history"></i>
+        <span>Historique ({{ downloadStore.history.length }})</span>
+      </button>
     </div>
   </div>
 </template>
@@ -258,4 +318,82 @@ const showQueue = ref(false)
   0%, 100% { opacity: 1; }
   50% { opacity: 0.55; }
 }
+.dl-controls {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dl-ctrl-btn {
+  background: rgba(255, 255, 255, 0.08);
+  border: none;
+  color: #cbd5e1;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.65rem;
+  cursor: pointer;
+}
+
+.dl-ctrl-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+}
+
+.dl-ctrl-cancel:hover {
+  background: rgba(248, 113, 113, 0.25);
+  color: #f87171;
+}
+
+.dl-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.queue-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.queue-clear {
+  background: none;
+  border: none;
+  color: #9ca3af;
+  font-size: 0.7rem;
+  cursor: pointer;
+}
+
+.queue-clear:hover {
+  color: #fff;
+}
+
+.history-idle-btn {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #9ca3af;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.history-idle-btn:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.text-ok { color: #34d399; }
+.text-err { color: #f87171; }
+.text-muted { color: #9ca3af; }
 </style>

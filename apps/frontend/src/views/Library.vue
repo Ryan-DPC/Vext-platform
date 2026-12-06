@@ -1807,4 +1807,37 @@ const openGameMenu = (event: MouseEvent, game: any) => {
 .launch-status i { font-size: 1.6rem; }
 .launch-status.running i { color: #7ddc83; }
 .launch-status.failed i { color: #ff6b6b; }
+
+@media (max-width: 960px) {
+    .library-layout {
+        grid-template-columns: 1fr;
+    }
+    .library-header {
+        padding: 16px 20px;
+    }
+    .scroll-area {
+        padding: 20px;
+    }
+    .search-bar {
+        width: 100%;
+    }
+}
+
+@media (max-width: 680px) {
+    .library-header {
+        padding: 12px 14px;
+        gap: 10px;
+    }
+    .scroll-area {
+        padding: 14px;
+    }
+    .filters {
+        width: 100%;
+        gap: 6px;
+    }
+    .filters button {
+        padding: 6px 10px;
+        font-size: 0.82rem;
+    }
+}
 </style>

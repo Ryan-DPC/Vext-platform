@@ -1,10 +1,16 @@
+import { ref } from 'vue';
+
+export const wsConnected = ref(false);
 
 type Listener = (data: any) => void;
 
 export class NativeSocketService {
     private ws: WebSocket | null = null;
     private url: string;
-    private reconnectInterval: number = 3000;
+    private baseReconnectInterval: number = 1000;
+    private maxReconnectInterval: number = 30000;
+    private reconnectAttempts: number = 0;
+    private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     private shouldReconnect: boolean = true;
     public isConnected: boolean = false;
     public id: string = '';
@@ -21,6 +27,10 @@ export class NativeSocketService {
         }
 
         this.shouldReconnect = true;
+        if (this.reconnectTimer) {
+            clearTimeout(this.reconnectTimer);
+            this.reconnectTimer = null;
+        }
 
         let wsUrl = this.url;
         if (token) {
@@ -38,6 +48,8 @@ export class NativeSocketService {
         this.ws.onopen = () => {
             console.log('✅ WS Connected');
             this.isConnected = true;
+            wsConnected.value = true;
+            this.reconnectAttempts = 0;
             this.emitLocal('connect', null);
         };
 
@@ -55,9 +67,18 @@ export class NativeSocketService {
         this.ws.onclose = () => {
             console.log('❌ WS Disconnected');
             this.isConnected = false;
+            wsConnected.value = false;
             this.emitLocal('disconnect', null);
             if (this.shouldReconnect) {
-                setTimeout(() => this.connect(token), this.reconnectInterval);
+                const delay = Math.min(
+                    this.baseReconnectInterval * Math.pow(2, this.reconnectAttempts),
+                    this.maxReconnectInterval
+                );
+                this.reconnectAttempts += 1;
+                this.reconnectTimer = setTimeout(() => {
+                    this.reconnectTimer = null;
+                    this.connect(token);
+                }, delay);
             }
         };
 
@@ -69,6 +90,13 @@ export class NativeSocketService {
 
     public disconnect() {
         this.shouldReconnect = false;
+        if (this.reconnectTimer) {
+            clearTimeout(this.reconnectTimer);
+            this.reconnectTimer = null;
+        }
+        this.reconnectAttempts = 0;
+        this.isConnected = false;
+        wsConnected.value = false;
         if (this.ws) {
             this.ws.close();
             this.ws = null;

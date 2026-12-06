@@ -375,4 +375,38 @@ const equipItem = async (itemId: string) => {
       height: 140px;
   }
 }
+
+@media (max-width: 960px) {
+  .store-layout {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+  .items-grid {
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+    gap: 14px;
+  }
+}
+
+@media (max-width: 680px) {
+  .store-container {
+    padding: 12px;
+  }
+  .glass-panel {
+    padding: 14px;
+    gap: 12px;
+    border-radius: 16px;
+  }
+  .filter-group {
+    width: 100%;
+    min-width: 0;
+  }
+  .items-grid {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .card-footer {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}
 </style>

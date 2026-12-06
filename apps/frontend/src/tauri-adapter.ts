@@ -55,6 +55,10 @@ export interface DriveInfo {
 interface TauriAPI {
     listDrives: () => Promise<DriveInfo[]>;
     selectFolder: () => Promise<string | null>;
+    openFolder: (path: string) => Promise<void>;
+    cancelInstall: () => Promise<void>;
+    setMinimizeToTray: (enabled: boolean) => Promise<void>;
+    setAutostart: (enabled: boolean) => Promise<void>;
     installGame: (downloadUrl: string, installPath: string, folderName: string, gameId: string, gameName: string, version: string, manifest: any) => Promise<any>;
     getInstalledVersion: (installPath: string, folderName: string) => Promise<string | null>;
     checkGameInstalled: (installPath: string, folderName: string) => Promise<boolean>;
@@ -104,6 +108,42 @@ const tauriAPI: TauriAPI = {
     },
 
     // ... existing methods ...
+    openFolder: async (path: string) => {
+        if (!(window as any).__TAURI_INTERNALS__) return;
+        try {
+            await invoke('open_folder', { path });
+        } catch (e) {
+            console.warn('Tauri open_folder failed:', e);
+        }
+    },
+
+    cancelInstall: async () => {
+        if (!(window as any).__TAURI_INTERNALS__) return;
+        try {
+            await invoke('cancel_install');
+        } catch (e) {
+            console.warn('Tauri cancel_install failed:', e);
+        }
+    },
+
+    setMinimizeToTray: async (enabled: boolean) => {
+        if (!(window as any).__TAURI_INTERNALS__) return;
+        try {
+            await invoke('set_minimize_to_tray', { enabled });
+        } catch (e) {
+            console.warn('Tauri set_minimize_to_tray failed:', e);
+        }
+    },
+
+    setAutostart: async (enabled: boolean) => {
+        if (!(window as any).__TAURI_INTERNALS__) return;
+        try {
+            await invoke('set_autostart', { enabled });
+        } catch (e) {
+            console.warn('Tauri set_autostart failed:', e);
+        }
+    },
+
     selectFolder: async () => {
         if (!(window as any).__TAURI_INTERNALS__) return null;
         try {

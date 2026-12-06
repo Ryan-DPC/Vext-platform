@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { ref, onMounted, computed } from 'vue'
+import { useRouter } from 'vue-router'
 import { useFriendsStore } from '../stores/friendsStore'
 import { useToastStore } from '../stores/toastStore'
 import { useGroupStore } from '../stores/groupStore'
 import { useChatStore } from '../stores/chatStore'
 import UserAutocomplete from '../components/UserAutocomplete.vue'
 
+const router = useRouter()
 const friendsStore = useFriendsStore()
 const toastStore = useToastStore()
 const groupStore = useGroupStore()
@@ -37,6 +39,15 @@ const filteredFriends = computed(() => {
 
 const handleOpenChat = (friend: any) => {
   chatStore.openChat(friend)
+}
+
+const handleInvite = (friend: any) => {
+  chatStore.openChat(friend)
+  toastStore.success(`Invitation envoyée à ${friend.username}`)
+}
+
+const openProfile = (friend: any) => {
+  router.push(`/profile/${friend.id}`)
 }
 
 onMounted(async () => {
@@ -165,17 +176,20 @@ const handleAddFriendFromGroup = async (_userId: string, username: string) => {
               <p class="hint-text">Add friends to see them here</p>
             </div>
             <div v-for="friend in filteredFriends" :key="friend.id" class="list-item">
-              <div class="avatar-wrapper">
+              <div class="avatar-wrapper clickable-profile" @click="openProfile(friend)">
                 <img :src="friend.profile_pic || '/default-avatar.svg'" alt="Avatar">
                 <div class="status-indicator" :class="friend.status"></div>
               </div>
               <div class="item-info">
-                <div class="item-name">{{ friend.username }}</div>
+                <div class="item-name clickable-profile" @click="openProfile(friend)">{{ friend.username }}</div>
+                <div v-if="friend.currentGame" class="rich-presence-pill">
+                  En jeu : {{ friend.currentGame }}
+                </div>
                 <div class="item-status">{{ friend.status }}</div>
               </div>
               <div class="item-actions">
                 <button class="btn-icon" title="Message" @click="handleOpenChat(friend)"><i class="fas fa-comment-alt"></i></button>
-                <button class="btn-icon" title="Invite"><i class="fas fa-gamepad"></i></button>
+                <button class="btn-icon" title="Invite" @click="handleInvite(friend)"><i class="fas fa-gamepad"></i></button>
               </div>
             </div>
           </div>
@@ -961,4 +975,20 @@ const handleAddFriendFromGroup = async (_userId: string, username: string) => {
   font-weight: 500;
 }
 
+.clickable-profile {
+  cursor: pointer;
+}
+
+.rich-presence-pill {
+  display: inline-block;
+  margin: 2px 0;
+  padding: 2px 8px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #4ade80;
+  background: rgba(74, 222, 128, 0.14);
+  border: 1px solid rgba(74, 222, 128, 0.35);
+  border-radius: 999px;
+  width: fit-content;
+}
 </style>
