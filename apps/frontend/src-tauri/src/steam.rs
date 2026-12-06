@@ -788,13 +788,12 @@ pub fn steam_install_progress(app_id: String) -> Result<SteamInstallProgress, St
     let mut progress = if total > 0 { (done * 100 / total).min(99) } else { 0 };
     let (mut done, mut total) = (done, total);
 
-    // Progression en direct : données réellement écrites dans steamapps/downloading/<appid>
-    if let Some(lib) = acf.parent() {
-        let (written, size) = dir_disk_usage(&lib.join("downloading").join(&app_id));
-        if size > 0 {
-            let live = (written * 100 / size).min(99);
-            if live > progress {
-                progress = live;
+    // Fallback uniquement si le manifeste .acf ne donne pas encore de total
+    if total == 0 {
+        if let Some(lib) = acf.parent() {
+            let (written, size) = dir_disk_usage(&lib.join("downloading").join(&app_id));
+            if size > 0 {
+                progress = (written * 100 / size).min(99);
                 done = written;
                 total = size;
             }

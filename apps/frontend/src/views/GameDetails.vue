@@ -887,6 +887,8 @@ const submitReview = async () => {
 }
 
 .action-card {
+    position: relative;
+    z-index: 20;
     display: flex;
     flex-direction: column;
     gap: 14px;
@@ -1151,6 +1153,8 @@ const submitReview = async () => {
 
 /* Meta Card */
 .meta-card {
+    position: relative;
+    z-index: 1;
     display: flex;
     flex-direction: column;
 }
