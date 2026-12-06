@@ -11,12 +11,20 @@ param(
     [int]$Seconds = 210,
     [ValidateSet("Both", "Paysage", "Portrait")]
     [string]$Mode = "Both",
-    [string]$OutDir = (Join-Path $PSScriptRoot "..\Builds\AutoTest")
+    [string]$OutDir = (Join-Path $PSScriptRoot "..\Builds\AutoTest"),
+    [string]$UnityPath = ""
 )
 $ErrorActionPreference = "Stop"
 $Project = Resolve-Path (Join-Path $PSScriptRoot "..")
 $Exe = Join-Path $Project "Builds\Windows\Breachline.exe"
-$Unity = "C:\Program Files\Unity\Hub\Editor\6000.0.85f2\Editor\Unity.exe"
+if ([string]::IsNullOrWhiteSpace($UnityPath)) {
+    $verLine = Get-Content (Join-Path $Project "ProjectSettings\ProjectVersion.txt") | Where-Object { $_ -match "^m_EditorVersion:\s*(.+)$" } | Select-Object -First 1
+    $ver = if ($verLine -match "^m_EditorVersion:\s*(.+)$") { $Matches[1].Trim() } else { throw "m_EditorVersion introuvable dans ProjectVersion.txt" }
+    $Unity = "C:\Program Files\Unity\Hub\Editor\$ver\Editor\Unity.exe"
+} else {
+    $Unity = $UnityPath
+}
+$script:HasFailure = $false
 
 if ($Build) {
     $log = Join-Path $Project "Logs\autotest-build.log"
@@ -67,8 +75,18 @@ function Invoke-Pass([string]$Name, [int]$Width, [int]$Height, [string]$Extra = 
     Write-Host ""
     Write-Host "===== Passe $Name ($Width x $Height) : $dir ====="
     Get-ChildItem $dir -Filter *.png | ForEach-Object { "  " + $_.Name }
-    if (Test-Path "$dir\report.txt") { Get-Content "$dir\report.txt" -Encoding UTF8 } else { Write-Host "Pas de report.txt (le jeu a planté ?) — voir player.log" }
+    if (Test-Path "$dir\report.txt") {
+        $report = Get-Content "$dir\report.txt" -Encoding UTF8
+        $report
+        if ($report -match "ERREUR:|Exception:|Error:") {
+            $script:HasFailure = $true
+        }
+    } else {
+        Write-Host "Pas de report.txt (le jeu a planté ?) — voir player.log"
+        $script:HasFailure = $true
+    }
 }
 
 if ($Mode -eq "Both" -or $Mode -eq "Paysage") { Invoke-Pass "paysage" 1060 596 "--team-size 5 --half-rounds 2" }
 if ($Mode -eq "Both" -or $Mode -eq "Portrait") { Invoke-Pass "portrait" 600 1000 "--team-size 3 --round-seconds 30 --half-rounds 1" ([Math]::Min($Seconds, 110)) }
+if ($script:HasFailure) { exit 1 }

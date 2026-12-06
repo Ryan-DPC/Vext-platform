@@ -773,6 +773,7 @@ namespace Breachline.Testing
             if (NetworkPlayerController2D.SpotEvents == 0) Warn("Aucun ennemi repéré par l'équipe (mur tenu / capteur)");
             if (Breachline.Combat.NetworkProjectile2D.PelletsHit > 0 && NetworkPlayerController2D.HitSlows == 0) Warn("Impacts sans ralentissement");
             Log($"Viseur : écart immobile {_gapStill:0.0}px, en course {_gapMoving:0.0}px");
+            Log($"Track C : scoreboard {TacticalHud.ScoreboardOpens}, indicateurs dégâts {CombatHud.DamageIndicatorsShown}, dernier bonus défaite {MatchManager2v2.LastLossBonusApplied}, images décalé {_peekFrames}");
             if (_gapStill >= 0f && _gapMoving >= 0f && _gapMoving <= _gapStill + 2f)
                 Warn("Le viseur ne s'écarte pas en courant (pénalité de mouvement invisible)");
 

@@ -232,7 +232,7 @@ namespace Breachline.Player
         private const int AliveSortingOrder = 4;
         private const int DeadSortingOrder = 2;
 
-        internal static readonly System.Collections.Generic.List<NetworkPlayerController2D> AllPlayers =
+        public static readonly System.Collections.Generic.List<NetworkPlayerController2D> AllPlayers =
             new System.Collections.Generic.List<NetworkPlayerController2D>();
 
         private void Awake()

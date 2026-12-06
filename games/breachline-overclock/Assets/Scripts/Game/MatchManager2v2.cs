@@ -59,8 +59,9 @@ namespace Breachline.Game
         public const int StartCredits = 800;
         public const int WinReward = 3000;
         public const int LossReward = 1900;
-        public const int LossStreakBonus = 500;
-        private readonly int[] _lossStreak = new int[2];
+        public const int LossStreakBonus = 300;
+        private int _lossStreak0, _lossStreak1;
+        public static int LastLossBonusApplied { get; private set; }
 
         /// <summary>Joueurs par équipe (affichage) ; 0 = libre.</summary>
         public readonly NetworkVariable<int> TeamSize = new NetworkVariable<int>(
@@ -481,9 +482,11 @@ namespace Breachline.Game
             if (winnerTeam == 0) Team0Score.Value++;
             else Team1Score.Value++;
             // Or de fin de manche : victoire, ou défaite + bonus de série de défaites
-            _lossStreak[winnerTeam] = 0;
-            _lossStreak[loserTeam] = Mathf.Min(_lossStreak[loserTeam] + 1, 3);
-            int lossPay = LossReward + LossStreakBonus * (_lossStreak[loserTeam] - 1);
+            if (winnerTeam == 0) _lossStreak0 = 0; else _lossStreak1 = 0;
+            int streak = loserTeam == 0 ? ++_lossStreak0 : ++_lossStreak1;
+            int bonus = Mathf.Min(streak * LossStreakBonus, 900);
+            LastLossBonusApplied = bonus;
+            int lossPay = LossReward + bonus;
             foreach (var p in _players.Values)
                 p.Weapon?.AddCreditsServer(p.TeamId.Value == winnerTeam ? WinReward : lossPay);
             Debug.Log($"[Économie] Victoire +{WinReward} or, défaite +{lossPay} or");
@@ -569,7 +572,7 @@ namespace Breachline.Game
         /// <summary>Début de partie : or de départ, armes remises à zéro.</summary>
         private void StartMatchServer()
         {
-            _lossStreak[0] = _lossStreak[1] = 0;
+            _lossStreak0 = _lossStreak1 = 0;
             _halftimeDone = false;
             AttackingTeam.Value = 0;
             if (TeamSize.Value == 0) TeamSize.Value = Mathf.Max(CountTeam(0), CountTeam(1));
@@ -587,7 +590,7 @@ namespace Breachline.Game
             {
                 _halftimeDone = true;
                 AttackingTeam.Value = 1 - AttackingTeam.Value;
-                _lossStreak[0] = _lossStreak[1] = 0;
+                _lossStreak0 = _lossStreak1 = 0;
                 foreach (var p in _players.Values) p.Weapon?.ResetEconomyServer(StartCredits);
                 Halftimes++;
                 Debug.Log($"[Match] Mi-temps : changement de camp — l'équipe {(AttackingTeam.Value == 0 ? "BLEUE" : "ROUGE")} attaque");

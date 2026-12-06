@@ -48,7 +48,7 @@ describe('updates routes', () => {
         const res = await publish(publishForm());
         expect(res.status).toBe(200);
 
-        const manifest = await (await app.handle(new Request('http://localhost/api/updates/latest.json'))).json();
+        const manifest = await (await app.handle(new Request('http://localhost/api/updates/latest.json'))).json() as any;
         expect(manifest.version).toBe('1.2.3');
         expect(manifest.platforms['windows-x86_64'].url).toBe('http://test.local/api/updates/files/VEXT_1.2.3_x64-setup.exe');
 

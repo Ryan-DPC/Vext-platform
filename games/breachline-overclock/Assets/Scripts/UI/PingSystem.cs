@@ -173,18 +173,22 @@ namespace Breachline.UI
             _root.gameObject.SetActive(false);
         }
 
+        private Camera _mainCam;
+        private Camera MainCam => _mainCam != null ? _mainCam : (_mainCam = Camera.main);
+
         private void Update()
         {
             var local = NetworkPlayerController2D.Local;
             var kb = Keyboard.current;
             var mouse = Mouse.current;
-            if (local == null || kb == null || mouse == null || local.UsesBotBrain || Camera.main == null || SettingsMenu.IsOpen) { Close(); return; }
+            var cam = MainCam;
+            if (local == null || kb == null || mouse == null || local.UsesBotBrain || cam == null || SettingsMenu.IsOpen || BreachlineHudAndDraftUI.ShopVisible) { Close(); return; }
 
             if (Binds.Down(BindAction.Ping))
             {
                 _pressedAt = Time.unscaledTime;
                 _centerScreen = mouse.position.ReadValue();
-                _world = Camera.main.ScreenToWorldPoint(_centerScreen);
+                _world = cam.ScreenToWorldPoint(_centerScreen);
                 _selected = -1;
             }
             if (Binds.Held(BindAction.Ping))

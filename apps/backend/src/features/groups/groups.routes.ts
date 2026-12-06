@@ -18,7 +18,7 @@ export const groupsRoutes = new Elysia({ prefix: '/api/groups' })
         return { user: payload };
     })
     .guard({
-        beforeHandle: ({ user, set }) => {
+        beforeHandle: ({ user, set }: any) => {
             if (!user) {
                 set.status = 401;
                 return { message: 'Unauthorized' };

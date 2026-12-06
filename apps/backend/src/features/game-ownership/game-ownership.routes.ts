@@ -32,7 +32,7 @@ export const gameOwnershipRoutes = new Elysia({ prefix: '/api/game-ownership' })
         return await GameOwnershipService.getGameStats(gameKey);
     })
     .guard({
-        beforeHandle: ({ user, set }) => {
+        beforeHandle: ({ user, set }: any) => {
             if (!user) {
                 set.status = 401;
                 return { message: 'Unauthorized' };

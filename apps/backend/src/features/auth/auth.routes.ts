@@ -70,10 +70,10 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
         };
     }, {
         body: t.Object({
-            username: t.String(),
-            email: t.String(),
-            password: t.String(),
-            tag: t.String()
+            username: t.String({ minLength: 2, maxLength: 32 }),
+            email: t.String({ format: 'email' }),
+            password: t.String({ minLength: 6 }),
+            tag: t.String({ minLength: 3, maxLength: 4 })
         })
     })
     .post('/login', async ({ body, jwt, set, headers }) => {
@@ -96,7 +96,7 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
 
         if (!user) {
             set.status = 401;
-            return { success: false, message: 'Utilisateur introuvable.' };
+            return { success: false, message: 'Identifiants invalides.' };
         }
 
         if (!user.password) {
@@ -107,7 +107,7 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
         const isPasswordValid = await Bun.password.verify(password, user.password);
         if (!isPasswordValid) {
             set.status = 401;
-            return { success: false, message: 'Mot de passe incorrect.' };
+            return { success: false, message: 'Identifiants invalides.' };
         }
 
         // Vérification de l'email : Si le compte n'a pas encore validé son e-mail

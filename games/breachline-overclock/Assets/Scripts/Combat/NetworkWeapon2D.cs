@@ -468,6 +468,9 @@ namespace Breachline.Combat
 
         // ---------- Tir ----------
 
+        private Camera _mainCam;
+        private Camera MainCam => _mainCam != null ? _mainCam : (_mainCam = Camera.main);
+
         private void Update()
         {
             if (IsServer && IsSpawned) ServerAmmoTick();
@@ -487,12 +490,13 @@ namespace Breachline.Combat
                 else if (mouseW != null && Mathf.Abs(mouseW.scroll.ReadValue().y) > 0.1f && PrimaryIndex.Value >= 0)
                     RequestSwitch(HoldingPrimary ? 1 : 0);
 
-                if (!menu && mouseW != null && !NetworkPlayerController2D.Frozen && Camera.main != null)
+                var cam = MainCam;
+                if (!menu && mouseW != null && !NetworkPlayerController2D.Frozen && cam != null)
                 {
                     int k = Breachline.UI.Binds.Down(Breachline.UI.BindAction.Smoke) ? 0 : Breachline.UI.Binds.Down(Breachline.UI.BindAction.Flash) ? 1 : Breachline.UI.Binds.Down(Breachline.UI.BindAction.Sensor) ? 2 : -1;
                     if (k >= 0)
                     {
-                        Vector2 world = Camera.main.ScreenToWorldPoint(mouseW.position.ReadValue());
+                        Vector2 world = cam.ScreenToWorldPoint(mouseW.position.ReadValue());
                         RequestThrow((UtilityKind)k, world);
                     }
                 }

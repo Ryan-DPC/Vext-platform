@@ -19,7 +19,7 @@ export const gameCategoriesRoutes = new Elysia({ prefix: '/api/game-categories' 
         return { user: payload };
     })
     .guard({
-        beforeHandle: ({ user, set }) => {
+        beforeHandle: ({ user, set }: any) => {
             if (!user) {
                 set.status = 401;
                 return { message: 'Unauthorized' };

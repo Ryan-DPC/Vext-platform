@@ -21,8 +21,12 @@ namespace Breachline.UI
         /// <summary>Texte du bandeau d'info (auto-test).</summary>
         public static string InfoText = string.Empty;
         public static float BlindAlpha;
+        public static int DamageIndicatorsShown { get; private set; }
         private readonly List<Image> _crossParts = new List<Image>();
         private float _hitMarkerUntil;
+        private Image _dmgIndicator;
+        private float _dmgIndicatorUntil;
+        private float _dmgIndicatorAngle;
         private Image _dashFill;
         private Text _dashLabel;
         private RectTransform _feed;
@@ -115,6 +119,9 @@ namespace Breachline.UI
             _hitText = Label(_crosshair, "HitDamage", "", 16, TextAnchor.MiddleLeft, Color.white, new Vector2(78, 18), new Vector2(120, 24));
             var ho = _hitText.gameObject.AddComponent<Outline>();
             ho.effectColor = new Color(0f, 0f, 0f, 0.9f);
+            // Indicateur directionnel de dégâts reçus autour du viseur
+            var dmgPivot = Rect(_crosshair, "DmgPivot", new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero);
+            _dmgIndicator = Img(dmgPivot, "DmgIndicator", new Vector2(0, 34), new Vector2(18, 6), new Color(1f, 0.2f, 0.15f, 0f));
         }
 
         private Text _hitText;
@@ -227,6 +234,9 @@ namespace Breachline.UI
         }
 
         // ---------- mise à jour ----------
+        private Camera _mainCam;
+        private Camera MainCam => _mainCam != null ? _mainCam : (_mainCam = Camera.main);
+
         private void Update()
         {
             var local = NetworkPlayerController2D.Local;
@@ -254,7 +264,7 @@ namespace Breachline.UI
                 if (!VextBridge.Config.AutoPilot && mouse != null) screen = mouse.position.ReadValue();
                 else
                 {
-                    var cam = Camera.main;
+                    var cam = MainCam;
                     screen = cam != null ? (Vector2)cam.WorldToScreenPoint(local.transform.position + local.transform.up * 5f) : Vector2.zero;
                 }
                 float scale = _canvasRt.localScale.x > 0f ? _canvasRt.localScale.x : 1f;
@@ -262,7 +272,7 @@ namespace Breachline.UI
             }
 
             // Marqueur de touche quand un ennemi visible perd des PV
-            var players = FindObjectsByType<NetworkPlayerController2D>(FindObjectsSortMode.None);
+            var players = NetworkPlayerController2D.AllPlayers;
             foreach (var p in players)
             {
                 int hp = p.Health.Value;
@@ -272,7 +282,29 @@ namespace Breachline.UI
                     var sr = p.GetComponent<SpriteRenderer>();
                     if (sr != null && sr.enabled) _hitMarkerUntil = Time.unscaledTime + (p.IsAlive.Value ? 0.12f : 0.35f);
                 }
+                if (local != null && p == local && _lastHp.TryGetValue(p, out int prevLocal) && hp < prevLocal)
+                {
+                    float bestDist = float.MaxValue;
+                    float angle = 0f;
+                    foreach (var enemy in players)
+                    {
+                        if (enemy == null || enemy.TeamId.Value == local.TeamId.Value || !enemy.IsAlive.Value) continue;
+                        Vector2 dir = (Vector2)enemy.transform.position - (Vector2)local.transform.position;
+                        float d = dir.sqrMagnitude;
+                        if (d < bestDist && d > 0.001f) { bestDist = d; angle = Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg - 90f; }
+                    }
+                    _dmgIndicatorAngle = angle;
+                    _dmgIndicatorUntil = Time.unscaledTime + 0.8f;
+                    DamageIndicatorsShown++;
+                }
                 _lastHp[p] = hp;
+            }
+            if (_dmgIndicator != null)
+            {
+                float dmgA = Mathf.Clamp01((_dmgIndicatorUntil - Time.unscaledTime) / 0.8f);
+                _dmgIndicator.color = new Color(1f, 0.2f, 0.15f, dmgA * 0.95f);
+                if (_dmgIndicator.transform.parent != null)
+                    _dmgIndicator.transform.parent.localRotation = Quaternion.Euler(0f, 0f, _dmgIndicatorAngle);
             }
             // Touche confirmée par le serveur (même sur un ennemi hors de vue)
             if (NetworkPlayerController2D.HitConfirms != _seenConfirms)
@@ -300,7 +332,7 @@ namespace Breachline.UI
             if (inRound)
             {
                 var weapon = local.GetComponent<Breachline.Combat.NetworkWeapon2D>();
-                var cam = Camera.main;
+                var cam = MainCam;
                 if (weapon != null && cam != null && cam.orthographic)
                 {
                     float halfDeg = weapon.CurrentSpread * 0.5f;

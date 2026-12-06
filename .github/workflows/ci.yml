@@ -22,9 +22,17 @@ jobs:
       - name: Lint
         run: bun run lint
 
+      - name: Backend typecheck
+        working-directory: apps/backend
+        run: bunx tsc --noEmit
+
       - name: Backend tests
         working-directory: apps/backend
         run: bun test
+
+      - name: Server typecheck
+        working-directory: apps/server
+        run: bunx tsc --noEmit
 
       - name: Backend bundle (compilation)
         working-directory: apps/backend

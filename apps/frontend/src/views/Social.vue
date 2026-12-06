@@ -3,11 +3,13 @@ import { ref, onMounted, computed } from 'vue'
 import { useFriendsStore } from '../stores/friendsStore'
 import { useToastStore } from '../stores/toastStore'
 import { useGroupStore } from '../stores/groupStore'
+import { useChatStore } from '../stores/chatStore'
 import UserAutocomplete from '../components/UserAutocomplete.vue'
 
 const friendsStore = useFriendsStore()
 const toastStore = useToastStore()
 const groupStore = useGroupStore()
+const chatStore = useChatStore()
 const activeTab = ref('friends') // 'friends', 'requests', 'groups', 'add_friend'
 const searchQuery = ref('')
 const addFriendQuery = ref('')
@@ -24,6 +26,18 @@ const filteredGroups = computed(() => {
     g.name.toLowerCase().includes(searchQuery.value.toLowerCase())
   )
 })
+
+const filteredFriends = computed(() => {
+  if (!searchQuery.value) return friendsStore.friends
+  const q = searchQuery.value.toLowerCase()
+  return friendsStore.friends.filter(f =>
+    f.username.toLowerCase().includes(q)
+  )
+})
+
+const handleOpenChat = (friend: any) => {
+  chatStore.openChat(friend)
+}
 
 onMounted(async () => {
   await friendsStore.fetchFriends()
@@ -150,7 +164,7 @@ const handleAddFriendFromGroup = async (_userId: string, username: string) => {
               <p>No friends yet</p>
               <p class="hint-text">Add friends to see them here</p>
             </div>
-            <div v-for="friend in friendsStore.friends" :key="friend.id" class="list-item">
+            <div v-for="friend in filteredFriends" :key="friend.id" class="list-item">
               <div class="avatar-wrapper">
                 <img :src="friend.profile_pic || '/default-avatar.svg'" alt="Avatar">
                 <div class="status-indicator" :class="friend.status"></div>
@@ -160,7 +174,7 @@ const handleAddFriendFromGroup = async (_userId: string, username: string) => {
                 <div class="item-status">{{ friend.status }}</div>
               </div>
               <div class="item-actions">
-                <button class="btn-icon" title="Message"><i class="fas fa-comment-alt"></i></button>
+                <button class="btn-icon" title="Message" @click="handleOpenChat(friend)"><i class="fas fa-comment-alt"></i></button>
                 <button class="btn-icon" title="Invite"><i class="fas fa-gamepad"></i></button>
               </div>
             </div>

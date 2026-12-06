@@ -3,6 +3,7 @@ using Breachline.Combat;
 using Breachline.Game;
 using Breachline.Player;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
 namespace Breachline.UI
@@ -38,6 +39,10 @@ namespace Breachline.UI
         /// <summary>Points affichés sur la mini-carte (auto-test).</summary>
         public static int MinimapDots;
         public static bool MinimapReady;
+        public static bool ScoreboardVisible { get; private set; }
+        public static int ScoreboardOpens { get; private set; }
+        private RectTransform _scoreboard;
+        private Text _scoreboardText;
 
         public static TacticalHud Build(RectTransform hudPanel, Font font)
         {
@@ -46,6 +51,7 @@ namespace Breachline.UI
             hud.BuildVitals(hudPanel);
             hud.BuildWeapon(hudPanel);
             hud.BuildMap(hudPanel);
+            hud.BuildScoreboard(hudPanel);
             return hud;
         }
 
@@ -259,6 +265,16 @@ namespace Breachline.UI
             if (bomb) _bombDot.rectTransform.anchoredPosition = ToMap(mgr.BombPos.Value);
         }
 
+        private void BuildScoreboard(Transform parent)
+        {
+            _scoreboard = Rect(parent, "Scoreboard", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(560, 320));
+            var bg = _scoreboard.gameObject.AddComponent<Image>();
+            bg.color = new Color(0.04f, 0.05f, 0.075f, 0.92f);
+            bg.raycastTarget = false;
+            _scoreboardText = Txt(_scoreboard, "Rows", 15, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(18, -16), new Vector2(524, 288), Color.white);
+            _scoreboard.gameObject.SetActive(false);
+        }
+
         // ---------- mise à jour ----------
         private void Update()
         {
@@ -269,6 +285,31 @@ namespace Breachline.UI
             _map.gameObject.SetActive(inGame && !BreachlineHudAndDraftUI.ShopVisible);
             _vitals.gameObject.SetActive(alive);
             _weaponBox.gameObject.SetActive(alive);
+            bool tabHeld = inGame && Keyboard.current != null && Keyboard.current.tabKey.isPressed;
+            if (tabHeld && !ScoreboardVisible) ScoreboardOpens++;
+            ScoreboardVisible = tabHeld;
+            if (_scoreboard != null)
+            {
+                _scoreboard.gameObject.SetActive(tabHeld);
+                if (tabHeld)
+                {
+                    var sb = new System.Text.StringBuilder();
+                    for (int team = 0; team <= 1; team++)
+                    {
+                        sb.AppendLine(team == 0 ? "<color=#5BA8FF><b>ÉQUIPE BLEUE</b></color>" : "<color=#FF6B6B><b>ÉQUIPE ROUGE</b></color>");
+                        foreach (var p in NetworkPlayerController2D.AllPlayers)
+                        {
+                            if (p == null || p.TeamId.Value != team) continue;
+                            string state = p.IsAlive.Value ? $"{p.Health.Value} PV" : "<color=#9AA4B5>MORT</color>";
+                            string wName = p.Weapon != null ? p.Weapon.CurrentWeapon.Name : "-";
+                            string cred = p.Weapon != null ? $" · {p.Weapon.Credits.Value} or" : "";
+                            sb.AppendLine($"  {p.PlayerName.Value}  |  {state}  |  {wName}{cred}");
+                        }
+                        if (team == 0) sb.AppendLine();
+                    }
+                    _scoreboardText.text = sb.ToString();
+                }
+            }
             if (!inGame) return;
             if (_map.gameObject.activeSelf) UpdateMap(local);
             if (!alive) return;

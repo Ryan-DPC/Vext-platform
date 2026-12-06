@@ -42,10 +42,13 @@ namespace Breachline.Audio
         /// <summary>Joue un son « dans l'interface » (ni distance, ni panoramique).</summary>
         public static void PlayUi(SfxId id, float volume = 1f) => PlayInternal(id, volume * Breachline.UI.GameSettings.Interface, 0f, 1f);
 
+        private static Camera _mainCam;
+        private static Camera MainCam => _mainCam != null ? _mainCam : (_mainCam = Camera.main);
+
         /// <summary>Joue un son situé dans le monde (atténué avec la distance à la caméra).</summary>
         public static void PlayAt(SfxId id, Vector2 worldPos, float volume = 1f)
         {
-            var cam = Camera.main;
+            var cam = MainCam;
             if (cam == null) { PlayUi(id, volume); return; }
             Vector2 d = worldPos - (Vector2)cam.transform.position;
             float dist = d.magnitude;
