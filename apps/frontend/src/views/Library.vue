@@ -1195,8 +1195,15 @@ const openGameMenu = (event: MouseEvent, game: any) => {
     overflow-y: auto;
     padding: 30px;
 }
-.scroll-area::-webkit-scrollbar { width: 6px; }
-.scroll-area::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 3px; }
+.scroll-area::-webkit-scrollbar { width: 8px; height: 8px; }
+.scroll-area::-webkit-scrollbar-track { background: rgba(255, 255, 255, 0.04); border-radius: 999px; }
+.scroll-area::-webkit-scrollbar-thumb {
+    background: linear-gradient(180deg, rgba(255, 126, 179, 0.45), rgba(180, 76, 255, 0.45));
+    border-radius: 999px;
+}
+.scroll-area::-webkit-scrollbar-thumb:hover {
+    background: linear-gradient(180deg, rgba(255, 126, 179, 0.75), rgba(180, 76, 255, 0.75));
+}
 
 .section { margin-bottom: 40px; }
 .section h3 {
@@ -1206,7 +1213,21 @@ const openGameMenu = (event: MouseEvent, game: any) => {
 
 /* Recently Played */
 .recent-row {
-    display: flex; gap: 20px; overflow-x: auto; padding-bottom: 10px;
+    display: flex; gap: 20px; overflow-x: auto; padding-bottom: 12px;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 126, 179, 0.55) rgba(255, 255, 255, 0.06);
+}
+.recent-row::-webkit-scrollbar { height: 8px; }
+.recent-row::-webkit-scrollbar-track {
+    background: rgba(255, 255, 255, 0.06);
+    border-radius: 999px;
+}
+.recent-row::-webkit-scrollbar-thumb {
+    background: linear-gradient(90deg, rgba(255, 126, 179, 0.55), rgba(180, 76, 255, 0.55));
+    border-radius: 999px;
+}
+.recent-row::-webkit-scrollbar-thumb:hover {
+    background: linear-gradient(90deg, rgba(255, 126, 179, 0.85), rgba(180, 76, 255, 0.85));
 }
 .recent-card {
     min-width: 300px; height: 160px;
