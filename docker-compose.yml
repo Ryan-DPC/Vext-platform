@@ -12,6 +12,7 @@ services:
       - REDIS_URL=${REDIS_URL}
       - JWT_SECRET=${JWT_SECRET}
       - WS_URL=http://vext-backend:3001
+      - WS_INTERNAL_URL=http://vext-ws:3002
       - BACKEND_URL=https://hoopslive.ch/vext
       - STORAGE_PATH=/app/storage
       - STORAGE_PUBLIC_URL=https://hoopslive.ch/vext/storage

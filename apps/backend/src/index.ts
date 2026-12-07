@@ -6,6 +6,7 @@ import { cors } from '@elysiajs/cors';
 import { swagger } from '@elysiajs/swagger';
 import { connectDB } from './config/db';
 import { authRoutes } from './features/auth/auth.routes';
+import { qrAuthRoutes } from './features/auth/qr-auth.routes';
 import { usersRoutes } from './features/users/users.routes';
 import { gamesRoutes } from './features/games/games.routes';
 import { friendsRoutes } from './features/friends/friends.routes';
@@ -47,6 +48,7 @@ const ALLOWED_ORIGINS: (string | RegExp)[] = [
     'http://tauri.localhost',
     'https://tauri.localhost',
     'http://localhost:5173',
+    'http://localhost:8081',
     ...(process.env.CORS_ORIGINS || '').split(',').map(o => o.trim()).filter(Boolean)
 ];
 
@@ -108,6 +110,7 @@ app
     }))
     // HTTP Routes
     .use(authRoutes)
+    .use(qrAuthRoutes)
     .use(usersRoutes)
     .use(gamesRoutes)
     .use(friendsRoutes)

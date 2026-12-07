@@ -4,4 +4,6 @@ build/
 coverage/
 apps/frontend/src-tauri/target/
 apps/backend/storage/
+apps/mobile/.expo/
+apps/mobile/web-build/
 *.d.ts

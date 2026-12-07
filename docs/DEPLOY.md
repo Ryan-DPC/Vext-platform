@@ -13,22 +13,66 @@ Les secrets ne sont **pas** dans le dépôt : `docker-compose.yml` lit `${MONGOD
 
 ## Caddy (reverse proxy partagé)
 
-Le client se connecte à `wss://hoopslive.ch/vext?token=<JWT>`. Il faut router les requêtes WebSocket
-vers `vext-ws` **avant** la règle générale `/vext/*` :
+Les clients récents (desktop + app mobile Expo) se connectent sur `wss://hoopslive.ch/vext/ws?token=<JWT>`,
+et les anciens clients se connectent sur `wss://hoopslive.ch/vext?token=<JWT>`.
 
-```
-@vext_ws {
-    path /vext /vext/
-    header Connection *Upgrade*
-    header Upgrade websocket
+Le service `vext-ws` écoute désormais sur `/` **et** `/ws`, mais Caddy v2 doit router **avant** la règle catch-all `/vext/*` (et sans laisser le tri automatique de directives envoyer `/vext/ws` vers `vext-backend`).
+
+Exemple de bloc Caddyfile dans le bloc `hoopslive.ch` :
+
+```caddy
+# 1. WebSocket /vext/ws* (mobile + desktop récent)
+# Matcher plus spécifique que /vext/* → toujours prioritaire en Caddy v2
+handle /vext/ws* {
+	uri strip_prefix /vext
+	reverse_proxy vext-ws:3002
 }
-handle @vext_ws {
-    uri strip_prefix /vext
-    reverse_proxy vext-ws:3002
+
+# 2. WebSocket historique /vext et /vext/ + API REST /vext/api/*
+route /vext* {
+	@vext_ws_root {
+		path /vext /vext/
+		header Connection *Upgrade*
+		header Upgrade websocket
+	}
+	handle @vext_ws_root {
+		uri strip_prefix /vext
+		reverse_proxy vext-ws:3002
+	}
+
+	handle /vext/api* {
+		uri strip_prefix /vext
+		reverse_proxy vext-backend:3001
+	}
+
+	# ... conserver ici tes règles existantes pour /vext/storage* et le front statique /vext
 }
 ```
 
-Puis : `docker exec hoopslive-caddy caddy validate --config /etc/caddy/Caddyfile` et `caddy reload`.
+Puis valider et recharger Caddy :
+
+```bash
+docker exec hoopslive-caddy caddy validate --config /etc/caddy/Caddyfile
+docker exec hoopslive-caddy caddy reload --config /etc/caddy/Caddyfile
+```
+
+### Validation après déploiement
+
+```bash
+# 1. Vérifier les routes QR / Code 3-3 (doit renvoyer 200 + code 6 chiffres)
+curl -fsS -X POST https://hoopslive.ch/vext/api/auth/qr/quick-code \
+  -H "Authorization: Bearer <JWT>" \
+  -H "Content-Type: application/json" \
+  -d '{}'
+
+# 2. Vérifier le handshake WebSocket sur /vext/ws?token=<JWT> (doit renvoyer 101 Switching Protocols)
+curl -i -N --http1.1 \
+  -H "Connection: Upgrade" \
+  -H "Upgrade: websocket" \
+  -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" \
+  -H "Sec-WebSocket-Version: 13" \
+  "https://hoopslive.ch/vext/ws?token=<JWT>"
+```
 
 ## Mises à jour de l'application (Tauri)
 
