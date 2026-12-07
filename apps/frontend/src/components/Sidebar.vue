@@ -2,10 +2,12 @@
 import { RouterLink, useRoute } from 'vue-router'
 import { ref } from 'vue'
 import { useFriendsStore } from '../stores/friendsStore'
+import { useUpdaterStore } from '../stores/updaterStore'
 import DownloadBar from './DownloadBar.vue'
 
 const route = useRoute()
 const friendsStore = useFriendsStore()
+const updaterStore = useUpdaterStore()
 
 const isActive = (path: string) => route.path === path || route.path.startsWith(path + '/')
 
@@ -50,6 +52,11 @@ const isExpanded = ref(false)
               >
                 {{ friendsStore.friendRequests.length }}
               </span>
+              <span
+                v-if="!isExpanded && item.path === '/settings' && updaterStore.status === 'available'"
+                class="nav-update-dot"
+                title="Mise à jour disponible"
+              />
           </div>
           <div class="active-indicator" v-if="isActive(item.path)"></div>
         </RouterLink>
@@ -74,6 +81,12 @@ const isExpanded = ref(false)
             class="nav-badge-pill"
           >
             {{ friendsStore.friendRequests.length }}
+          </span>
+          <span
+            v-if="item.path === '/settings' && updaterStore.status === 'available'"
+            class="nav-update-pill"
+          >
+            MAJ
           </span>
         </RouterLink>
       </div>
@@ -254,5 +267,29 @@ const isExpanded = ref(false)
   margin-top: auto;
   padding-bottom: 16px;
   flex-shrink: 0;
+}
+
+.nav-update-dot {
+  position: absolute;
+  top: -3px;
+  right: -5px;
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: #34d399;
+  box-shadow: 0 0 6px rgba(52, 211, 153, 0.7);
+}
+
+.nav-update-pill {
+  margin-left: auto;
+  margin-right: 12px;
+  padding: 1px 7px;
+  border-radius: 9999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #a5b4fc;
+  background: rgba(99, 102, 241, 0.18);
+  border: 1px solid rgba(99, 102, 241, 0.35);
 }
 </style>

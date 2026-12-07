@@ -25,10 +25,13 @@ const { t, locale } = useI18n()
 
 
 const activeTab = ref('Account')
-const tabs = ['Account', 'Profile', 'Security', 'Notifications', 'Appearance', 'Updates']
+const tabs = ['Account', 'Profile', 'Application', 'Storage', 'Integrations', 'Security', 'Notifications', 'Appearance', 'Updates']
 const tabIcons: Record<string, string> = {
   Account: 'fas fa-user-cog',
   Profile: 'fas fa-id-card',
+  Application: 'fas fa-desktop',
+  Storage: 'fas fa-hdd',
+  Integrations: 'fas fa-plug',
   Security: 'fas fa-shield-alt',
   Notifications: 'fas fa-bell',
   Appearance: 'fas fa-palette',
@@ -433,7 +436,10 @@ const unlinkEaAccount = async () => {
               </div>
             </div>
           </section>
+        </div>
 
+        <!-- INTEGRATIONS TAB -->
+        <div v-if="activeTab === 'Integrations'" class="tab-content">
           <!-- Connected Platforms Card -->
           <section class="settings-card">
             <div class="card-header">
@@ -505,7 +511,10 @@ const unlinkEaAccount = async () => {
               </div>
             </div>
           </section>
+        </div>
 
+        <!-- STORAGE TAB -->
+        <div v-if="activeTab === 'Storage'" class="tab-content">
           <!-- Libraries / Install Drives Card -->
           <section class="settings-card">
             <div class="card-header card-header-row">
@@ -549,7 +558,10 @@ const unlinkEaAccount = async () => {
               </div>
             </div>
           </section>
+        </div>
 
+        <!-- APPLICATION TAB -->
+        <div v-if="activeTab === 'Application'" class="tab-content">
           <!-- Desktop App Behavior Card -->
           <section class="settings-card">
             <div class="card-header">

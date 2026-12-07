@@ -177,6 +177,8 @@ export const useDownloadStore = defineStore('download', () => {
 
   const runVextTask = async (task: DownloadTask) => {
     const gameStore = useGameStore()
+    task.statusText = 'Préparation du téléchargement…'
+    await new Promise((r) => setTimeout(r, 350))
     await tauriAPI.installGame(
       task.downloadUrl || '',
       task.installPath || '',
@@ -186,6 +188,8 @@ export const useDownloadStore = defineStore('download', () => {
       task.version || '',
       {}
     )
+    task.statusText = 'Finalisation de l’installation…'
+    await new Promise((r) => setTimeout(r, 450))
     // Mise à jour terminée : on oublie l'ancienne info tout de suite, puis on relit la version installée
     // (l'événement « install:complete » peut arriver avant que la nouvelle version soit écrite sur le disque)
     const folder = task.folderName || task.id

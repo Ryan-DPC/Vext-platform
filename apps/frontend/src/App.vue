@@ -7,6 +7,7 @@ import AlertModal from './components/AlertModal.vue'
 import ContextMenu from './components/ContextMenu.vue'
 import SakuraBackground from './components/SakuraBackground.vue'
 import TitleBar from '@/components/TitleBar.vue' // Import TitleBar
+import StartupSplash from '@/components/StartupSplash.vue'
 import OfflineBanner from '@/components/OfflineBanner.vue'
 import UpdateBanner from '@/components/UpdateBanner.vue'
 import CommandPalette from '@/components/CommandPalette.vue'
@@ -74,6 +75,7 @@ onMounted(async () => {
 </script>
 
 <template>
+  <StartupSplash />
   <TitleBar /> <!-- Add TitleBar -->
   <OfflineBanner />
   <UpdateBanner />
