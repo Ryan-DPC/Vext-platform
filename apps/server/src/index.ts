@@ -30,6 +30,7 @@ const ALLOWED_ORIGINS: (string | RegExp)[] = [
     'http://tauri.localhost',
     'https://tauri.localhost',
     'http://localhost:5173',
+    'http://localhost:8081',
     ...(process.env.CORS_ORIGINS || '').split(',').map(o => o.trim()).filter(Boolean)
 ];
 

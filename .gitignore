@@ -44,3 +44,9 @@ games/*
 ssl/
 *.pem
 *.key
+
+# Expo / Mobile
+.expo/
+apps/mobile/.expo/
+apps/mobile/web-build/
+

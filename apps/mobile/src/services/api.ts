@@ -1,0 +1,267 @@
+import {
+  ChatMessage,
+  Friend,
+  FriendRequest,
+  Group,
+  GroupMessage,
+  QrInspectedSession,
+  QuickCodePayload,
+  UserSearchResult,
+  VextUser
+} from '../types/vext';
+import { DEFAULT_API_URL, normalizeServerUrl, normalizeSixDigits } from '../utils/qrAuth';
+
+export class ApiError extends Error {
+  public readonly status: number;
+  public readonly requiresVerification?: boolean;
+  public readonly email?: string;
+
+  constructor(
+    status: number,
+    message: string,
+    extra?: { requiresVerification?: boolean; email?: string }
+  ) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.requiresVerification = extra?.requiresVerification;
+    this.email = extra?.email;
+  }
+}
+
+class VextApiClient {
+  private baseUrl: string = DEFAULT_API_URL;
+  private token: string | null = null;
+  private onUnauthorized: (() => void) | null = null;
+
+  setBaseUrl(url: string) {
+    this.baseUrl = normalizeServerUrl(url);
+  }
+
+  getBaseUrl(): string {
+    return this.baseUrl;
+  }
+
+  setToken(token: string | null) {
+    this.token = token;
+  }
+
+  setUnauthorizedHandler(handler: (() => void) | null) {
+    this.onUnauthorized = handler;
+  }
+
+  private async request<T>(
+    path: string,
+    options: { method?: string; body?: unknown; skipAuth?: boolean } = {}
+  ): Promise<T> {
+    const url = `${this.baseUrl}/api${path}`;
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json'
+    };
+
+    if (this.token && !options.skipAuth) {
+      headers.Authorization = `Bearer ${this.token}`;
+    }
+
+    const res = await fetch(url, {
+      method: options.method || 'GET',
+      headers,
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined
+    });
+
+    const data: any = await res.json().catch(() => ({}));
+
+    if (!res.ok) {
+      if (res.status === 401 && !options.skipAuth && !path.startsWith('/auth/login')) {
+        this.onUnauthorized?.();
+      }
+      throw new ApiError(res.status, data?.message || `Erreur réseau (${res.status})`, {
+        requiresVerification: Boolean(data?.requiresVerification),
+        email: typeof data?.email === 'string' ? data.email : undefined
+      });
+    }
+
+    return data as T;
+  }
+
+  // Auth
+  async login(identifier: string, password: string): Promise<{ token: string; user: VextUser }> {
+    const data = await this.request<{ success: boolean; token: string; user: VextUser }>('/auth/login', {
+      method: 'POST',
+      body: { username: identifier.trim(), password },
+      skipAuth: true
+    });
+    return { token: data.token, user: data.user };
+  }
+
+  async register(input: {
+    username: string;
+    tag: string;
+    email: string;
+    password: string;
+  }): Promise<{ requiresVerification: boolean; email: string; message: string }> {
+    return await this.request('/auth/register', {
+      method: 'POST',
+      body: {
+        username: input.username.trim(),
+        tag: input.tag.trim(),
+        email: input.email.trim().toLowerCase(),
+        password: input.password
+      },
+      skipAuth: true
+    });
+  }
+
+  async verifyCode(email: string, code: string): Promise<{ token: string; user: VextUser }> {
+    const data = await this.request<{ success: boolean; token: string; user: VextUser }>('/auth/verify-code', {
+      method: 'POST',
+      body: {
+        email: email.trim().toLowerCase(),
+        code: normalizeSixDigits(code),
+        purpose: 'email_verify'
+      },
+      skipAuth: true
+    });
+    return { token: data.token, user: data.user };
+  }
+
+  async resendCode(email: string): Promise<{ success: boolean; message: string }> {
+    return await this.request('/auth/resend-code', {
+      method: 'POST',
+      body: { email: email.trim().toLowerCase(), purpose: 'email_verify' },
+      skipAuth: true
+    });
+  }
+
+  // QR & 3-3 Quick Auth
+  async inspectQrSession(input: {
+    challengeId?: string;
+    pairingCode?: string;
+  }): Promise<QrInspectedSession> {
+    const data = await this.request<{ success: boolean; session: QrInspectedSession }>('/auth/qr/inspect', {
+      method: 'POST',
+      body: input
+    });
+    return data.session;
+  }
+
+  async approveQrSession(challengeId: string): Promise<void> {
+    await this.request('/auth/qr/approve', {
+      method: 'POST',
+      body: { challengeId }
+    });
+  }
+
+  async rejectQrSession(challengeId: string): Promise<void> {
+    await this.request('/auth/qr/reject', {
+      method: 'POST',
+      body: { challengeId }
+    });
+  }
+
+  async generateQuickCode(): Promise<QuickCodePayload> {
+    return await this.request<QuickCodePayload>('/auth/qr/quick-code', {
+      method: 'POST',
+      body: {}
+    });
+  }
+
+  async revokeQuickCode(): Promise<void> {
+    await this.request('/auth/qr/quick-code', {
+      method: 'DELETE'
+    });
+  }
+
+  // Profile & Users
+  async getMe(): Promise<VextUser> {
+    const data = await this.request<any>('/users/me');
+    return (data?.user || data) as VextUser;
+  }
+
+  async searchUsers(query: string): Promise<UserSearchResult[]> {
+    const clean = query.trim();
+    if (!clean) return [];
+    const data = await this.request<any>(`/users/search?q=${encodeURIComponent(clean)}`);
+    if (Array.isArray(data)) return data as UserSearchResult[];
+    if (Array.isArray(data?.users)) return data.users as UserSearchResult[];
+    return [];
+  }
+
+  // Friends
+  async getFriends(): Promise<Friend[]> {
+    const data = await this.request<any>('/friends/list');
+    const list = Array.isArray(data) ? data : Array.isArray(data?.friends) ? data.friends : [];
+    return list.map((f: any) => ({
+      ...f,
+      currentGame: f.status === 'in-game' ? f.current_game || f.currentGame || null : null
+    }));
+  }
+
+  async getFriendRequests(): Promise<FriendRequest[]> {
+    const data = await this.request<any>('/friends/requests');
+    return Array.isArray(data) ? data : Array.isArray(data?.requests) ? data.requests : [];
+  }
+
+  async sendFriendRequest(friendId: string): Promise<void> {
+    await this.request('/friends/add', {
+      method: 'POST',
+      body: { friendId }
+    });
+  }
+
+  async acceptFriendRequest(requestId: string): Promise<void> {
+    await this.request('/friends/accept', {
+      method: 'POST',
+      body: { requestId }
+    });
+  }
+
+  async rejectFriendRequest(requestId: string): Promise<void> {
+    await this.request(`/friends/reject/${encodeURIComponent(requestId)}`, {
+      method: 'POST',
+      body: {}
+    });
+  }
+
+  async removeFriend(friendId: string): Promise<void> {
+    await this.request(`/friends/${encodeURIComponent(friendId)}`, {
+      method: 'DELETE'
+    });
+  }
+
+  // Direct Chat
+  async getConversation(otherUserId: string): Promise<ChatMessage[]> {
+    const data = await this.request<any>(`/chat/conversation/${encodeURIComponent(otherUserId)}`);
+    if (Array.isArray(data)) return data as ChatMessage[];
+    if (Array.isArray(data?.messages)) return data.messages as ChatMessage[];
+    return [];
+  }
+
+  async sendMessage(toUserId: string, content: string): Promise<{ id: string; content: string }> {
+    return await this.request('/chat/send', {
+      method: 'POST',
+      body: { toUserId, content }
+    });
+  }
+
+  // Groups
+  async getMyGroups(): Promise<Group[]> {
+    const data = await this.request<any>('/groups/my-groups');
+    return Array.isArray(data) ? (data as Group[]) : [];
+  }
+
+  async createGroup(name: string, description?: string): Promise<Group> {
+    const data = await this.request<{ success: boolean; group: Group }>('/groups/create', {
+      method: 'POST',
+      body: { name: name.trim(), description: description?.trim() || undefined }
+    });
+    return data.group;
+  }
+
+  async getGroupMessages(groupId: string): Promise<GroupMessage[]> {
+    const data = await this.request<any>(`/groups/${encodeURIComponent(groupId)}/messages`);
+    return Array.isArray(data) ? (data as GroupMessage[]) : [];
+  }
+}
+
+export const apiClient = new VextApiClient();

@@ -1,0 +1,43 @@
+{
+  "expo": {
+    "name": "VEXT Mobile",
+    "slug": "vext-mobile",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "scheme": "vext",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#0f0a15",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0f0a15"
+    },
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "ch.vext.mobile",
+      "infoPlist": {
+        "NSCameraUsageDescription": "VEXT Mobile utilise la caméra pour scanner les QR codes de connexion rapide."
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#0f0a15"
+      },
+      "package": "ch.vext.mobile",
+      "permissions": [
+        "android.permission.CAMERA"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Autoriser VEXT Mobile à utiliser votre caméra pour scanner les QR codes de connexion."
+        }
+      ],
+      "expo-secure-store"
+    ]
+  }
+}

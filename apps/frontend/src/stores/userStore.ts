@@ -122,6 +122,39 @@ export const useUserStore = defineStore('user', {
                 this.isLoading = false
             }
         },
+        async loginWithToken(token: string, remember: boolean = true, initialUser?: any) {
+            this.isLoading = true
+            try {
+                if (remember) {
+                    localStorage.setItem('token', token)
+                    sessionStorage.removeItem('token')
+                } else {
+                    sessionStorage.setItem('token', token)
+                    localStorage.removeItem('token')
+                }
+
+                this.isAuthenticated = true
+                if (initialUser) {
+                    this.user = sanitizeUser({ ...initialUser })
+                }
+
+                try {
+                    await this.fetchProfile()
+                } catch (err) {
+                    if (!initialUser) {
+                        throw err
+                    }
+                    this.isAuthenticated = true
+                    this.user = sanitizeUser({ ...initialUser })
+                }
+
+                if (!socketService.isConnected) {
+                    socketService.connect(token)
+                }
+            } finally {
+                this.isLoading = false
+            }
+        },
         initializeAuth() {
             // Check both storages
             const token = localStorage.getItem('token') || sessionStorage.getItem('token')

@@ -1,0 +1,211 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { mount, flushPromises, VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import axios from 'axios'
+import QRCode from 'qrcode'
+import Login from './Login.vue'
+import { useUserStore } from '../stores/userStore'
+
+const pushMock = vi.fn()
+
+vi.mock('vue-router', () => ({
+    useRouter: () => ({ push: pushMock })
+}))
+
+vi.mock('axios', () => ({
+    default: {
+        post: vi.fn(),
+        get: vi.fn(),
+        put: vi.fn(),
+        defaults: { headers: { common: {} } },
+        interceptors: { request: { use: vi.fn() }, response: { use: vi.fn() } }
+    }
+}))
+
+vi.mock('qrcode', () => ({
+    default: {
+        toString: vi.fn().mockResolvedValue('<svg xmlns="http://www.w3.org/2000/svg"></svg>')
+    }
+}))
+
+vi.mock('../services/socket', () => ({
+    socketService: {
+        isConnected: false,
+        connect: vi.fn(),
+        disconnect: vi.fn()
+    }
+}))
+
+describe('Login.vue (QR & 3-3 Quick Auth)', () => {
+    let wrapper: VueWrapper<any> | null = null
+
+    beforeEach(() => {
+        setActivePinia(createPinia())
+        vi.useFakeTimers()
+        vi.clearAllMocks()
+    })
+
+    afterEach(() => {
+        if (wrapper) {
+            wrapper.unmount()
+            wrapper = null
+        }
+        vi.useRealTimers()
+    })
+
+    const mountLogin = () => {
+        wrapper = mount(Login, {
+            global: {
+                stubs: {
+                    'router-link': { template: '<a><slot /></a>' }
+                }
+            }
+        })
+        return wrapper
+    }
+
+    it('creates a QR session on mount and renders QR SVG image + 3-3 pairing code', async () => {
+        vi.mocked(axios.post).mockResolvedValueOnce({
+            data: {
+                success: true,
+                challengeId: 'chal-123',
+                pollSecret: 'secret-123',
+                pairingCode: '482915',
+                formattedCode: '482 - 915',
+                qrPayload: 'vext://qr-login?c=chal-123',
+                expiresIn: 180
+            }
+        })
+
+        const w = mountLogin()
+        await flushPromises()
+
+        expect(axios.post).toHaveBeenCalledWith(
+            '/auth/qr/session',
+            expect.objectContaining({ deviceName: expect.any(String), platform: expect.any(String) })
+        )
+        expect(QRCode.toString).toHaveBeenCalledWith('vext://qr-login?c=chal-123', expect.any(Object))
+
+        const img = w.find('img.qr-image')
+        expect(img.exists()).toBe(true)
+        expect(img.attributes('src')).toContain('data:image/svg+xml')
+        expect(w.find('[data-testid="desktop-pairing-code"]').text()).toBe('482 - 915')
+    })
+
+    it('polls QR status and logs in + redirects to /home when approved', async () => {
+        const userStore = useUserStore()
+        const loginWithTokenSpy = vi.spyOn(userStore, 'loginWithToken').mockResolvedValue(undefined)
+
+        vi.mocked(axios.post)
+            .mockResolvedValueOnce({
+                data: {
+                    success: true,
+                    challengeId: 'chal-1',
+                    pollSecret: 'sec-1',
+                    pairingCode: '111222',
+                    formattedCode: '111 - 222',
+                    qrPayload: 'vext://qr-login?c=chal-1',
+                    expiresIn: 180
+                }
+            })
+            .mockResolvedValueOnce({
+                data: {
+                    success: true,
+                    status: 'approved',
+                    token: 'jwt-qr-token',
+                    user: { id: 'u1', username: 'Ryan#0001' }
+                }
+            })
+
+        mountLogin()
+        await flushPromises()
+
+        await vi.advanceTimersByTimeAsync(2000)
+        await flushPromises()
+
+        expect(axios.post).toHaveBeenCalledWith('/auth/qr/poll', {
+            challengeId: 'chal-1',
+            pollSecret: 'sec-1'
+        })
+        expect(loginWithTokenSpy).toHaveBeenCalledWith('jwt-qr-token', false, {
+            id: 'u1',
+            username: 'Ryan#0001'
+        })
+        expect(pushMock).toHaveBeenCalledWith('/home')
+    })
+
+    it('accepts pasted 3-3 mobile code, redeems it, and redirects to /home', async () => {
+        const userStore = useUserStore()
+        const loginWithTokenSpy = vi.spyOn(userStore, 'loginWithToken').mockResolvedValue(undefined)
+
+        vi.mocked(axios.post)
+            .mockResolvedValueOnce({
+                data: {
+                    success: true,
+                    challengeId: 'chal-2',
+                    pollSecret: 'sec-2',
+                    pairingCode: '333444',
+                    formattedCode: '333 - 444',
+                    qrPayload: 'vext://qr-login?c=chal-2',
+                    expiresIn: 180
+                }
+            })
+            .mockResolvedValueOnce({
+                data: {
+                    success: true,
+                    token: 'jwt-33-token',
+                    user: { id: 'u1', username: 'Ryan#0001' }
+                }
+            })
+
+        const w = mountLogin()
+        await flushPromises()
+
+        // Switch to "Code 3 - 3" tab
+        const tabButtons = w.findAll('.quick-tab-btn')
+        await tabButtons[1]!.trigger('click')
+
+        const inputsContainer = w.find('.three-three-inputs')
+        await inputsContainer.trigger('paste', {
+            clipboardData: {
+                getData: () => '482 - 915'
+            }
+        })
+        await flushPromises()
+
+        expect(axios.post).toHaveBeenCalledWith('/auth/qr/quick-code/redeem', { code: '482915' })
+        expect(loginWithTokenSpy).toHaveBeenCalledWith('jwt-33-token', false, {
+            id: 'u1',
+            username: 'Ryan#0001'
+        })
+        expect(pushMock).toHaveBeenCalledWith('/home')
+    })
+
+    it('preserves classic username/password login flow', async () => {
+        const userStore = useUserStore()
+        const loginSpy = vi.spyOn(userStore, 'login').mockResolvedValue(undefined)
+
+        vi.mocked(axios.post).mockResolvedValueOnce({
+            data: {
+                success: true,
+                challengeId: 'chal-3',
+                pollSecret: 'sec-3',
+                pairingCode: '555666',
+                formattedCode: '555 - 666',
+                qrPayload: 'vext://qr-login?c=chal-3',
+                expiresIn: 180
+            }
+        })
+
+        const w = mountLogin()
+        await flushPromises()
+
+        await w.find('input[name="username"]').setValue('Ryan#0001')
+        await w.find('input[name="password"]').setValue('secret123')
+        await w.find('form').trigger('submit.prevent')
+        await flushPromises()
+
+        expect(loginSpy).toHaveBeenCalledWith('Ryan#0001', 'secret123', false)
+        expect(pushMock).toHaveBeenCalledWith('/home')
+    })
+})
