@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
+import { ref, onMounted, onUnmounted, computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { useUserStore } from '../stores/userStore'
 import tauriAPI from '../tauri-adapter'
@@ -8,7 +8,6 @@ import axios from 'axios'
 const route = useRoute()
 const userStore = useUserStore()
 
-const SUPPORTED_CURRENCIES = ['CHF', 'EUR', 'USD', 'GBP'] as const
 const QUICK_AMOUNTS = [10, 25, 50, 100]
 const CONNECT_COUNTRIES = [
   { code: 'CH', label: 'Suisse (CH)' },
@@ -20,22 +19,79 @@ const CONNECT_COUNTRIES = [
   { code: 'US', label: 'États-Unis (US)' }
 ]
 
-const selectedCurrency = ref<string>(userStore.user?.currency || 'CHF')
-watch(
-  () => userStore.user?.currency,
-  (val) => {
-    if (val && !selectedCurrency.value) {
-      selectedCurrency.value = val
-    }
+const EUROZONE_TIMEZONES = new Set([
+  'Europe/Paris',
+  'Europe/Berlin',
+  'Europe/Brussels',
+  'Europe/Luxembourg',
+  'Europe/Rome',
+  'Europe/Madrid',
+  'Europe/Amsterdam',
+  'Europe/Vienna',
+  'Europe/Lisbon',
+  'Europe/Dublin',
+  'Europe/Helsinki',
+  'Europe/Athens',
+  'Europe/Bratislava',
+  'Europe/Ljubljana',
+  'Europe/Tallinn',
+  'Europe/Riga',
+  'Europe/Vilnius',
+  'Europe/Malta',
+  'Europe/Nicosia',
+  'Europe/Zagreb'
+])
+
+const EUROZONE_LOCALES = new Set([
+  'fr-FR', 'de-DE', 'fr-BE', 'nl-BE', 'fr-LU', 'de-LU',
+  'it-IT', 'es-ES', 'nl-NL', 'pt-PT', 'de-AT', 'fi-FI',
+  'el-GR', 'en-IE', 'sk-SK', 'sl-SI', 'et-EE', 'lv-LV', 'lt-LT', 'hr-HR'
+])
+
+const detectLockedCurrency = (): { code: 'CHF' | 'EUR' | 'GBP' | 'USD'; regionLabel: string } => {
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''
+  const lang = (typeof navigator !== 'undefined' ? navigator.language : '') || ''
+
+  if (tz === 'Europe/Zurich' || /-CH$/i.test(lang)) {
+    return { code: 'CHF', regionLabel: 'CHF · Suisse' }
   }
-)
+  if (EUROZONE_TIMEZONES.has(tz) || EUROZONE_LOCALES.has(lang)) {
+    return { code: 'EUR', regionLabel: 'EUR · Zone Euro' }
+  }
+  if (tz === 'Europe/London' || /^en-GB$/i.test(lang)) {
+    return { code: 'GBP', regionLabel: 'GBP · Royaume-Uni' }
+  }
+  return { code: 'USD', regionLabel: 'USD · International' }
+}
+
+const lockedCurrencyInfo = detectLockedCurrency()
+const currency = computed(() => lockedCurrencyInfo.code)
+const currencyBadgeLabel = computed(() => lockedCurrencyInfo.regionLabel)
+
+// Standard fixed display rates relative to USD for unified balance display
+const RATES_TO_USD: Record<string, number> = {
+  usd: 1,
+  eur: 1.08,
+  chf: 1.13,
+  gbp: 1.27
+}
 
 const balance = computed(() => {
-  const key = selectedCurrency.value.toLowerCase()
-  const raw = userStore.user?.balances?.[key]
-  return Number(raw || 0).toFixed(2)
+  const balances = userStore.user?.balances || {}
+  const targetKey = currency.value.toLowerCase()
+  const targetRate = RATES_TO_USD[targetKey] || 1
+
+  let totalUsd = 0
+  for (const [cur, rawVal] of Object.entries(balances)) {
+    const val = Number(rawVal || 0)
+    if (val > 0) {
+      const rate = RATES_TO_USD[cur.toLowerCase()] || 1
+      totalUsd += val * rate
+    }
+  }
+
+  return (totalUsd / targetRate).toFixed(2)
 })
-const currency = computed(() => selectedCurrency.value)
 const walletFrozen = computed(() => Boolean(userStore.user?.wallet_frozen))
 
 interface Transaction {
@@ -80,6 +136,35 @@ const pendingConnectUrl = ref('')
 
 let sessionPollTimer: ReturnType<typeof setInterval> | null = null
 let connectPollTimer: ReturnType<typeof setInterval> | null = null
+let depositModalTimer: ReturnType<typeof setInterval> | null = null
+
+const showDepositSuccessModal = ref(false)
+const depositSuccessAmount = ref('0.00')
+const depositSuccessCurrency = ref('CHF')
+const depositModalCountdown = ref(10)
+
+const closeDepositSuccessModal = () => {
+  if (depositModalTimer) {
+    clearInterval(depositModalTimer)
+    depositModalTimer = null
+  }
+  showDepositSuccessModal.value = false
+}
+
+const openDepositSuccessModal = (creditedAmount: number, creditedCurrency: string) => {
+  closeDepositSuccessModal()
+  depositSuccessAmount.value = Number(creditedAmount || 0).toFixed(2)
+  depositSuccessCurrency.value = creditedCurrency || currency.value
+  depositModalCountdown.value = 10
+  showDepositSuccessModal.value = true
+
+  depositModalTimer = setInterval(() => {
+    depositModalCountdown.value -= 1
+    if (depositModalCountdown.value <= 0) {
+      closeDepositSuccessModal()
+    }
+  }, 1000)
+}
 
 const isTauriEnv = () => Boolean((window as any).__TAURI_INTERNALS__ || (window as any).__TAURI__)
 
@@ -151,10 +236,16 @@ const pollCheckoutSession = (sessionId: string) => {
         stopSessionPolling()
         pendingCheckoutUrl.value = ''
         pendingSessionId.value = ''
+        if (typeof tauriAPI?.focusMainWindow === 'function') {
+          void tauriAPI.focusMainWindow().catch(() => {})
+        }
         await Promise.all([userStore.fetchProfile(), fetchHistory()])
-        message.value = `Dépôt confirmé : +${Number(res.data.amount || 0).toFixed(2)} ${res.data.currency || currency.value}`
+        const creditedAmount = Number(res.data.amount || 0)
+        const creditedCurrency = res.data.currency || currency.value
+        message.value = `Dépôt confirmé : +${creditedAmount.toFixed(2)} ${creditedCurrency}`
         isError.value = false
         amount.value = ''
+        openDepositSuccessModal(creditedAmount, creditedCurrency)
         return
       }
       if (res.data?.status === 'expired') {
@@ -340,6 +431,7 @@ onMounted(async () => {
 onUnmounted(() => {
   stopSessionPolling()
   stopConnectPolling()
+  closeDepositSuccessModal()
   window.removeEventListener('wallet:updated', onWalletUpdatedEvent)
 })
 </script>
@@ -357,10 +449,14 @@ onUnmounted(() => {
       <!-- Balance Card -->
       <div class="balance-card">
         <div class="balance-top">
-          <div class="balance-label">Solde Actuel</div>
-          <select v-model="selectedCurrency" class="currency-select" aria-label="Devise du portefeuille">
-            <option v-for="cur in SUPPORTED_CURRENCIES" :key="cur" :value="cur">{{ cur }}</option>
-          </select>
+          <div class="balance-label">Solde disponible</div>
+          <span class="currency-locked-badge" title="Devise verrouillée selon votre localisation">
+            <svg class="lock-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+              <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+            </svg>
+            {{ currencyBadgeLabel }}
+          </span>
         </div>
         <div class="balance-amount">{{ balance }} {{ currency }}</div>
       </div>
@@ -543,122 +639,162 @@ onUnmounted(() => {
         </div>
       </div>
     </div>
+    <!-- Celebratory 10s Deposit Confirmation Modal -->
+    <div v-if="showDepositSuccessModal" class="deposit-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="deposit-modal-title">
+      <div class="deposit-modal">
+        <div class="deposit-checkmark-wrap">
+          <svg class="deposit-checkmark" viewBox="0 0 52 52" aria-hidden="true">
+            <circle class="deposit-checkmark-circle" cx="26" cy="26" r="24" fill="none" />
+            <path class="deposit-checkmark-check" fill="none" d="M15 27l7 7 15-15" />
+          </svg>
+        </div>
+        <h2 id="deposit-modal-title" class="deposit-modal-title">
+          Paiement reçu ! +{{ depositSuccessAmount }} {{ depositSuccessCurrency }}
+        </h2>
+        <p class="deposit-modal-balance">
+          Nouveau solde : <strong>{{ balance }} {{ currency }}</strong>
+        </p>
+        <div class="deposit-progress-track" aria-hidden="true">
+          <div
+            class="deposit-progress-bar"
+            :style="{ width: `${(depositModalCountdown / 10) * 100}%` }"
+          ></div>
+        </div>
+        <p class="deposit-modal-countdown">Fermeture automatique dans {{ depositModalCountdown }}s</p>
+        <button type="button" class="deposit-modal-close" @click="closeDepositSuccessModal">
+          Fermer
+        </button>
+      </div>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .wallet-page {
   min-height: 100vh;
-  padding: 100px 20px;
+  padding: 64px 20px;
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  color: #fff;
+  color: #f3f4f6;
 }
 
 .wallet-container {
   width: 100%;
-  max-width: 600px;
-  background: rgba(30, 25, 40, 0.7);
-  backdrop-filter: blur(20px);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 20px;
-  padding: 40px;
+  max-width: 560px;
+  background: #13151c;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 16px;
+  padding: 32px;
   position: relative;
   z-index: 2;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
 }
 
 .page-title {
-  text-align: center;
-  font-size: 2rem;
-  margin-bottom: 24px;
-  background: linear-gradient(to right, #fff, #ff7eb3);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
+  text-align: left;
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #f9fafb;
+  margin: 0 0 24px;
 }
 
 .frozen-banner {
   display: flex;
   align-items: center;
   gap: 10px;
-  background: rgba(255, 71, 87, 0.18);
-  border: 1px solid rgba(255, 71, 87, 0.5);
-  color: #ffb3ba;
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  color: #fca5a5;
   border-radius: 10px;
   padding: 12px 14px;
   margin-bottom: 20px;
-  font-size: 0.9rem;
+  font-size: 0.875rem;
 }
 
 .balance-card {
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.1) 0%, rgba(255, 255, 255, 0.05) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  border-radius: 15px;
-  padding: 26px 30px;
-  text-align: center;
-  margin-bottom: 26px;
+  background: #1a1d26;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  padding: 24px;
+  margin-bottom: 24px;
 }
 
 .balance-top {
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: space-between;
   gap: 12px;
   margin-bottom: 10px;
 }
 
 .balance-label {
-  color: var(--text-secondary);
-  font-size: 0.9rem;
+  color: #9ca3af;
+  font-size: 0.8rem;
+  font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 2px;
+  letter-spacing: 0.08em;
 }
 
-.currency-select {
-  background: rgba(0, 0, 0, 0.35);
-  color: #fff;
-  border: 1px solid rgba(255, 255, 255, 0.2);
+.currency-locked-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #13151c;
+  color: #d1d5db;
+  border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 6px;
-  padding: 4px 8px;
-  font-size: 0.85rem;
+  padding: 4px 10px;
+  font-size: 0.78rem;
   font-weight: 600;
-  cursor: pointer;
+  user-select: none;
+}
+
+.lock-icon {
+  width: 12px;
+  height: 12px;
+  color: #9ca3af;
 }
 
 .balance-amount {
-  font-size: 3rem;
+  font-size: 2.4rem;
   font-weight: 700;
-  color: #fff;
-  text-shadow: 0 0 20px rgba(255, 126, 179, 0.5);
+  letter-spacing: -0.02em;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
 }
 
 .wallet-tabs {
   display: flex;
-  gap: 10px;
-  margin-bottom: 26px;
-  background: rgba(0, 0, 0, 0.2);
-  padding: 5px;
-  border-radius: 12px;
+  gap: 6px;
+  margin-bottom: 24px;
+  background: #1a1d26;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 4px;
+  border-radius: 10px;
 }
 
 .tab-btn {
   flex: 1;
-  padding: 12px;
+  padding: 10px 12px;
   border: none;
   background: transparent;
-  color: var(--text-secondary);
+  color: #9ca3af;
   cursor: pointer;
-  border-radius: 8px;
+  border-radius: 7px;
+  font-size: 0.9rem;
   font-weight: 600;
-  transition: all 0.3s ease;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.tab-btn:hover {
+  color: #e5e7eb;
 }
 
 .tab-btn.active {
-  background: rgba(255, 255, 255, 0.1);
-  color: #fff;
-  box-shadow: 0 4px 15px rgba(0, 0, 0, 0.2);
+  background: #252936;
+  color: #ffffff;
 }
 
 .quick-amounts {
@@ -669,20 +805,20 @@ onUnmounted(() => {
 }
 
 .quick-chip {
-  padding: 8px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 9px 8px;
+  background: #1a1d26;
+  border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 8px;
-  color: #fff;
+  color: #e5e7eb;
   font-weight: 600;
   font-size: 0.85rem;
   cursor: pointer;
-  transition: border-color 0.2s, background 0.2s;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
 .quick-chip:hover {
-  border-color: var(--accent-primary);
-  background: rgba(255, 126, 179, 0.15);
+  border-color: rgba(255, 255, 255, 0.22);
+  background: #222632;
 }
 
 .form-group {
@@ -692,58 +828,63 @@ onUnmounted(() => {
 .form-group label {
   display: block;
   margin-bottom: 8px;
-  color: var(--text-secondary);
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: #9ca3af;
 }
 
 .amount-input {
   width: 100%;
-  padding: 15px;
-  background: rgba(0, 0, 0, 0.3);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  padding: 13px 14px;
+  background: #1a1d26;
+  border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 8px;
-  color: #fff;
-  font-size: 1.1rem;
+  color: #ffffff;
+  font-size: 1.05rem;
   outline: none;
+  transition: border-color 0.15s ease;
 }
 
 .amount-input:focus {
-  border-color: var(--accent-primary);
+  border-color: #635bff;
 }
 
 .action-btn {
   width: 100%;
-  padding: 15px;
-  background: linear-gradient(45deg, #ff7eb3, #ff758c);
-  border: none;
+  padding: 13px 16px;
+  background: #635bff;
+  border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 8px;
-  color: #fff;
-  font-size: 1.05rem;
+  color: #ffffff;
+  font-size: 0.975rem;
   font-weight: 600;
   cursor: pointer;
-  transition: transform 0.2s;
+  transition: background-color 0.15s ease;
 }
 
 .action-btn:hover:not(:disabled) {
-  transform: translateY(-2px);
-  box-shadow: 0 10px 20px rgba(255, 117, 140, 0.3);
+  background: #544be8;
 }
 
 .action-btn:disabled {
-  opacity: 0.65;
+  opacity: 0.55;
   cursor: not-allowed;
-  transform: none;
 }
 
 .secondary-btn {
   width: 100%;
-  padding: 12px;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  padding: 11px 14px;
+  background: #1a1d26;
+  border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 8px;
-  color: #fff;
-  font-size: 0.95rem;
+  color: #e5e7eb;
+  font-size: 0.9rem;
   font-weight: 600;
   cursor: pointer;
+}
+
+.secondary-btn:hover:not(:disabled) {
+  background: #222632;
 }
 
 .connect-onboarding-card h3 {
@@ -785,7 +926,7 @@ onUnmounted(() => {
 .link-btn {
   background: none;
   border: none;
-  color: #7afcff;
+  color: #93c5fd;
   font-size: 0.85rem;
   cursor: pointer;
   text-decoration: underline;
@@ -798,14 +939,14 @@ onUnmounted(() => {
   align-items: center;
   gap: 6px;
   font-size: 0.85rem;
-  color: var(--text-secondary);
+  color: #9ca3af;
 }
 
 .stripe-fallback-link {
   display: inline-block;
   margin-top: 6px;
-  color: #7afcff;
-  font-size: 0.88rem;
+  color: #93c5fd;
+  font-size: 0.85rem;
   text-decoration: underline;
 }
 
@@ -899,7 +1040,124 @@ onUnmounted(() => {
 
 .empty-state {
   text-align: center;
-  color: var(--text-muted);
+  color: #6b7280;
   padding: 30px;
+}
+
+.deposit-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(9, 11, 16, 0.78);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  z-index: 1000;
+}
+
+.deposit-modal {
+  width: 100%;
+  max-width: 420px;
+  background: #13151c;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 16px;
+  padding: 32px 28px;
+  text-align: center;
+  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.55);
+}
+
+.deposit-checkmark-wrap {
+  width: 64px;
+  height: 64px;
+  margin: 0 auto 18px;
+}
+
+.deposit-checkmark {
+  width: 64px;
+  height: 64px;
+}
+
+.deposit-checkmark-circle {
+  stroke: #22c55e;
+  stroke-width: 3;
+  stroke-dasharray: 151;
+  stroke-dashoffset: 151;
+  animation: checkmark-circle 0.45s ease-out forwards;
+}
+
+.deposit-checkmark-check {
+  stroke: #22c55e;
+  stroke-width: 3.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 40;
+  stroke-dashoffset: 40;
+  animation: checkmark-stroke 0.35s 0.3s ease-out forwards;
+}
+
+@keyframes checkmark-circle {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes checkmark-stroke {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.deposit-modal-title {
+  margin: 0 0 8px;
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.deposit-modal-balance {
+  margin: 0 0 20px;
+  font-size: 0.95rem;
+  color: #9ca3af;
+}
+
+.deposit-modal-balance strong {
+  color: #f3f4f6;
+}
+
+.deposit-progress-track {
+  width: 100%;
+  height: 5px;
+  background: #1a1d26;
+  border-radius: 999px;
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+
+.deposit-progress-bar {
+  height: 100%;
+  background: #22c55e;
+  transition: width 0.9s linear;
+}
+
+.deposit-modal-countdown {
+  margin: 0 0 18px;
+  font-size: 0.8rem;
+  color: #6b7280;
+}
+
+.deposit-modal-close {
+  width: 100%;
+  padding: 11px 16px;
+  background: #1a1d26;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  color: #f3f4f6;
+  font-size: 0.92rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.deposit-modal-close:hover {
+  background: #222632;
 }
 </style>

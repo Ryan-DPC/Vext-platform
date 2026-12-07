@@ -63,7 +63,9 @@ describe('Wallet.vue (Stripe v1 & v2)', () => {
     const wrapper = mount(Wallet)
     await flushPromises()
 
-    expect(wrapper.text()).toContain('120.00 CHF')
+    expect(wrapper.text()).toContain('CHF · Suisse')
+    expect(wrapper.text()).toContain('153.45 CHF')
+    expect(wrapper.find('.currency-select').exists()).toBe(false)
 
     // Sélectionne 25 CHF et clique sur Déposer via Stripe
     await wrapper.find('.quick-chip:nth-child(2)').trigger('click')
@@ -135,6 +137,39 @@ describe('Wallet.vue (Stripe v1 & v2)', () => {
     expect(profileSpy).toHaveBeenCalled()
     const historyCallsAfter = getSpy.mock.calls.filter((c) => c[0] === '/finance/history').length
     expect(historyCallsAfter).toBeGreaterThan(historyCallsBefore)
+    wrapper.unmount()
+  })
+
+  it('affiche la modale "Paiement reçu !" pendant 10s quand le polling Stripe confirme le crédit', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(axios, 'get').mockImplementation(async (url: string) => {
+      if (url === '/finance/history') return { data: { rows: [], count: 0 } }
+      if (url === '/finance/stripe/config') return { data: { configured: true } }
+      if (url === '/finance/stripe/connect/status') return { data: { connected: false, accountId: null, payoutsEnabled: false, detailsSubmitted: false } }
+      if (url.startsWith('/finance/stripe/session/')) return { data: { credited: true, amount: 25, currency: 'CHF' } }
+      return { data: {} }
+    })
+    vi.spyOn(axios, 'post').mockResolvedValue({
+      data: { url: 'https://checkout.stripe.com/c/pay/cs_test_modal', sessionId: 'cs_test_modal' }
+    })
+    vi.stubGlobal('location', { ...window.location, assign: vi.fn() } as any)
+
+    const wrapper = mount(Wallet)
+    await flushPromises()
+
+    await wrapper.find('.quick-chip:nth-child(2)').trigger('click')
+    await wrapper.find('.action-btn').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.deposit-modal').exists()).toBe(true)
+    expect(wrapper.text()).toContain('Paiement reçu ! +25.00 CHF')
+    expect(wrapper.text()).toContain('Fermeture automatique dans 10s')
+
+    vi.advanceTimersByTime(10000)
+    await flushPromises()
+    expect(wrapper.find('.deposit-modal').exists()).toBe(false)
+
+    vi.useRealTimers()
     wrapper.unmount()
   })
 })

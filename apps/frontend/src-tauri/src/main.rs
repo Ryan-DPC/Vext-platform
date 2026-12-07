@@ -104,6 +104,16 @@ fn is_steam_window_visible() -> bool {
     false
 }
 
+#[tauri::command]
+fn focus_main_window(app: tauri::AppHandle) {
+    use tauri::Manager;
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
 fn main() {
     // Ignore SSL certificate errors only in debug builds
     #[cfg(debug_assertions)]
@@ -201,6 +211,7 @@ fn main() {
             installation::open_folder,
             set_minimize_to_tray,
             set_autostart,
+            focus_main_window,
             scan_steam_games,
             launch_steam_game,
             install_steam_game,

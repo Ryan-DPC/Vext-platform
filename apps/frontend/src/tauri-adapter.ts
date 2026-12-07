@@ -59,6 +59,7 @@ interface TauriAPI {
     cancelInstall: () => Promise<void>;
     setMinimizeToTray: (enabled: boolean) => Promise<void>;
     setAutostart: (enabled: boolean) => Promise<void>;
+    focusMainWindow: () => Promise<void>;
     getAutotestDir: () => Promise<string | null>;
     writeAutotestReport: (dir: string, content: string, exitApp: boolean) => Promise<void>;
     isSteamWindowVisible: () => Promise<boolean>;
@@ -144,6 +145,15 @@ const tauriAPI: TauriAPI = {
             await invoke('set_autostart', { enabled });
         } catch (e) {
             console.warn('Tauri set_autostart failed:', e);
+        }
+    },
+
+    focusMainWindow: async () => {
+        if (!(window as any).__TAURI_INTERNALS__) return;
+        try {
+            await invoke('focus_main_window');
+        } catch (e) {
+            console.warn('Tauri focus_main_window failed:', e);
         }
     },
 
