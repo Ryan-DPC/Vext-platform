@@ -2,7 +2,7 @@
   "$schema": "../../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "VEXT",
   "mainBinaryName": "Vext",
-  "version": "0.2.33",
+  "version": "0.2.34",
   "identifier": "com.vext.app",
   "build": {
     "frontendDist": "../dist",
