@@ -98,6 +98,39 @@ async function safeDeductUpTo(
     return { deducted: 0, shortfall: cleanTarget };
 }
 
+function extractV2AccountStatus(account: Stripe.V2.Core.Account): {
+    payoutsEnabled: boolean;
+    detailsSubmitted: boolean;
+} {
+    const recipientBalance = account.configuration?.recipient?.capabilities?.stripe_balance;
+    const merchantBalance = account.configuration?.merchant?.capabilities?.stripe_balance;
+
+    const transfersActive = recipientBalance?.stripe_transfers?.status === 'active';
+    const payoutsCapStatus = recipientBalance?.payouts?.status ?? merchantBalance?.payouts?.status;
+    const payoutsEnabled =
+        transfersActive &&
+        (payoutsCapStatus === undefined || payoutsCapStatus === 'active');
+
+    const deadlineStatus = account.requirements?.summary?.minimum_deadline?.status;
+    const entries = account.requirements?.entries;
+    const hasBlockingEntries =
+        Array.isArray(entries) &&
+        entries.some(
+            (e) =>
+                e.minimum_deadline?.status === 'currently_due' ||
+                e.minimum_deadline?.status === 'past_due'
+        );
+    const hasBlockingRequirements =
+        deadlineStatus === 'currently_due' ||
+        deadlineStatus === 'past_due' ||
+        hasBlockingEntries;
+
+    const detailsSubmitted =
+        payoutsEnabled || (Boolean(account.requirements) && !hasBlockingRequirements);
+
+    return { payoutsEnabled, detailsSubmitted };
+}
+
 export class StripeService {
     static isConfigured(): boolean {
         return isStripeConfigured();
@@ -586,34 +619,58 @@ export class StripeService {
 
         let accountId = user.stripe_account_id as string | null | undefined;
         if (!accountId) {
-            const account = await stripe.accounts.create({
-                type: 'express',
-                country: cleanCountry,
-                ...(user.email ? { email: user.email } : {}),
-                capabilities: {
-                    transfers: { requested: true }
+            if (!user.email) {
+                throw httpError('Une adresse email est requise sur votre compte pour activer Stripe Connect.', 400);
+            }
+            const account = await stripe.v2.core.accounts.create({
+                contact_email: user.email,
+                display_name: user.username || user.email,
+                dashboard: 'express',
+                identity: {
+                    country: cleanCountry
                 },
+                defaults: {
+                    responsibilities: {
+                        fees_collector: 'application',
+                        losses_collector: 'application'
+                    }
+                },
+                configuration: {
+                    recipient: {
+                        capabilities: {
+                            stripe_balance: {
+                                stripe_transfers: { requested: true }
+                            }
+                        }
+                    }
+                },
+                include: ['configuration.recipient', 'requirements'],
                 metadata: { userId }
             });
             accountId = account.id;
+            const { payoutsEnabled, detailsSubmitted } = extractV2AccountStatus(account);
             await UserModel.updateOne(
                 { _id: userId },
                 {
                     $set: {
                         stripe_account_id: accountId,
-                        stripe_payouts_enabled: Boolean(account.payouts_enabled),
-                        stripe_onboarding_complete: Boolean(account.details_submitted)
+                        stripe_payouts_enabled: payoutsEnabled,
+                        stripe_onboarding_complete: detailsSubmitted
                     }
                 }
             );
         }
 
         const frontendUrl = getFrontendUrl();
-        const link = await stripe.accountLinks.create({
+        const link = await stripe.v2.core.accountLinks.create({
             account: accountId,
-            type: 'account_onboarding',
-            refresh_url: `${frontendUrl}/#/wallet?connect=refresh`,
-            return_url: `${frontendUrl}/#/wallet?connect=return`
+            use_case: {
+                type: 'account_onboarding',
+                account_onboarding: {
+                    refresh_url: `${frontendUrl}/#/wallet?connect=refresh`,
+                    return_url: `${frontendUrl}/#/wallet?connect=return`
+                }
+            }
         });
 
         return {
@@ -648,9 +705,10 @@ export class StripeService {
         }
 
         const stripe = getStripeClient();
-        const account = await stripe.accounts.retrieve(accountId);
-        const payoutsEnabled = Boolean(account.payouts_enabled);
-        const detailsSubmitted = Boolean(account.details_submitted);
+        const account = await stripe.v2.core.accounts.retrieve(accountId, {
+            include: ['configuration.recipient', 'requirements']
+        });
+        const { payoutsEnabled, detailsSubmitted } = extractV2AccountStatus(account);
 
         await UserModel.updateOne(
             { _id: userId },
@@ -680,11 +738,20 @@ export class StripeService {
             throw httpError('Veuillez d’abord finaliser la configuration Stripe Connect.', 400);
         }
 
-        const loginLink = await stripe.accounts.createLoginLink(user.stripe_account_id);
-        return { url: loginLink.url };
+        const frontendUrl = getFrontendUrl();
+        const link = await stripe.v2.core.accountLinks.create({
+            account: user.stripe_account_id,
+            use_case: {
+                type: 'account_dashboard',
+                account_dashboard: {
+                    refresh_url: `${frontendUrl}/#/wallet?connect=return`
+                }
+            }
+        });
+        return { url: link.url };
     }
 
-    static async handleConnectAccountUpdated(account: Stripe.Account) {
+    static async handleConnectAccountUpdated(account: Stripe.Account | Stripe.V2.Core.Account) {
         let userId = account.metadata?.userId;
         if (!userId) {
             const byAccount = await Users.getUserByStripeAccountId(account.id);
@@ -695,8 +762,16 @@ export class StripeService {
             return { ignored: true };
         }
 
-        const payoutsEnabled = Boolean(account.payouts_enabled);
-        const onboardingComplete = Boolean(account.details_submitted);
+        let payoutsEnabled: boolean;
+        let onboardingComplete: boolean;
+        if (account.object === 'v2.core.account') {
+            const parsed = extractV2AccountStatus(account);
+            payoutsEnabled = parsed.payoutsEnabled;
+            onboardingComplete = parsed.detailsSubmitted;
+        } else {
+            payoutsEnabled = Boolean(account.payouts_enabled);
+            onboardingComplete = Boolean(account.details_submitted);
+        }
 
         await UserModel.updateOne(
             { _id: userId },

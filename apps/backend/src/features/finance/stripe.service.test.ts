@@ -309,4 +309,124 @@ describe('StripeService & stripeWebhookRoutes', () => {
             })
         );
     });
+
+    test('Connect Accounts v2 crée un compte recipient, vérifie le statut et génère les liens onboarding/dashboard', async () => {
+        let storedAccountId: string | null = null;
+        let onboardingComplete = false;
+
+        track(
+            spyOn(Users, 'getUserById').mockImplementation((async () => ({
+                id: 'user-v2',
+                username: 'VextPlayer',
+                email: 'player@vext.test',
+                wallet_frozen: false,
+                stripe_account_id: storedAccountId,
+                stripe_payouts_enabled: false,
+                stripe_onboarding_complete: onboardingComplete
+            })) as any)
+        );
+        track(
+            spyOn(UserModel, 'updateOne').mockImplementation((async (_f: any, upd: any) => {
+                if (upd?.$set?.stripe_account_id) storedAccountId = upd.$set.stripe_account_id;
+                if (typeof upd?.$set?.stripe_onboarding_complete === 'boolean') {
+                    onboardingComplete = upd.$set.stripe_onboarding_complete;
+                }
+                return { modifiedCount: 1 };
+            }) as any)
+        );
+
+        let capturedCreateParams: any = null;
+        const capturedLinkParams: any[] = [];
+        let retrieveResponse: any = {
+            id: 'acct_v2_1',
+            object: 'v2.core.account',
+            configuration: {
+                recipient: {
+                    capabilities: {
+                        stripe_balance: {
+                            stripe_transfers: { status: 'pending', status_details: [] }
+                        }
+                    }
+                }
+            },
+            requirements: {
+                summary: { minimum_deadline: { status: 'currently_due' } },
+                entries: [{ minimum_deadline: { status: 'currently_due' } }]
+            }
+        };
+
+        setStripeClientForTests({
+            v2: {
+                core: {
+                    accounts: {
+                        create: async (params: any) => {
+                            capturedCreateParams = params;
+                            return { ...retrieveResponse };
+                        },
+                        retrieve: async () => retrieveResponse
+                    },
+                    accountLinks: {
+                        create: async (params: any) => {
+                            capturedLinkParams.push(params);
+                            return { url: `https://connect.stripe.com/mock/${params.use_case.type}` };
+                        }
+                    }
+                }
+            }
+        } as any);
+
+        const onboard = await stripeService.createConnectOnboardingLink('user-v2', 'CH');
+        expect(onboard.accountId).toBe('acct_v2_1');
+        expect(onboard.url).toBe('https://connect.stripe.com/mock/account_onboarding');
+        expect(capturedCreateParams.dashboard).toBe('express');
+        expect(capturedCreateParams.contact_email).toBe('player@vext.test');
+        expect(capturedCreateParams.identity.country).toBe('CH');
+        expect(capturedCreateParams.defaults.responsibilities).toEqual({
+            fees_collector: 'application',
+            losses_collector: 'application'
+        });
+        expect(
+            capturedCreateParams.configuration.recipient.capabilities.stripe_balance.stripe_transfers.requested
+        ).toBe(true);
+        expect(capturedLinkParams[0].use_case.type).toBe('account_onboarding');
+
+        const pendingStatus = await stripeService.syncConnectAccountStatus('user-v2');
+        expect(pendingStatus).toEqual({
+            connected: true,
+            accountId: 'acct_v2_1',
+            payoutsEnabled: false,
+            detailsSubmitted: false
+        });
+
+        retrieveResponse = {
+            id: 'acct_v2_1',
+            object: 'v2.core.account',
+            configuration: {
+                recipient: {
+                    capabilities: {
+                        stripe_balance: {
+                            stripe_transfers: { status: 'active', status_details: [] },
+                            payouts: { status: 'active', status_details: [] }
+                        }
+                    }
+                }
+            },
+            requirements: {
+                summary: {},
+                entries: []
+            }
+        };
+
+        const activeStatus = await stripeService.syncConnectAccountStatus('user-v2');
+        expect(activeStatus).toEqual({
+            connected: true,
+            accountId: 'acct_v2_1',
+            payoutsEnabled: true,
+            detailsSubmitted: true
+        });
+
+        const dash = await stripeService.createConnectDashboardLink('user-v2');
+        expect(dash.url).toBe('https://connect.stripe.com/mock/account_dashboard');
+        expect(capturedLinkParams[1].use_case.type).toBe('account_dashboard');
+    });
 });
