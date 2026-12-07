@@ -216,6 +216,54 @@ class SocketService {
             toastStore.success(data.message);
         });
 
+        // Wallet / Stripe real-time events
+        this.socket.on('wallet:updated', (data: any) => {
+            console.log('📡 Wallet updated:', data);
+            const userStore = useUserStore();
+            const notificationStore = useNotificationStore();
+            const toastStore = useToastStore();
+
+            void userStore.fetchProfile();
+            window.dispatchEvent(new CustomEvent('wallet:updated', { detail: data }));
+
+            const amt = data?.amount != null ? `${Number(data.amount).toFixed(2)} ${data?.currency || 'CHF'}` : '';
+            if (data?.type === 'deposit') {
+                toastStore.success(`Dépôt confirmé : +${amt}`);
+                notificationStore.addNotification({
+                    title: 'Portefeuille crédité',
+                    message: `Votre dépôt de ${amt} a été confirmé par Stripe.`,
+                    type: 'success',
+                    actionUrl: '/wallet'
+                });
+            } else if (data?.type === 'withdrawal') {
+                toastStore.success(`Retrait envoyé : ${amt}`);
+                notificationStore.addNotification({
+                    title: 'Retrait Stripe Connect',
+                    message: `Un transfert de ${amt} a été envoyé vers votre compte Stripe.`,
+                    type: 'success',
+                    actionUrl: '/wallet'
+                });
+            } else if (data?.type === 'refund') {
+                toastStore.info(`Remboursement traité : -${amt}`);
+            } else if (data?.type === 'dispute') {
+                toastStore.addToast({ message: 'Portefeuille gelé suite à un litige Stripe.', type: 'warning' });
+                notificationStore.addNotification({
+                    title: 'Litige Stripe ouvert',
+                    message: 'Votre portefeuille est temporairement gelé pendant la vérification du litige.',
+                    type: 'warning',
+                    actionUrl: '/wallet'
+                });
+            } else if (data?.type === 'dispute_closed') {
+                if (data?.disputeStatus === 'won' && !data?.walletFrozen) {
+                    toastStore.success('Litige clos en votre faveur : portefeuille débloqué.');
+                } else {
+                    toastStore.info(`Litige Stripe clôturé (${data?.disputeStatus || 'terminé'}).`);
+                }
+            } else if (data?.type === 'connect_updated' && data?.payoutsEnabled) {
+                toastStore.success('Compte Stripe Connect activé pour les retraits.');
+            }
+        });
+
         console.log('📡 WebSocket event listeners registered');
     }
 

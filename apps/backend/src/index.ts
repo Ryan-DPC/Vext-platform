@@ -14,6 +14,7 @@ import { stickArenaRoutes } from './features/stick-arena/stick-arena.routes';
 import { chatRoutes } from './features/chat/chat.routes';
 import { itemsRoutes } from './features/items/items.routes';
 import { financeRoutes } from './features/finance/finance.routes';
+import { stripeWebhookRoutes } from './features/finance/stripe-webhook.routes';
 import { lobbyRoutes } from './features/lobby/lobby.routes';
 import { gameCategoriesRoutes } from './features/game-categories/game-categories.routes';
 import { gameOwnershipRoutes } from './features/game-ownership/game-ownership.routes';
@@ -114,6 +115,7 @@ app
     .use(stickArenaRoutes)
     .use(chatRoutes)
     .use(itemsRoutes)
+    .use(stripeWebhookRoutes)
     .use(financeRoutes)
     .use(lobbyRoutes)
     .use(gameCategoriesRoutes)

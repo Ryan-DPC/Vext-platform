@@ -47,4 +47,29 @@ describe('finance routes', () => {
         expect((await post('withdraw', { amount: 5, currency: 'chf.__proto__' }, user)).status).toBe(400);
         expect((await post('withdraw', { amount: 5, currency: 'DOGE' }, user)).status).toBe(400);
     });
+
+    test('routes Stripe Checkout exigent auth et valident le montant', async () => {
+        delete process.env.STRIPE_SECRET_KEY;
+        expect((await post('stripe/checkout', { amount: 10, currency: 'CHF' })).status).toBe(401);
+        expect((await post('stripe/checkout', { amount: -10, currency: 'CHF' }, user)).status).toBe(400);
+        expect((await post('stripe/checkout', { amount: 10, currency: 'CHF' }, user)).status).toBe(503);
+
+        const cfgUnauth = await app.handle(new Request('http://localhost/api/finance/stripe/config'));
+        expect(cfgUnauth.status).toBe(401);
+
+        const cfgRes = await app.handle(
+            new Request('http://localhost/api/finance/stripe/config', {
+                headers: { Authorization: `Bearer ${user}` }
+            })
+        );
+        expect(cfgRes.status).toBe(200);
+        const cfg = (await cfgRes.json()) as { currencies?: string[] };
+        expect(cfg.currencies).toContain('CHF');
+    });
+
+    test('retrait utilisateur bloqué à 503 tant que Stripe Connect n’est pas configuré', async () => {
+        delete process.env.STRIPE_SECRET_KEY;
+        const res = await post('withdraw', { amount: 20, currency: 'CHF' }, user);
+        expect(res.status).toBe(503);
+    });
 });

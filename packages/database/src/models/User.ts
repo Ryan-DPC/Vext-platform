@@ -64,6 +64,11 @@ export interface IUser extends Document {
     bio: string;
     social_links: ISocialLinks;
     notification_preferences: INotificationPreferences;
+    stripe_customer_id?: string | null;
+    stripe_account_id?: string | null;
+    stripe_payouts_enabled?: boolean;
+    stripe_onboarding_complete?: boolean;
+    wallet_frozen?: boolean;
     created_at: Date;
     updated_at: Date;
 }
@@ -123,7 +128,12 @@ const userSchema = new Schema<IUser>(
             email_updates: { type: Boolean, default: true },
             push_notifications: { type: Boolean, default: true },
             marketing_emails: { type: Boolean, default: false }
-        }
+        },
+        stripe_customer_id: { type: String, default: null, index: true, sparse: true },
+        stripe_account_id: { type: String, default: null, index: true, sparse: true },
+        stripe_payouts_enabled: { type: Boolean, default: false },
+        stripe_onboarding_complete: { type: Boolean, default: false },
+        wallet_frozen: { type: Boolean, default: false }
     },
     { timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' } }
 );
@@ -178,6 +188,12 @@ export class Users {
         return { ...doc, id: (doc as any)._id.toString() };
     }
 
+    static async getUserByStripeAccountId(accountId: string): Promise<any | null> {
+        const doc = await UserModel.findOne({ stripe_account_id: accountId }).lean();
+        if (!doc) return null;
+        return { ...doc, id: (doc as any)._id.toString() };
+    }
+
     static async updateUser(userId: string, updateData: any): Promise<boolean> {
         const res = await UserModel.updateOne({ _id: userId }, { $set: updateData });
         return res.modifiedCount > 0;
@@ -211,7 +227,9 @@ export class Users {
             tokens: 1, elo: 1, profile_pic: 1, profile_picture: 1,
             currency: 1, balances: 1, isAdmin: 1, created_at: 1,
             xp: 1, level: 1, status_message: 1, favorite_games: 1,
-            bio: 1, social_links: 1, notification_preferences: 1
+            bio: 1, social_links: 1, notification_preferences: 1,
+            stripe_account_id: 1, stripe_payouts_enabled: 1,
+            stripe_onboarding_complete: 1, wallet_frozen: 1
         }).populate('favorite_games', 'name image_url').lean();
         if (!doc) return null;
         const user: any = { id: (doc as any)._id.toString(), ...doc };

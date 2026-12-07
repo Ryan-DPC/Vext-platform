@@ -3,6 +3,7 @@ import { Elysia, t } from 'elysia';
 import { jwt } from '@elysiajs/jwt';
 import { JWT_SECRET } from '../../config/jwt';
 import { financeService } from './finance.service';
+import { stripeService, isStripeConfigured, SUPPORTED_CURRENCIES } from './stripe.service';
 
 const CURRENCIES = ['CHF', 'EUR', 'USD', 'GBP'];
 const MAX_AMOUNT = 100_000;
@@ -26,7 +27,7 @@ export const financeRoutes = new Elysia({ prefix: '/api/finance' })
         name: 'jwt',
         secret: JWT_SECRET
     }))
-    .derive(async ({ headers, jwt, set }) => {
+    .derive(async ({ headers, jwt }) => {
         const auth = headers['authorization'];
         if (!auth || !auth.startsWith('Bearer ')) {
             return { user: null };
@@ -45,12 +46,61 @@ export const financeRoutes = new Elysia({ prefix: '/api/finance' })
         const { page = '1', limit = '20' } = query as any;
         return await financeService.getTransactionHistory((user as any).id, parseInt(page), parseInt(limit));
     })
+    .get('/stripe/config', () => ({
+        configured: isStripeConfigured(),
+        currencies: SUPPORTED_CURRENCIES
+    }))
+    .post('/stripe/checkout', async ({ body, user, set }) => {
+        const parsed = parseMoney(body);
+        if ('error' in parsed) {
+            set.status = 400;
+            return { message: parsed.error };
+        }
+        try {
+            return await stripeService.createCheckoutSession((user as any).id, parsed.amount, parsed.currency);
+        } catch (err: any) {
+            set.status = typeof err?.status === 'number' ? err.status : 400;
+            return { message: err?.message || 'Erreur Stripe Checkout' };
+        }
+    })
+    .get('/stripe/session/:id', async ({ params, user, set }) => {
+        try {
+            return await stripeService.getCheckoutSessionStatus(params.id, (user as any).id);
+        } catch (err: any) {
+            set.status = typeof err?.status === 'number' ? err.status : 400;
+            return { message: err?.message || 'Erreur vérification session Stripe' };
+        }
+    })
+    .post('/stripe/connect/onboard', async ({ body, user, set }) => {
+        try {
+            const country = String((body as any)?.country || 'CH');
+            return await stripeService.createConnectOnboardingLink((user as any).id, country);
+        } catch (err: any) {
+            set.status = typeof err?.status === 'number' ? err.status : 400;
+            return { message: err?.message || 'Erreur onboarding Stripe Connect' };
+        }
+    })
+    .get('/stripe/connect/status', async ({ user, set }) => {
+        try {
+            return await stripeService.syncConnectAccountStatus((user as any).id);
+        } catch (err: any) {
+            set.status = typeof err?.status === 'number' ? err.status : 400;
+            return { message: err?.message || 'Erreur statut Stripe Connect' };
+        }
+    })
+    .post('/stripe/connect/dashboard', async ({ user, set }) => {
+        try {
+            return await stripeService.createConnectDashboardLink((user as any).id);
+        } catch (err: any) {
+            set.status = typeof err?.status === 'number' ? err.status : 400;
+            return { message: err?.message || 'Erreur lien dashboard Stripe' };
+        }
+    })
     .post('/deposit', async ({ body, user, set }) => {
-        // Aucune passerelle de paiement n'est branchée : un dépôt crée de l'argent sans contrepartie.
-        // Réservé aux admins (tests) tant qu'un vrai paiement n'est pas intégré ; ALLOW_FREE_DEPOSITS=true pour lever la limite.
+        // Dépôt direct réservé aux admins (tests) ou ALLOW_FREE_DEPOSITS=true ; les utilisateurs passent par /stripe/checkout.
         if (!(user as any).isAdmin && process.env.ALLOW_FREE_DEPOSITS !== 'true') {
             set.status = 403;
-            return { message: 'Les dépôts ne sont pas encore disponibles.' };
+            return { message: 'Les dépôts directs ne sont pas disponibles. Utilisez Stripe Checkout.' };
         }
         const parsed = parseMoney(body);
         if ('error' in parsed) {
@@ -71,9 +121,16 @@ export const financeRoutes = new Elysia({ prefix: '/api/finance' })
             return { message: parsed.error };
         }
         try {
-            return await financeService.withdraw((user as any).id, parsed.amount, parsed.currency, parsed.method);
+            if (isStripeConfigured()) {
+                return await stripeService.createConnectWithdrawal((user as any).id, parsed.amount, parsed.currency);
+            }
+            if ((user as any).isAdmin || process.env.ALLOW_FREE_DEPOSITS === 'true') {
+                return await financeService.withdraw((user as any).id, parsed.amount, parsed.currency, parsed.method);
+            }
+            set.status = 503;
+            return { message: 'Les retraits Stripe Connect ne sont pas encore configurés.' };
         } catch (err: any) {
-            set.status = 400;
-            return { message: err.message };
+            set.status = typeof err?.status === 'number' ? err.status : 400;
+            return { message: err?.message || 'Erreur lors du retrait' };
         }
     });
