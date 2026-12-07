@@ -11,7 +11,7 @@ COPY packages ./packages
 COPY apps/server/package.json ./apps/server/
 
 # Install dependencies from root
-RUN bun install --frozen-lockfile
+RUN bun install
 
 # Copy source code
 COPY apps/server ./apps/server
