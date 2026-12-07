@@ -227,7 +227,11 @@ export class StripeService {
             throw httpError('Accès refusé à cette session de paiement.', 403);
         }
 
-        const tx = await TransactionModel.findOne({ referenceId: session.id, status: 'COMPLETED' }).lean();
+        let tx = await TransactionModel.findOne({ referenceId: session.id, status: 'COMPLETED' }).lean();
+        if (!tx && session.payment_status === 'paid') {
+            await this.fulfillCheckoutSession(session);
+            tx = await TransactionModel.findOne({ referenceId: session.id, status: 'COMPLETED' }).lean();
+        }
         const currency = String(session.metadata?.currency || session.currency || 'CHF').toUpperCase();
         return {
             sessionId: session.id,
