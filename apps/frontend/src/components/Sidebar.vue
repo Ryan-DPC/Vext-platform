@@ -1,16 +1,16 @@
 <script setup lang="ts">
 import { RouterLink, useRoute } from 'vue-router'
-import { computed, ref } from 'vue'
+import { ref } from 'vue'
 import { useFriendsStore } from '../stores/friendsStore'
 import DownloadBar from './DownloadBar.vue'
 
 const route = useRoute()
 const friendsStore = useFriendsStore()
 
-const isActive = (path: string) => computed(() => route.path === path || route.path.startsWith(path + '/'))
+const isActive = (path: string) => route.path === path || route.path.startsWith(path + '/')
 
 const navItems = [
-  { name: 'Accueil', path: '/', icon: 'fas fa-home' },
+  { name: 'Accueil', path: '/home', icon: 'fas fa-home' },
   { name: 'Bibliothèque', path: '/library', icon: 'fas fa-gamepad' },
   { name: 'Boutique', path: '/store', icon: 'fas fa-shopping-bag' },
   { name: 'Marketplace', path: '/marketplace', icon: 'fas fa-exchange-alt' },
@@ -37,7 +37,7 @@ const isExpanded = ref(false)
           :to="item.path" 
           class="icon-item"
           :class="{ 
-            active: isActive(item.path).value,
+            active: isActive(item.path),
             hovered: hoveredIndex === index
           }"
           @mouseenter="hoveredIndex = index"
@@ -45,13 +45,13 @@ const isExpanded = ref(false)
           <div class="icon">
               <i :class="item.icon"></i>
               <span
-                v-if="item.path === '/social' && friendsStore.friendRequests.length > 0"
+                v-if="!isExpanded && item.path === '/social' && friendsStore.friendRequests.length > 0"
                 class="nav-badge-dot"
               >
                 {{ friendsStore.friendRequests.length }}
               </span>
           </div>
-          <div class="active-indicator" v-if="isActive(item.path).value"></div>
+          <div class="active-indicator" v-if="isActive(item.path)"></div>
         </RouterLink>
       </div>
 
@@ -63,7 +63,7 @@ const isExpanded = ref(false)
           :to="item.path" 
           class="label-item"
           :class="{ 
-            active: isActive(item.path).value,
+            active: isActive(item.path),
             hovered: hoveredIndex === index
           }"
           @mouseenter="hoveredIndex = index"

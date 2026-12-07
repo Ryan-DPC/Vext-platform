@@ -21,6 +21,10 @@
     /* Neon Pink */
     --accent-secondary: #7afcff;
     /* Neon Cyan */
+    --accent-color: var(--accent-primary);
+    --accent-hover: #ff5c9e;
+    --accent-glow: rgba(255, 126, 179, 0.4);
+    --border-color: var(--glass-border);
 
     --text-primary: #ffffff;
     --text-secondary: #b0b9c3;
@@ -29,9 +33,11 @@
     --success: #00e676;
     --warning: #ffea00;
     --error: #ff1744;
+    color-scheme: dark;
 }
 
 /* Light Mode Overrides */
+:root.light-mode,
 .light-mode {
     --bg-primary: #f5f6fa;
     --bg-secondary: #ffffff;
@@ -39,20 +45,109 @@
 
     --glass-bg: rgba(255, 255, 255, 0.8);
     --glass-border: rgba(0, 0, 0, 0.1);
+    --border-color: rgba(0, 0, 0, 0.1);
 
     --text-primary: #2d3436;
     --text-secondary: #636e72;
     --text-muted: #b2bec3;
 
     --accent-primary: #ff5c9e;
-    /* Slightly darker pink for contrast */
+    --accent-color: #ff5c9e;
+    --accent-hover: #e04687;
+    --accent-glow: rgba(255, 92, 158, 0.25);
+    color-scheme: light;
+}
+
+/* Themes */
+:root.theme-cyberpunk {
+    --bg-primary: #050505;
+    --bg-secondary: rgba(10, 20, 30, 0.85);
+    --bg-tertiary: rgba(0, 243, 255, 0.12);
+    --glass-bg: rgba(10, 20, 30, 0.85);
+    --glass-border: rgba(0, 243, 255, 0.35);
+    --border-color: #00f3ff;
+    --text-primary: #00f3ff;
+    --text-secondary: #00ff9f;
+    --accent-primary: #f700ff;
+    --accent-secondary: #00f3ff;
+    --accent-color: #f700ff;
+    --accent-hover: #d200d9;
+    --accent-glow: rgba(247, 0, 255, 0.6);
+}
+
+:root.theme-retro {
+    --bg-primary: #2b213a;
+    --bg-secondary: rgba(45, 30, 60, 0.9);
+    --bg-tertiary: rgba(255, 42, 109, 0.18);
+    --glass-bg: rgba(45, 30, 60, 0.85);
+    --glass-border: rgba(5, 217, 232, 0.35);
+    --border-color: #05d9e8;
+    --text-primary: #ffd319;
+    --text-secondary: #ff901f;
+    --accent-primary: #ff2a6d;
+    --accent-secondary: #05d9e8;
+    --accent-color: #ff2a6d;
+    --accent-hover: #d3003f;
+    --accent-glow: rgba(255, 42, 109, 0.5);
+}
+
+:root.theme-minimal {
+    --bg-primary: #ffffff;
+    --bg-secondary: #f8f8f8;
+    --bg-tertiary: #ececec;
+    --glass-bg: rgba(248, 248, 248, 0.9);
+    --glass-border: #e5e5e5;
+    --border-color: #e5e5e5;
+    --text-primary: #000000;
+    --text-secondary: #666666;
+    --accent-primary: #111111;
+    --accent-secondary: #555555;
+    --accent-color: #000000;
+    --accent-hover: #333333;
+    --accent-glow: rgba(0, 0, 0, 0.15);
+    color-scheme: light;
+}
+
+:root.theme-minimal.dark-mode {
+    --bg-primary: #000000;
+    --bg-secondary: #111111;
+    --bg-tertiary: #1f1f1f;
+    --glass-bg: rgba(17, 17, 17, 0.9);
+    --glass-border: #333333;
+    --border-color: #333333;
+    --text-primary: #ffffff;
+    --text-secondary: #888888;
+    --accent-primary: #ffffff;
+    --accent-secondary: #aaaaaa;
+    --accent-color: #ffffff;
+    --accent-hover: #cccccc;
+    --accent-glow: rgba(255, 255, 255, 0.25);
+    color-scheme: dark;
+}
+
+/* Global ChatPop transitions */
+.chat-pop-enter-active,
+.chat-pop-leave-active {
+    transition: all 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.chat-pop-enter-from,
+.chat-pop-leave-to {
+    opacity: 0;
+    transform: translateY(20px) scale(0.95);
+}
+
+.chat-pop-enter-to,
+.chat-pop-leave-from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
 }
 
 body {
     background-color: var(--bg-primary);
     color: var(--text-primary);
     margin: 0;
-    font-family: 'Inter', sans-serif;
+    font-family: 'Inter', system-ui, Avenir, Helvetica, Arial, sans-serif;
     overflow: hidden;
     /* Prevent body scroll, let app handle it */
 }
@@ -71,6 +166,11 @@ span,
 .text-secondary,
 .secondary-text {
     color: #b0b9c3;
+}
+
+button span,
+a span {
+    color: inherit;
 }
 
 body.library-page {

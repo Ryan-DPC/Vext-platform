@@ -4,6 +4,7 @@ import axios from 'axios'
 import tauriAPI from '../tauri-adapter'
 import { useGameStore } from './gameStore'
 import { useAlertStore } from './alertStore'
+import { OneSignalService } from '../services/OneSignal'
 import { driveOf, getDefaultLibrary } from '../utils/vextLibraries'
 import { checkVextUpdate, vextUpdates } from '../utils/vextGameUpdates'
 
@@ -59,7 +60,7 @@ export const useDownloadStore = defineStore('download', () => {
   const isPaused = ref(false)
   const activeCardVisible = ref(false)
   let listenersReady = false
-  let cancelledId: string | null = null
+  const cancelledIds = new Set<string>()
 
   const saveHistory = () => {
     try {
@@ -110,7 +111,7 @@ export const useDownloadStore = defineStore('download', () => {
   const cancelActive = () => {
     if (!active.value) return
     const cur = active.value
-    cancelledId = cur.id
+    cancelledIds.add(cur.id)
     if (cur.platform === 'vext') {
       void tauriAPI.cancelInstall()
     } else if (cur.platform === 'steam' && cur.appId) {
@@ -146,7 +147,9 @@ export const useDownloadStore = defineStore('download', () => {
       active.value.total = data.total || ''
       active.value.eta = data.eta || ''
       active.value.type = data.type === 'extract' ? 'extract' : 'download'
-      active.value.statusText = active.value.type === 'extract' ? 'Extraction…' : (active.value.speed || 'Téléchargement…')
+      if (!isPaused.value) {
+        active.value.statusText = active.value.type === 'extract' ? 'Extraction…' : (active.value.speed || 'Téléchargement…')
+      }
     })
 
     tauriAPI.onInstallComplete(async (data: any) => {
@@ -164,7 +167,7 @@ export const useDownloadStore = defineStore('download', () => {
           status: 'installed',
           path: data.path
         })
-        new Notification('VEXT', { body: `✅ ${gname} installé avec succès !` })
+        void OneSignalService.sendDesktopNotification('VEXT', `✅ ${gname} installé avec succès !`, { force: true })
         await gameStore.fetchMyGames()
       } catch (error) {
         console.error('Failed to sync installation status:', error)
@@ -202,9 +205,9 @@ export const useDownloadStore = defineStore('download', () => {
 
     let missing = 0
     for (let i = 0; i < 3600; i++) {
-      if (cancelledId === task.id) return
+      if (cancelledIds.has(task.id)) return
       await new Promise((r) => setTimeout(r, 2000))
-      if (cancelledId === task.id) return
+      if (cancelledIds.has(task.id)) return
       const p = await tauriAPI.steamInstallProgress(String(task.appId))
       if (p.state === 'installed') break
       // Steam a mis le téléchargement en pause sur une erreur (disque plein…) : on l'affiche au lieu de rester à 0 %
@@ -219,13 +222,13 @@ export const useDownloadStore = defineStore('download', () => {
       task.total = p.total ? fmtMb(p.total) : ''
     }
     await gameStore.scanSteamGames(true)
-    new Notification('VEXT', { body: `✅ ${task.name} installé` })
+    void OneSignalService.sendDesktopNotification('VEXT', `✅ ${task.name} installé`, { force: true })
   }
 
   const processNext = async () => {
     if (isPaused.value || active.value || queue.value.length === 0) return
     const next = queue.value.shift()!
-    cancelledId = null
+    cancelledIds.delete(next.id)
     active.value = next
     const alertStore = useAlertStore()
 
@@ -235,7 +238,7 @@ export const useDownloadStore = defineStore('download', () => {
       } else {
         await runVextTask(next)
       }
-      if (cancelledId !== next.id) {
+      if (!cancelledIds.has(next.id)) {
         pushHistory({
           id: next.id,
           name: next.name,
@@ -246,7 +249,7 @@ export const useDownloadStore = defineStore('download', () => {
       }
     } catch (error: any) {
       const msg = typeof error === 'string' ? error : (error?.message || "Erreur lors de l'installation")
-      if (cancelledId !== next.id) {
+      if (!cancelledIds.has(next.id)) {
         pushHistory({
           id: next.id,
           name: next.name,
@@ -262,6 +265,7 @@ export const useDownloadStore = defineStore('download', () => {
         })
       }
     } finally {
+      cancelledIds.delete(next.id)
       if (active.value?.id === next.id) {
         active.value = null
         activeCardVisible.value = false

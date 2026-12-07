@@ -173,4 +173,15 @@ router.beforeEach(async (to, _from, next) => {
     }
 })
 
+router.onError((err, to) => {
+    const msg = String(err?.message || err || '')
+    if (/Failed to fetch dynamically imported module|Importing a module script failed/i.test(msg)) {
+        const key = 'vext_chunk_reload'
+        if (!sessionStorage.getItem(key)) {
+            sessionStorage.setItem(key, to?.fullPath || '1')
+            window.location.reload()
+        }
+    }
+})
+
 export default router

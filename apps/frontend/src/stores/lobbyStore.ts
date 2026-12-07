@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import axios from 'axios'
+import { useUserStore } from './userStore'
 
 export interface LobbyPlayer {
     userId: string
@@ -29,8 +30,10 @@ export const useLobbyStore = defineStore('lobby', {
         isInLobby: (state) => state.currentLobby !== null,
         isHost: (state) => {
             if (!state.currentLobby) return false
-            // Compare with current user ID from userStore
-            return state.currentLobby.hostId === state.currentLobby.players[0]?.userId
+            const userStore = useUserStore()
+            const currentUserId = userStore.user?.id || userStore.user?._id
+            if (!currentUserId) return false
+            return String(state.currentLobby.hostId) === String(currentUserId)
         }
     },
 

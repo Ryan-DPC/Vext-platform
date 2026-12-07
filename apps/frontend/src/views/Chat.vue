@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import { ref, onMounted, nextTick, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, nextTick, onUnmounted } from 'vue'
 import { useRoute, RouterLink } from 'vue-router'
 import axios from 'axios'
 import { socketService } from '../services/socket'
 
 const route = useRoute()
-const friendId = route.params.friendId as string
-
+const friendId = computed(() => route.params.friendId as string)
 const user = ref<any>(null)
 const messages = ref<any[]>([])
 const newMessage = ref('')
@@ -20,7 +19,7 @@ const emitTypingTimeout = ref<any>(null)
 // Handle incoming messages from WebSocket
 const handleNewMessage = (event: CustomEvent) => {
   const data = event.detail
-  if (data.from_user_id === friendId) {
+  if (data.from_user_id === friendId.value) {
     messages.value.push(data)
     isTyping.value = false // Stop typing indicator when message received
     nextTick(() => scrollToBottom())
@@ -29,7 +28,7 @@ const handleNewMessage = (event: CustomEvent) => {
 
 const handleRemoteTyping = (event: CustomEvent) => {
   const data = event.detail
-  if (data.fromUserId === friendId) {
+  if (data.fromUserId === friendId.value) {
     isTyping.value = true
     // Auto-hide after 3 seconds if no stop-typing received
     if (typingTimeout.value) clearTimeout(typingTimeout.value)
@@ -41,26 +40,40 @@ const handleRemoteTyping = (event: CustomEvent) => {
 
 const handleRemoteStopTyping = (event: CustomEvent) => {
   const data = event.detail
-  if (data.fromUserId === friendId) {
+  if (data.fromUserId === friendId.value) {
     isTyping.value = false
     if (typingTimeout.value) clearTimeout(typingTimeout.value)
   }
 }
 
 const onInput = () => {
+  if (!friendId.value) return
   if (emitTypingTimeout.value) clearTimeout(emitTypingTimeout.value)
   
-  socketService.sendTyping(friendId)
+  socketService.sendTyping(friendId.value)
   
   emitTypingTimeout.value = setTimeout(() => {
-    socketService.sendStopTyping(friendId)
+    if (friendId.value) socketService.sendStopTyping(friendId.value)
   }, 2000)
 }
 
-onMounted(async () => {
+const loadConversation = async () => {
+  if (!friendId.value) return
+  loading.value = true
+  isTyping.value = false
+  messages.value = []
+  user.value = null
+  if (typingTimeout.value) {
+    clearTimeout(typingTimeout.value)
+    typingTimeout.value = null
+  }
   await loadFriend()
   await loadMessages()
   scrollToBottom()
+}
+
+onMounted(async () => {
+  await loadConversation()
   
   // Listen for real-time messages
   window.addEventListener('chat:new-message', handleNewMessage as EventListener)
@@ -68,16 +81,30 @@ onMounted(async () => {
   window.addEventListener('chat:stop-typing', handleRemoteStopTyping as EventListener)
 })
 
+watch(friendId, (newId, oldId) => {
+  if (newId && newId !== oldId) {
+    void loadConversation()
+  }
+})
+
 onUnmounted(() => {
-  // Cleanup event listener
+  // Cleanup event listeners and pending timeouts
   window.removeEventListener('chat:new-message', handleNewMessage as EventListener)
   window.removeEventListener('chat:typing', handleRemoteTyping as EventListener)
   window.removeEventListener('chat:stop-typing', handleRemoteStopTyping as EventListener)
+  if (typingTimeout.value) {
+    clearTimeout(typingTimeout.value)
+    typingTimeout.value = null
+  }
+  if (emitTypingTimeout.value) {
+    clearTimeout(emitTypingTimeout.value)
+    emitTypingTimeout.value = null
+  }
 })
 
 const loadFriend = async () => {
   try {
-    const response = await axios.get(`/users/${friendId}`)
+    const response = await axios.get(`/users/${friendId.value}`)
     user.value = response.data.user
   } catch (error) {
     console.error('Failed to load friend:', error)
@@ -86,7 +113,7 @@ const loadFriend = async () => {
 
 const loadMessages = async () => {
   try {
-    const response = await axios.get(`/chat/conversation/${friendId}`)
+    const response = await axios.get(`/chat/conversation/${friendId.value}`)
     messages.value = response.data.messages || []
   } catch (error) {
     console.error('Failed to load messages:', error)
@@ -96,7 +123,7 @@ const loadMessages = async () => {
 }
 
 const sendMessage = async () => {
-  if (!newMessage.value.trim()) return
+  if (!newMessage.value.trim() || !friendId.value) return
 
   const messageContent = newMessage.value.trim()
   newMessage.value = ''
@@ -113,12 +140,12 @@ const sendMessage = async () => {
   scrollToBottom()
 
   // Send via WebSocket for real-time delivery
-  socketService.sendChatMessage(friendId, messageContent)
+  socketService.sendChatMessage(friendId.value, messageContent)
 
   // Also save to database via HTTP
   try {
     await axios.post(`/chat/send`, {
-      toUserId: friendId,
+      toUserId: friendId.value,
       content: messageContent
     })
   } catch (error) {

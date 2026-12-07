@@ -27,6 +27,7 @@ const getSocketUrl = () => {
 
 class SocketService {
     private socket: NativeSocketService | null = null;
+    private listenersRegistered = false;
     public isConnected = false;
 
     connect(token: string) {
@@ -47,6 +48,11 @@ class SocketService {
 
         // NativeSocketService handles auth via connect(token) which appends query param
         this.socket.connect(token);
+
+        if (this.listenersRegistered) {
+            return;
+        }
+        this.listenersRegistered = true;
 
         // Connection established
         this.socket.on('connect', () => {
@@ -170,20 +176,23 @@ class SocketService {
             const toastStore = useToastStore();
 
             // Update balance
-            if (data.newBalance !== undefined) {
+            if (data?.newBalance !== undefined) {
                 userStore.updateBalance('CHF', data.newBalance);
             }
+
+            const gameName = data?.game?.game_name || data?.gameName || 'votre jeu';
+            const pricePart = data?.game?.purchase_price != null ? ` pour ${data.game.purchase_price} CHF` : '';
 
             // Add notification
             notificationStore.addNotification({
                 title: 'Achat confirmé',
-                message: `Vous avez acheté ${data.game.game_name} pour ${data.game.purchase_price} CHF.`,
+                message: `Vous avez acheté ${gameName}${pricePart}.`,
                 type: 'success',
                 actionUrl: '/library'
             });
 
             // Show toast
-            toastStore.success(`Achat réussi : ${data.game.game_name}`);
+            toastStore.success(`Achat réussi : ${gameName}`);
         });
 
         this.socket.on('transaction:seller_notification', (data: any) => {
@@ -211,6 +220,7 @@ class SocketService {
     }
 
     disconnect() {
+        this.isConnected = false;
         if (this.socket) {
             this.socket.disconnect();
             // Keep the instance but mark as disconnected/cleanup if needed
@@ -233,15 +243,13 @@ class SocketService {
         }
     }
 
-    off(event: string) {
+    off(event: string, callback?: (data: any) => void) {
         if (this.socket) {
-            // Remove listener not fully implemented in NativeSocketService using EventEmitter
-            // But EventEmitter has .off (alias for removeListener)
-            this.socket.off(event, () => { }); // removeAllListeners(event) might be better if no callback passed
-            // NativeSocketService extends EventEmitter, so it has off or removeListener.
-            // But we need the reference to the callback to remove specific one.
-            // For now, simple wrapper.
-            this.socket.removeAllListeners(event);
+            if (callback) {
+                this.socket.off(event, callback);
+            } else {
+                this.socket.removeAllListeners(event);
+            }
         }
     }
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, watch, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useUserStore } from '../stores/userStore'
 import { useGameStore } from '../stores/gameStore'
@@ -117,7 +117,20 @@ onMounted(async () => {
   }
 })
 
-// Watcher removed to defer language change
+watch(activeTab, () => {
+  statusMessage.value = ''
+  statusType.value = ''
+})
+
+watch(() => form.language, (lang) => {
+  if (['English', 'French', 'Spanish'].includes(lang)) {
+    locale.value = lang
+  }
+})
+
+onUnmounted(() => {
+  clearSteamPollTimer()
+})
 
 const saveChanges = async () => {
   statusMessage.value = ''
@@ -230,9 +243,17 @@ const addNewPlugin = () => {
 }
 
 const isLinkingSteam = ref(false)
+let steamPollTimer: ReturnType<typeof setInterval> | null = null
+const clearSteamPollTimer = () => {
+    if (steamPollTimer) {
+        clearInterval(steamPollTimer)
+        steamPollTimer = null
+    }
+}
 const linkSteamAccount = async () => {
     isLinkingSteam.value = true
     statusMessage.value = ''
+    clearSteamPollTimer()
     try {
         const res = await axios.post('/steam/link/start')
         if (res.data?.authUrl) {
@@ -240,16 +261,16 @@ const linkSteamAccount = async () => {
             statusMessage.value = 'Page Steam ouverte dans votre navigateur. Connectez-vous pour finaliser la liaison.'
             statusType.value = 'info'
             const started = Date.now()
-            const poll = setInterval(async () => {
+            steamPollTimer = setInterval(async () => {
                 if (Date.now() - started > 120000) {
-                    clearInterval(poll)
+                    clearSteamPollTimer()
                     isLinkingSteam.value = false
                     return
                 }
                 try {
                     await userStore.fetchProfile()
                     if (userStore.user?.steam_id) {
-                        clearInterval(poll)
+                        clearSteamPollTimer()
                         isLinkingSteam.value = false
                         statusMessage.value = `Compte Steam ${userStore.user.steam_username || userStore.user.steam_id} lié avec succès !`
                         statusType.value = 'success'
@@ -260,6 +281,7 @@ const linkSteamAccount = async () => {
             }, 3000)
         }
     } catch (error: any) {
+        clearSteamPollTimer()
         isLinkingSteam.value = false
         statusMessage.value = error.response?.data?.message || 'Impossible de démarrer la connexion Steam.'
         statusType.value = 'error'
@@ -740,8 +762,6 @@ const unlinkEaAccount = async () => {
 </template>
 
 <style scoped>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
-
 .settings-page {
   display: flex;
   justify-content: center;

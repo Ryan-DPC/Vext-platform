@@ -21,6 +21,7 @@ import { useUpdaterStore } from '@/stores/updaterStore'
 import { useSteamPurchaseStore } from '@/stores/steamPurchaseStore'
 import { presenceTracker } from '@/services/presenceTracker'
 import { runLauncherAutotestIfRequested } from '@/services/launcherAutotest'
+import tauriAPI from '@/tauri-adapter'
 
 const router = useRouter()
 
@@ -34,6 +35,7 @@ const downloadStore = useDownloadStore()
 
 onMounted(async () => {
   if (window.__TAURI_INTERNALS__) {
+    void tauriAPI.setMinimizeToTray(localStorage.getItem('vextMinimizeToTray') === 'true')
     try {
       const win = getCurrentWindow()
       await win.show()
@@ -54,6 +56,9 @@ onMounted(async () => {
     if (auth) {
       friendsStore.fetchFriends()
       friendsStore.startPolling()
+    } else {
+      friendsStore.stopPolling()
+      steamPurchaseStore.stopPolling()
     }
   }, { immediate: true })
   // Verification silencieuse des mises a jour 3s apres l'ouverture

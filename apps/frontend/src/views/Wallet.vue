@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted, computed } from 'vue'
 import { useUserStore } from '../stores/userStore'
-import SakuraBackground from '@/components/SakuraBackground.vue'
 import axios from 'axios'
 
 const userStore = useUserStore()
@@ -27,7 +26,7 @@ const isError = ref(false)
 
 const fetchHistory = async () => {
   try {
-    const res = await axios.get('/api/finance/history')
+    const res = await axios.get('/finance/history')
     transactions.value = res.data.data
   } catch (error) {
     console.error('Failed to fetch history', error)
@@ -46,7 +45,7 @@ const handleTransaction = async () => {
   isError.value = false
 
   try {
-    const endpoint = activeTab.value === 'deposit' ? '/api/finance/deposit' : '/api/finance/withdraw'
+    const endpoint = activeTab.value === 'deposit' ? '/finance/deposit' : '/finance/withdraw'
     await axios.post(endpoint, {
       amount: parseFloat(amount.value),
       currency: currency.value
@@ -74,8 +73,6 @@ onMounted(() => {
 
 <template>
   <div class="wallet-page">
-    <SakuraBackground />
-    
     <div class="wallet-container">
       <h1 class="page-title">Portefeuille</h1>
       

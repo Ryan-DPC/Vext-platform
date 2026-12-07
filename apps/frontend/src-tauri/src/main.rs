@@ -74,6 +74,9 @@ fn get_autotest_dir() -> Option<String> {
 
 #[tauri::command]
 fn write_autotest_report(app: tauri::AppHandle, dir: String, content: String, exit_app: bool) -> Result<(), String> {
+    if get_autotest_dir().as_deref() != Some(dir.as_str()) {
+        return Err("Unauthorized autotest directory".to_string());
+    }
     let path = std::path::PathBuf::from(&dir);
     std::fs::create_dir_all(&path).map_err(|e| format!("create_dir_all: {}", e))?;
     std::fs::write(path.join("report.txt"), content.as_bytes()).map_err(|e| format!("write report: {}", e))?;
@@ -87,8 +90,11 @@ fn write_autotest_report(app: tauri::AppHandle, dir: String, content: String, ex
 fn is_steam_window_visible() -> bool {
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
         if let Ok(out) = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-Command", "(Get-Process steam -ErrorAction SilentlyContinue | Where-Object { .MainWindowTitle -ne '' }).Count"])
+            .args(["-NoProfile", "-Command", "(Get-Process steam -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -ne '' }).Count"])
+            .creation_flags(CREATE_NO_WINDOW)
             .output()
         {
             let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -99,7 +105,8 @@ fn is_steam_window_visible() -> bool {
 }
 
 fn main() {
-    // Ignore SSL certificate errors for local development and custom hosts
+    // Ignore SSL certificate errors only in debug builds
+    #[cfg(debug_assertions)]
     std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--ignore-certificate-errors");
 
     use tauri::menu::{Menu, MenuItem};

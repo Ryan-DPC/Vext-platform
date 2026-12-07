@@ -104,8 +104,16 @@ export class VersionCheckerJob {
     }
 
     compareVersions(version1: string, version2: string) {
-        const v1 = version1.split('.').map(Number);
-        const v2 = version2.split('.').map(Number);
+        const parse = (v: string) =>
+            String(v || '')
+                .trim()
+                .replace(/^v/i, '')
+                .split('-')[0]
+                .split('.')
+                .map((part) => parseInt(part, 10) || 0);
+
+        const v1 = parse(version1);
+        const v2 = parse(version2);
 
         for (let i = 0; i < Math.max(v1.length, v2.length); i++) {
             const n1 = v1[i] || 0;

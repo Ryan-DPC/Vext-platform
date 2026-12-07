@@ -1,10 +1,12 @@
-<script setup>
+<script setup lang="ts">
 import { ref } from 'vue'
+import { RouterLink } from 'vue-router'
 import axios from 'axios'
 import { useToastStore } from '@/stores/toastStore'
 
 const email = ref('')
 const isLoading = ref(false)
+const errorMessage = ref('')
 const toastStore = useToastStore()
 const emailSent = ref(false)
 
@@ -12,12 +14,15 @@ const handleSubmit = async () => {
     if (!email.value) return
 
     isLoading.value = true
+    errorMessage.value = ''
     try {
         await axios.post('/auth/forgot-password', { email: email.value })
         toastStore.success('Email de réinitialisation envoyé !')
         emailSent.value = true
-    } catch (error) {
-        toastStore.error(error.response?.data?.message || 'Une erreur est survenue.')
+    } catch (error: any) {
+        const msg = error.response?.data?.message || 'Une erreur est survenue.'
+        errorMessage.value = msg
+        toastStore.error(msg)
     } finally {
         isLoading.value = false
     }
@@ -32,6 +37,10 @@ const handleSubmit = async () => {
             <div v-if="!emailSent">
                 <p class="description">Entrez votre adresse email pour recevoir un lien de réinitialisation.</p>
                 
+                <div v-if="errorMessage" class="error-banner" role="alert">
+                    {{ errorMessage }}
+                </div>
+
                 <form @submit.prevent="handleSubmit" class="auth-form">
                     <div class="form-group">
                         <label for="email">Email</label>
@@ -132,9 +141,20 @@ label {
     background: rgba(255, 255, 255, 0.1);
 }
 
+.error-banner {
+    background: rgba(239, 68, 68, 0.14);
+    border: 1px solid rgba(239, 68, 68, 0.45);
+    color: #fca5a5;
+    border-radius: 8px;
+    padding: 10px 12px;
+    margin-bottom: 14px;
+    font-size: 0.9rem;
+    text-align: left;
+}
+
 .auth-btn {
-    background: linear-gradient(45deg, var(--accent-primary), var(--accent-secondary));
-    color: white;
+    background: linear-gradient(45deg, #ff7eb3, #ff5c9e);
+    color: #ffffff !important;
     text-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
     border: none;
     padding: 12px;

@@ -98,8 +98,8 @@ const getIcon = (type: string) => {
 
 .notification-popup {
   position: absolute;
-  top: 70px; /* Below header */
-  right: 80px; /* Aligned with bell icon roughly */
+  top: 112px; /* Below TitleBar + Header */
+  right: 32px;
   width: 350px;
   max-height: 500px;
   background: #1a1a1a;

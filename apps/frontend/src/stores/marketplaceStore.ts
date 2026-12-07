@@ -60,11 +60,20 @@ export const useMarketplaceStore = defineStore('marketplace', {
         },
         async buyUsedGame(ownershipToken: string, sellerId: string) {
             return new Promise((resolve, reject) => {
+                let timeoutId: ReturnType<typeof setTimeout> | null = null
+                const cleanup = () => {
+                    if (timeoutId) {
+                        clearTimeout(timeoutId)
+                        timeoutId = null
+                    }
+                    socketService.off('transaction:success', successHandler)
+                    socketService.off('transaction:error', errorHandler)
+                }
+
                 // Listen for success
                 const successHandler = (data: any) => {
-                    socketService.off('transaction:success')
-                    socketService.off('transaction:error')
-                    this.fetchUsedGames() // Refresh list
+                    cleanup()
+                    this.fetchUsedGames({}, true) // Refresh list
                     // Refresh user tokens/balance immediately
                     const userStore = useUserStore()
                     userStore.fetchProfile()
@@ -73,9 +82,8 @@ export const useMarketplaceStore = defineStore('marketplace', {
 
                 // Listen for error
                 const errorHandler = (data: any) => {
-                    socketService.off('transaction:success')
-                    socketService.off('transaction:error')
-                    reject(new Error(data.message || 'Transaction failed'))
+                    cleanup()
+                    reject(new Error(data?.message || 'Transaction failed'))
                 }
 
                 socketService.on('transaction:success', successHandler)
@@ -88,9 +96,8 @@ export const useMarketplaceStore = defineStore('marketplace', {
                 })
 
                 // Timeout safety
-                setTimeout(() => {
-                    socketService.off('transaction:success')
-                    socketService.off('transaction:error')
+                timeoutId = setTimeout(() => {
+                    cleanup()
                     reject(new Error('Transaction timed out'))
                 }, 10000)
             })

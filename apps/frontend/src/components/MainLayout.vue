@@ -1,30 +1,14 @@
-<script setup>
+<script setup lang="ts">
 import { RouterView } from 'vue-router'
 import Header from '@/components/Header.vue'
 import Sidebar from '@/components/Sidebar.vue'
 import FriendsPopup from '@/components/FriendsPopup.vue'
 import NotificationPopup from '@/components/NotificationPopup.vue'
-import { onMounted, onUnmounted } from 'vue'
 import { useUserStore } from '@/stores/userStore'
 import { useLayoutStore } from '@/stores/layoutStore'
 
 const userStore = useUserStore()
 const layoutStore = useLayoutStore()
-
-let pollInterval;
-
-// onMounted(() => {
-//   // Poll user profile every 10 seconds to keep tokens/balance updated
-//   pollInterval = setInterval(() => {
-//     if (userStore.isAuthenticated) {
-//       userStore.fetchProfile().catch(err => console.error('Background profile sync failed', err));
-//     }
-//   }, 10000);
-// });
-
-// onUnmounted(() => {
-//   if (pollInterval) clearInterval(pollInterval);
-// });
 </script>
 
 <template>
@@ -39,7 +23,7 @@ let pollInterval;
     <div v-if="!layoutStore.appBackground" class="bg-glow pink-glow"></div>
     <div v-if="!layoutStore.appBackground" class="bg-glow cyan-glow"></div>
 
-    <Sidebar />
+    <Sidebar v-if="userStore.isAuthenticated" />
     
     <div class="content-area">
       <Header />
@@ -59,9 +43,8 @@ let pollInterval;
 <style scoped>
 .app-layout {
   display: flex;
-  height: 100vh;
-  width: 100vw;
-  width: 100vw;
+  height: calc(100vh - 32px);
+  width: 100%;
   padding-top: 0; /* Removed space for title bar overlay */
   background: transparent; /* Allow SakuraBackground to show through */
   overflow: hidden;

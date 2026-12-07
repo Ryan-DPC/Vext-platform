@@ -196,7 +196,10 @@ const tauriAPI: TauriAPI = {
 
     scanSteamGames: async () => {
         if (!(window as any).__TAURI_INTERNALS__) {
-            // Mode aperçu navigateur : retourne les vrais jeux détectés sur le PC
+            if (!import.meta.env.DEV || import.meta.env.VITE_MOCK_STEAM !== 'true') {
+                return [];
+            }
+            // Mode aperçu navigateur (dev + VITE_MOCK_STEAM=true uniquement)
             return [
                 {
                     id: 'steam_2651280',
@@ -502,7 +505,10 @@ const tauriAPI: TauriAPI = {
 
     steamOpenIdLogin: async () => {
         if (!(window as any).__TAURI_INTERNALS__) {
-            // Simuler en mode navigateur (dev uniquement)
+            if (!import.meta.env.DEV || import.meta.env.VITE_MOCK_STEAM !== 'true') {
+                throw new Error('Connexion Steam disponible uniquement dans l’application desktop.');
+            }
+            // Simuler en mode navigateur (dev + VITE_MOCK_STEAM=true uniquement)
             return '76561198000000000';
         }
         return (await invoke('steam_openid_login')) as string;

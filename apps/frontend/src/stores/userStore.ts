@@ -2,6 +2,8 @@ import { defineStore } from 'pinia'
 import axios from 'axios'
 import { socketService } from '../services/socket'
 import { getApiUrl } from '../utils/url'
+import { useFriendsStore } from './friendsStore'
+import { useSteamPurchaseStore } from './steamPurchaseStore'
 
 function sanitizeUser(user: any) {
     if (user && user.profile_pic) {
@@ -139,6 +141,13 @@ export const useUserStore = defineStore('user', {
             this.isAuthenticated = false
             this.friends = []
             this.friendRequests = []
+
+            try {
+                useFriendsStore().stopPolling()
+                useSteamPurchaseStore().stopPolling()
+            } catch {
+                // Ignore if stores unavailable during isolated cleanup
+            }
 
             // Disconnect WebSocket
             console.log('🔌 Disconnecting WebSocket...')

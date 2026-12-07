@@ -47,19 +47,27 @@ const allItems = computed<PaletteItem[]>(() => {
     action: () => router.push(`/chat/${friend.id}`)
   }))
 
-  const games: PaletteItem[] = (gameStore.allUnifiedGames || []).map((game: any) => ({
-    id: `game-${game._id}`,
-    label: game.game_name || game.name || 'Jeu',
-    category: 'Bibliothèque',
-    subtitle: game.genre || game.platform || 'Bibliothèque',
-    action: () => {
-      if (game.is_third_party) {
-        router.push('/library')
-      } else {
-        router.push(`/games/details/${game._id}`)
+  const seenGameIds = new Set<string>()
+  const mergedGames = [...(gameStore.allUnifiedGames || []), ...(gameStore.games || [])]
+  const games: PaletteItem[] = []
+  for (const game of mergedGames as any[]) {
+    const idKey = String(game?._id ?? game?.id ?? '')
+    if (!idKey || seenGameIds.has(idKey)) continue
+    seenGameIds.add(idKey)
+    games.push({
+      id: `game-${idKey}`,
+      label: game.game_name || game.name || 'Jeu',
+      category: 'Bibliothèque',
+      subtitle: game.genre || game.platform || 'Bibliothèque',
+      action: () => {
+        if (game.is_third_party) {
+          router.push('/library')
+        } else {
+          router.push(`/games/details/${idKey}`)
+        }
       }
-    }
-  }))
+    })
+  }
 
   return [...routes, ...friends, ...games]
 })
@@ -96,8 +104,9 @@ const closePalette = () => {
 }
 
 const selectItem = (item: PaletteItem) => {
+  const action = item.action
   closePalette()
-  item.action()
+  void action()
 }
 
 const onKeyDown = (e: KeyboardEvent) => {
@@ -166,16 +175,21 @@ onUnmounted(() => {
           <li
             v-for="(item, idx) in filteredItems"
             :key="item.id"
-            class="cmd-item"
-            :class="{ 'cmd-item--active': idx === selectedIndex }"
-            @mouseenter="selectedIndex = idx"
-            @click="selectItem(item)"
+            class="cmd-row"
           >
-            <div class="cmd-item__main">
-              <span class="cmd-item__label">{{ item.label }}</span>
-              <span v-if="item.subtitle" class="cmd-item__sub">{{ item.subtitle }}</span>
-            </div>
-            <span class="cmd-item__cat">{{ item.category }}</span>
+            <button
+              type="button"
+              class="cmd-item"
+              :class="{ 'cmd-item--active': idx === selectedIndex }"
+              @mouseenter="selectedIndex = idx"
+              @click="selectItem(item)"
+            >
+              <div class="cmd-item__main">
+                <span class="cmd-item__label">{{ item.label }}</span>
+                <span v-if="item.subtitle" class="cmd-item__sub">{{ item.subtitle }}</span>
+              </div>
+              <span class="cmd-item__cat">{{ item.category }}</span>
+            </button>
           </li>
         </ul>
 
@@ -248,6 +262,12 @@ onUnmounted(() => {
 }
 
 .cmd-item {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font: inherit;
   display: flex;
   align-items: center;
   justify-content: space-between;

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { useUserStore } from '../stores/userStore'
-import { useRouter } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
 
 const email = ref('')
 const password = ref('')
@@ -89,7 +89,7 @@ const handleLogin = async () => {
                         <input type="checkbox" v-model="rememberMe">
                         <span>Remember me</span>
                     </label>
-                    <router-link to="/forgot-password" class="forgot-password">Forgot Password?</router-link>
+                    <RouterLink to="/forgot-password" class="forgot-password">Forgot Password?</RouterLink>
                 </div>
 
                 <button type="submit" :disabled="userStore.isLoading" class="btn-primary">
@@ -98,7 +98,7 @@ const handleLogin = async () => {
                 
                 <div class="register-link">
                     New to VEXT? 
-                    <router-link to="/register">Create Account</router-link>
+                    <RouterLink to="/register">Create Account</RouterLink>
                 </div>
             </form>
         </div>

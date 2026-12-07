@@ -11,6 +11,8 @@ export interface Toast {
     }
 }
 
+let toastSeq = 0
+
 export const useToastStore = defineStore('toast', {
     state: () => ({
         toasts: [] as Toast[]
@@ -18,7 +20,7 @@ export const useToastStore = defineStore('toast', {
 
     actions: {
         addToast(toast: Omit<Toast, 'id'>) {
-            const id = Date.now().toString()
+            const id = `${Date.now()}-${++toastSeq}`
             const newToast = { ...toast, id }
             this.toasts.push(newToast)
 
