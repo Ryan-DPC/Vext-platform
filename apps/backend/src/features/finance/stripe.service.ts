@@ -189,8 +189,12 @@ export class StripeService {
                     kind: 'wallet_deposit'
                 }
             },
-            success_url: `${frontendUrl}/#/wallet?stripe=success&session_id={CHECKOUT_SESSION_ID}`,
-            cancel_url: `${frontendUrl}/#/wallet?stripe=cancel`
+            success_url: process.env.FRONTEND_URL
+                ? `${frontendUrl}/#/wallet?stripe=success&session_id={CHECKOUT_SESSION_ID}`
+                : `${(process.env.BACKEND_URL || 'https://hoopslive.ch/vext').replace(/\/$/, '')}/api/finance/stripe/return?status=success&session_id={CHECKOUT_SESSION_ID}`,
+            cancel_url: process.env.FRONTEND_URL
+                ? `${frontendUrl}/#/wallet?stripe=cancel`
+                : `${(process.env.BACKEND_URL || 'https://hoopslive.ch/vext').replace(/\/$/, '')}/api/finance/stripe/return?status=cancel`
         };
 
         if (configuredMethods.length > 0) {

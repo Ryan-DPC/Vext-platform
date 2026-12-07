@@ -23,6 +23,21 @@ function parseMoney(body: any): { amount: number; currency: string; method: stri
 }
 
 export const financeRoutes = new Elysia({ prefix: '/api/finance' })
+    .get('/stripe/return', ({ query }) => {
+        const isSuccess = query?.status === 'success';
+        const title = isSuccess ? 'Paiement confirmé !' : 'Paiement annulé';
+        const desc = isSuccess
+            ? 'Ton solde VEXT a été mis à jour. Tu peux fermer cet onglet et retourner dans le launcher.'
+            : 'Aucun montant n’a été débité. Tu peux fermer cet onglet et retourner dans le launcher.';
+        const accent = isSuccess ? '#00dc82' : '#f59e0b';
+        const html = `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>VEXT — ${title}</title>
+<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0d0e14;color:#fff;font-family:Inter,system-ui,sans-serif}
+.card{max-width:440px;padding:32px;border-radius:16px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.1);text-align:center;box-shadow:0 20px 60px rgba(0,0,0,0.45)}
+.badge{display:inline-block;padding:6px 14px;border-radius:999px;font-size:13px;font-weight:700;background:${accent}22;color:${accent};border:1px solid ${accent}55;margin-bottom:16px}
+h1{margin:0 0 10px;font-size:24px}p{margin:0;color:#9ca3af;line-height:1.5}</style></head>
+<body><div class="card"><div class="badge">VEXT</div><h1>${title}</h1><p>${desc}</p></div></body></html>`;
+        return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+    })
     .use(jwt({
         name: 'jwt',
         secret: JWT_SECRET
