@@ -10,11 +10,14 @@ export const useUpdaterStore = defineStore('updater', {
     totalBytes: 0,
     errorMessage: '',
     isModalOpen: false,
-    hasCheckedOnStartup: false
+    hasCheckedOnStartup: false,
+    initialized: false
   }),
 
   actions: {
     init() {
+      if (this.initialized) return
+      this.initialized = true
       tauriAPI.onUpdateProgress((data) => {
         this.status = 'downloading'
         this.downloadedBytes = data.downloaded
@@ -24,7 +27,7 @@ export const useUpdaterStore = defineStore('updater', {
     },
 
     async checkForUpdates(silent = false) {
-      if (this.status === 'downloading') return
+      if (this.status === 'downloading' || this.status === 'checking') return
 
       this.status = 'checking'
       this.errorMessage = ''
@@ -54,7 +57,8 @@ export const useUpdaterStore = defineStore('updater', {
     },
 
     async startUpdate() {
-      if (!this.updateInfo) return
+      if (!this.updateInfo || this.status === 'downloading') return
+      this.isModalOpen = true
       this.status = 'downloading'
       this.progress = 0
       this.errorMessage = ''

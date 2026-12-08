@@ -21,6 +21,7 @@ import { vextUpdates, checkVextUpdate, checkAllVextUpdates, hasVextUpdate } from
 const gameStore = useGameStore()
 const categoryStore = useCategoryStore()
 const friendsStore = useFriendsStore()
+const userStore = useUserStore()
 const alertStore = useAlertStore()
 const groupStore = useGroupStore()
 const downloadStore = useDownloadStore()
@@ -47,6 +48,15 @@ const searchQuery = ref('')
 const showAllGames = ref(false) // false = sections Installés / Non installés, true = liste unique
 const scrollAreaRef = ref<HTMLElement | null>(null)
 let activeCardObserver: IntersectionObserver | null = null
+const pendingTimeouts: number[] = []
+const scheduleTimeout = (fn: () => void, ms: number) => {
+  const id = window.setTimeout(() => {
+    const idx = pendingTimeouts.indexOf(id)
+    if (idx !== -1) pendingTimeouts.splice(idx, 1)
+    fn()
+  }, ms)
+  pendingTimeouts.push(id)
+}
 
 // Social Sidebar State
 const newFriendUsername = ref('')
@@ -54,6 +64,7 @@ const isAddingFriend = ref(false)
 const showAddFriendInput = ref(false)
 const showFilterMenu = ref(false)
 const currentFriendFilter = ref<'all' | 'online' | 'in-game'>('all')
+const friendSearchQuery = ref('')
 const showGroupsPanel = ref(false)
 const expandedGroupId = ref<string | null>(null)
 import { useChatStore } from '../stores/chatStore'
@@ -173,7 +184,6 @@ onMounted(async () => {
 
   tauriAPI.onInstallComplete(async (data: any) => {
       const gid = String(data.gameId ?? data.game_id ?? '')
-      const gname = data.gameName ?? data.game_name ?? 'Game'
       const localGame = gameStore.myGames.find((g: any) => (String(g._id) === gid || g.folder_name === gid))
       if (localGame) {
         localGame.installed = true
@@ -181,17 +191,10 @@ onMounted(async () => {
       }
       installingGameId.value = null
       try {
-        await axios.post('/installation/status', {
-          gameId: gid,
-          status: 'installed',
-          path: data.path
-        })
-
-        new Notification('VEXT', { body: `✅ ${gname} installed successfully!` })
         await gameStore.fetchMyGames()
         if (localGame?.folder_name) void checkVextUpdate(localGame.folder_name)
       } catch (error) {
-        console.error('Failed to sync installation status:', error)
+        console.error('Failed to refresh installed games:', error)
       }
   })
 
@@ -273,6 +276,11 @@ const filteredFriends = computed(() => {
   } else if (currentFriendFilter.value === 'in-game') {
     friends = friends.filter(f => f.status === 'in-game')
   }
+
+  const q = friendSearchQuery.value.trim().toLowerCase()
+  if (q) {
+    friends = friends.filter((f: any) => (f.username || '').toLowerCase().includes(q))
+  }
   
   return friends
 })
@@ -300,7 +308,7 @@ const handleAddGame = async () => {
         message: 'Page Steam ouverte avec votre clé pré-remplie. Validez sur Steam pour l’ajouter à votre bibliothèque.',
         type: 'success'
       })
-      setTimeout(() => gameStore.scanSteamGames(true), 8000)
+      scheduleTimeout(() => gameStore.scanSteamGames(true), 8000)
     } else if (platform === 'epic') {
       await openRedeemUrl(`https://store.epicgames.com/redeem?code=${encodeURIComponent(cleanKey)}`)
       alertStore.showAlert({
@@ -338,7 +346,10 @@ const handleAddGame = async () => {
       showAddGameModal.value = false
       newGameKey.value = ''
       newGameName.value = ''
-      await gameStore.fetchHomeData()
+      await Promise.all([
+        gameStore.fetchMyGames(),
+        gameStore.fetchHomeData()
+      ])
     } else {
       alertStore.showAlert({
         title: 'Error',
@@ -365,7 +376,7 @@ const installGame = async (game: any) => {
   })) return
 
   try {
-    if (!(window as any).__TAURI__) {
+    if (!(window as any).__TAURI__ && !(window as any).__TAURI_INTERNALS__) {
       alertStore.showAlert({
         title: 'Error',
         message: 'Installation requires App',
@@ -422,6 +433,9 @@ const onWindowFocus = () => {
 onUnmounted(() => {
   if (vextUpdateTimer) window.clearInterval(vextUpdateTimer)
   window.removeEventListener('focus', onWindowFocus)
+  for (const id of pendingTimeouts.splice(0)) {
+    window.clearTimeout(id)
+  }
 })
 const vextUpdateFor = (game: any) => isVextGame(game) && game.installed && hasVextUpdate(game.folder_name)
 
@@ -554,7 +568,7 @@ const installEpicGame = async (game: any) => {
       message: `Téléchargement lancé dans Epic Games pour ${game.game_name || game.name} !`,
       type: 'info'
     })
-    setTimeout(() => {
+    scheduleTimeout(() => {
       gameStore.scanEpicGames()
     }, 4000)
   } catch (error: any) {
@@ -575,7 +589,7 @@ const uninstallEpicGame = async (game: any) => {
       message: `Demande de désinstallation envoyée à Epic Games pour ${game.game_name || game.name}.`,
       type: 'info'
     })
-    setTimeout(() => {
+    scheduleTimeout(() => {
       gameStore.scanEpicGames()
     }, 4000)
   } catch (error: any) {
@@ -617,7 +631,9 @@ const uninstallVextGame = async (game: any) => {
       })
     } catch { /* non bloquant */ }
     await gameStore.fetchMyGames()
-    new Notification('VEXT', { body: `🗑️ ${name} désinstallé` })
+    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      new Notification('VEXT', { body: `🗑️ ${name} désinstallé` })
+    }
   } catch (error: any) {
     alertStore.showAlert({
       title: 'Erreur Désinstallation',
@@ -677,7 +693,7 @@ const launchGame = async (gameOrFolder: any) => {
     return
   }
 
-  if (!(window as any).__TAURI__) return
+  if (!(window as any).__TAURI__ && !(window as any).__TAURI_INTERNALS__) return
 
   try {
     const installPath = localStorage.getItem('vextInstallPath') || localStorage.getItem('etherInstallPath')
@@ -691,8 +707,7 @@ const launchGame = async (gameOrFolder: any) => {
     }
 
     const folderName = typeof gameOrFolder === 'string' ? gameOrFolder : gameOrFolder?.folder_name
-    const userStore = useUserStore()
-    const token = localStorage.getItem('token')
+    const token = localStorage.getItem('token') || sessionStorage.getItem('token')
     const plainUser = userStore.user ? JSON.parse(JSON.stringify(userStore.user)) : null;
     
     const userData = { user: plainUser, token: token }
@@ -701,7 +716,7 @@ const launchGame = async (gameOrFolder: any) => {
   } catch (error: any) {
     alertStore.showAlert({
       title: 'Launch Error',
-      message: `Launch error: ${error.message}`,
+      message: typeof error === 'string' ? error : (error?.message || 'Launch error'),
       type: 'error'
     })
   }
@@ -712,7 +727,7 @@ const toggleAddFriend = () => {
   showAddFriendInput.value = !showAddFriendInput.value
   if (showAddFriendInput.value) {
     showFilterMenu.value = false
-    setTimeout(() => document.getElementById('lib-friend-input')?.focus(), 100)
+    scheduleTimeout(() => document.getElementById('lib-friend-input')?.focus(), 100)
   }
 }
 
@@ -765,6 +780,7 @@ const toggleGroupExpand = (groupId: string) => {
 }
 
 const handleAddFriendFromGroup = async (username: string) => {
+  if (!username || username === userStore.user?.username) return
   try {
     await friendsStore.sendFriendRequest(username)
     alertStore.showAlert({
@@ -776,6 +792,28 @@ const handleAddFriendFromGroup = async (username: string) => {
     alertStore.showAlert({
       title: 'Error',
       message: error.message || 'Failed to send request',
+      type: 'error'
+    })
+  }
+}
+
+const inviteAllGroupMembers = async (group: any) => {
+  if (!group?.id) return
+  const targets = (group.members || []).filter(
+    (m: any) => String(m.id) !== String(userStore.user?.id || userStore.user?._id || '') && m.username !== userStore.user?.username
+  )
+  try {
+    await groupStore.selectGroup(group.id)
+    groupStore.sendMessage(`🎮 ${userStore.user?.username || 'Un joueur'} vous invite à jouer ensemble !`)
+    alertStore.showAlert({
+      title: 'Invitation envoyée',
+      message: `Invitation envoyée au groupe ${group.name} (${targets.length} membre(s) notifié(s)).`,
+      type: 'success'
+    })
+  } catch (error: any) {
+    alertStore.showAlert({
+      title: 'Erreur',
+      message: error?.message || "Impossible d'envoyer l'invitation",
       type: 'error'
     })
   }
@@ -1035,7 +1073,7 @@ const openGameMenu = (event: MouseEvent, game: any) => {
                     <transition name="expand">
                         <div v-if="expandedGroupId === group.id" class="group-members-list">
                             <div class="group-members-actions">
-                                <button class="btn-invite-all" title="Invite whole group to game">
+                                <button @click="inviteAllGroupMembers(group)" class="btn-invite-all" title="Invite whole group to game">
                                     <i class="fas fa-gamepad"></i> Invite All
                                 </button>
                             </div>
@@ -1044,7 +1082,12 @@ const openGameMenu = (event: MouseEvent, game: any) => {
                                     <div class="status-dot" :class="member.is_online ? 'online' : 'offline'"></div>
                                 </div>
                                 <span class="member-mini-name">{{ member.username || ('User ' + member.id.slice(0, 6)) }}</span>
-                                <button @click="handleAddFriendFromGroup(member.username || ('user' + member.id.slice(0, 6)))" class="btn-add-mini" title="Add Friend">
+                                <button
+                                    v-if="String(member.id) !== String(userStore.user?.id || userStore.user?._id || '') && member.username !== userStore.user?.username"
+                                    @click="handleAddFriendFromGroup(member.username || ('user' + member.id.slice(0, 6)))"
+                                    class="btn-add-mini"
+                                    title="Add Friend"
+                                >
                                     <i class="fas fa-user-plus"></i>
                                 </button>
                             </div>
@@ -1059,7 +1102,7 @@ const openGameMenu = (event: MouseEvent, game: any) => {
 
         <div class="search-friends">
             <i class="fas fa-search"></i>
-            <input placeholder="Search friends...">
+            <input v-model="friendSearchQuery" placeholder="Search friends...">
         </div>
 
         <div class="friends-list">
@@ -1090,6 +1133,7 @@ const openGameMenu = (event: MouseEvent, game: any) => {
     <!-- Modals -->
     <div v-if="showAddGameModal" class="modal-overlay" @click.self="showAddGameModal = false">
       <div class="modal-glass">
+        <button type="button" class="modal-close-btn" aria-label="Fermer" @click="showAddGameModal = false">&times;</button>
         <h3>Redeem Game Key</h3>
         <select v-model="redeemPlatform" class="glass-input">
           <option value="auto">Plateforme : Auto ({{ resolvedRedeemPlatform.toUpperCase() }})</option>
@@ -1537,8 +1581,31 @@ const openGameMenu = (event: MouseEvent, game: any) => {
   display: flex; align-items: center; justify-content: center;
 }
 .modal-glass {
+  position: relative;
   background: var(--bg-secondary); padding: 30px; border-radius: 16px; width: 400px;
   border: 1px solid var(--glass-border);
+}
+.modal-close-btn {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-primary);
+  font-size: 1.2rem;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.2s, color 0.2s;
+}
+.modal-close-btn:hover {
+  background: rgba(255, 126, 179, 0.22);
+  color: #fff;
 }
 .glass-input {
   width: 100%; padding: 12px; margin-bottom: 15px;

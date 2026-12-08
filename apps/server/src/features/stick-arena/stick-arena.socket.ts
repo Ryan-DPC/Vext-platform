@@ -52,7 +52,7 @@ class StickArenaManager {
 
         // Specific handlers
         if (type === 'stick-arena:join') {
-            const userId = payload.userId || ws.id;
+            const userId = ws.data?.userId || ws.id;
             ws.data.userId = userId;
             logger.info(`[Stick Arena] Player joined: ${userId}`);
             ws.send(JSON.stringify({ type: 'stick-arena:joined', data: { userId } }));
@@ -141,8 +141,8 @@ class StickArenaManager {
         }
     }
 
-    handleFindMatch(ws: any, payload: any) {
-        const userId = payload.userId || ws.id;
+    handleFindMatch(ws: any, _payload: any) {
+        const userId = ws.data?.userId || ws.id;
 
         if (this.waitingPlayers.has(userId)) return;
 

@@ -7,6 +7,7 @@ import AlertModal from './components/AlertModal.vue'
 import ContextMenu from './components/ContextMenu.vue'
 import SakuraBackground from './components/SakuraBackground.vue'
 import TitleBar from '@/components/TitleBar.vue' // Import TitleBar
+import StartupSplash from '@/components/StartupSplash.vue'
 import OfflineBanner from '@/components/OfflineBanner.vue'
 import UpdateBanner from '@/components/UpdateBanner.vue'
 import CommandPalette from '@/components/CommandPalette.vue'
@@ -21,6 +22,7 @@ import { useUpdaterStore } from '@/stores/updaterStore'
 import { useSteamPurchaseStore } from '@/stores/steamPurchaseStore'
 import { presenceTracker } from '@/services/presenceTracker'
 import { runLauncherAutotestIfRequested } from '@/services/launcherAutotest'
+import tauriAPI from '@/tauri-adapter'
 
 const router = useRouter()
 
@@ -34,6 +36,7 @@ const downloadStore = useDownloadStore()
 
 onMounted(async () => {
   if (window.__TAURI_INTERNALS__) {
+    void tauriAPI.setMinimizeToTray(localStorage.getItem('vextMinimizeToTray') === 'true')
     try {
       const win = getCurrentWindow()
       await win.show()
@@ -54,6 +57,9 @@ onMounted(async () => {
     if (auth) {
       friendsStore.fetchFriends()
       friendsStore.startPolling()
+    } else {
+      friendsStore.stopPolling()
+      steamPurchaseStore.stopPolling()
     }
   }, { immediate: true })
   // Verification silencieuse des mises a jour 3s apres l'ouverture
@@ -69,6 +75,7 @@ onMounted(async () => {
 </script>
 
 <template>
+  <StartupSplash />
   <TitleBar /> <!-- Add TitleBar -->
   <OfflineBanner />
   <UpdateBanner />

@@ -35,7 +35,8 @@ export const useGroupStore = defineStore('groups', {
         myGroups: [] as Group[],
         activeGroupId: null as string | null,
         messages: {} as Record<string, GroupMessage[]>,
-        isLoading: false
+        isLoading: false,
+        listenersRegistered: false
     }),
 
     getters: {
@@ -161,6 +162,8 @@ export const useGroupStore = defineStore('groups', {
         },
 
         setupWebSocketListeners() {
+            if (this.listenersRegistered) return;
+            this.listenersRegistered = true;
             socketService.on('group:message-received', (data: GroupMessage) => {
                 this.handleMessageReceived(data);
             });

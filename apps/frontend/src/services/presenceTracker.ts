@@ -24,6 +24,7 @@ let current: CurrentGame | null = null
 let lastSentAt = 0
 let timer: ReturnType<typeof setInterval> | null = null
 let listenersReady = false
+let active = false
 const steamNames = new Map<string, string>()
 
 /** Clé de comparaison : un changement de jeu ou de détails déclenche un envoi immédiat. */
@@ -51,6 +52,7 @@ async function detect(): Promise<CurrentGame | null> {
 }
 
 async function send(game: CurrentGame | null) {
+  if (!active) return
   lastSentAt = Date.now()
   try {
     await axios.post('/presence', game
@@ -62,7 +64,9 @@ async function send(game: CurrentGame | null) {
 }
 
 async function tick(force = false) {
+  if (!active) return
   const game = await detect()
+  if (!active) return
   const changed = presenceKey(game) !== presenceKey(current)
   current = game
   // Envoi si changement, ou heartbeat périodique pendant une partie (compte le temps de jeu)
@@ -99,6 +103,7 @@ function initListeners() {
 export const presenceTracker = {
   /** Démarre le suivi (après connexion). */
   start() {
+    active = true
     initListeners()
     if (timer) return
     tick(true)
@@ -106,6 +111,7 @@ export const presenceTracker = {
   },
   /** Arrête le suivi (déconnexion). */
   stop() {
+    active = false
     if (timer) clearInterval(timer)
     timer = null
     current = null

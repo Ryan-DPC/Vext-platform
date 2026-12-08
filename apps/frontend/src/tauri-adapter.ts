@@ -59,6 +59,7 @@ interface TauriAPI {
     cancelInstall: () => Promise<void>;
     setMinimizeToTray: (enabled: boolean) => Promise<void>;
     setAutostart: (enabled: boolean) => Promise<void>;
+    focusMainWindow: () => Promise<void>;
     getAutotestDir: () => Promise<string | null>;
     writeAutotestReport: (dir: string, content: string, exitApp: boolean) => Promise<void>;
     isSteamWindowVisible: () => Promise<boolean>;
@@ -147,6 +148,15 @@ const tauriAPI: TauriAPI = {
         }
     },
 
+    focusMainWindow: async () => {
+        if (!(window as any).__TAURI_INTERNALS__) return;
+        try {
+            await invoke('focus_main_window');
+        } catch (e) {
+            console.warn('Tauri focus_main_window failed:', e);
+        }
+    },
+
     selectFolder: async () => {
         if (!(window as any).__TAURI_INTERNALS__) return null;
         try {
@@ -196,7 +206,10 @@ const tauriAPI: TauriAPI = {
 
     scanSteamGames: async () => {
         if (!(window as any).__TAURI_INTERNALS__) {
-            // Mode aperçu navigateur : retourne les vrais jeux détectés sur le PC
+            if (!import.meta.env.DEV || import.meta.env.VITE_MOCK_STEAM !== 'true') {
+                return [];
+            }
+            // Mode aperçu navigateur (dev + VITE_MOCK_STEAM=true uniquement)
             return [
                 {
                     id: 'steam_2651280',
@@ -502,7 +515,10 @@ const tauriAPI: TauriAPI = {
 
     steamOpenIdLogin: async () => {
         if (!(window as any).__TAURI_INTERNALS__) {
-            // Simuler en mode navigateur (dev uniquement)
+            if (!import.meta.env.DEV || import.meta.env.VITE_MOCK_STEAM !== 'true') {
+                throw new Error('Connexion Steam disponible uniquement dans l’application desktop.');
+            }
+            // Simuler en mode navigateur (dev + VITE_MOCK_STEAM=true uniquement)
             return '76561198000000000';
         }
         return (await invoke('steam_openid_login')) as string;

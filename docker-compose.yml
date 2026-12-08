@@ -34,6 +34,9 @@ services:
       - R2_MAX_STORAGE_BYTES=${R2_MAX_STORAGE_BYTES:-}
       - ADMIN_ALERT_EMAIL=${ADMIN_ALERT_EMAIL:-ryandepina@icloud.com}
       - R2_ALERT_WEBHOOK_URL=${R2_ALERT_WEBHOOK_URL:-}
+      - STRIPE_SECRET_KEY=${STRIPE_SECRET_KEY:-}
+      - STRIPE_WEBHOOK_SECRET=${STRIPE_WEBHOOK_SECRET:-}
+      - STRIPE_PAYMENT_METHOD_TYPES=${STRIPE_PAYMENT_METHOD_TYPES:-}
     volumes:
       - /opt/vext/storage:/app/storage
     networks:

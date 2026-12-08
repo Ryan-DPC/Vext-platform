@@ -52,7 +52,7 @@ export class FinanceService {
             await InvoiceModel.create([{
                 userId,
                 transactionId: txDoc._id,
-                invoiceNumber: `INV-${Date.now()}`,
+                invoiceNumber: `INV-${Date.now()}-${crypto.randomUUID().slice(0, 6).toUpperCase()}`,
                 amount,
                 currency,
                 billingDetails: { method }
@@ -102,7 +102,7 @@ export class FinanceService {
             await InvoiceModel.create([{
                 userId,
                 transactionId: txDoc._id,
-                invoiceNumber: `INV-${Date.now()}`,
+                invoiceNumber: `INV-${Date.now()}-${crypto.randomUUID().slice(0, 6).toUpperCase()}`,
                 amount: amount,
                 currency
             }], { session });

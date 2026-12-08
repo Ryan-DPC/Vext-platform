@@ -13,6 +13,7 @@ class LobbyService {
     }
 
     createLobby(socketId: string) {
+        this.leaveLobby(socketId);
         const code = this.generateCode();
         this.lobbies.set(code, {
             players: [socketId],
@@ -24,7 +25,11 @@ class LobbyService {
 
     joinLobby(code: string, socketId: string) {
         const lobby = this.lobbies.get(code);
-        if (lobby && lobby.players.length < 2) {
+        if (!lobby || lobby.players.includes(socketId)) {
+            return false;
+        }
+        if (lobby.players.length < 2) {
+            this.leaveLobby(socketId);
             lobby.players.push(socketId);
             this.socketToLobby.set(socketId, code);
             return true;

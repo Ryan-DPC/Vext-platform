@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed, watch } from 'vue'
 import { useGameStore } from '../stores/gameStore'
+import { useToastStore } from '../stores/toastStore'
+import tauriAPI from '../tauri-adapter'
 import { useRouter } from 'vue-router'
 import DiscoverGrid from '../components/DiscoverGrid.vue'
 import heroBg from '@/assets/images/hero-bg.png'
@@ -9,6 +11,7 @@ import heroBg3 from '@/assets/images/hero-bg-3.png'
 
 const router = useRouter()
 const gameStore = useGameStore()
+const toastStore = useToastStore()
 const searchQuery = ref('')
 const CATEGORY_IDS = ['trending', 'new_releases', 'top_rated', 'promotions', 'free']
 const storedCategory = localStorage.getItem('home_active_category') || ''
@@ -33,7 +36,8 @@ const fallbackSlides = [
     desc: 'Master the board in this futuristic take on the classic game. Ranked matches available now.',
     image: heroBg,
     badge: 'FEATURED',
-    gameId: ''
+    gameId: '',
+    trailerUrl: ''
   },
   {
     id: 2,
@@ -41,7 +45,8 @@ const fallbackSlides = [
     desc: 'Join the ultimate battle for supremacy in the neon-soaked arena.',
     image: heroBg2,
     badge: 'NEW SEASON',
-    gameId: ''
+    gameId: '',
+    trailerUrl: ''
   },
   {
     id: 3,
@@ -49,7 +54,8 @@ const fallbackSlides = [
     desc: 'High-speed racing through the digital cityscape. Customize your ride.',
     image: heroBg3,
     badge: 'EARLY ACCESS',
-    gameId: ''
+    gameId: '',
+    trailerUrl: ''
   }
 ]
 
@@ -61,7 +67,8 @@ const slides = computed(() => {
     desc: g.description || 'Disponible maintenant sur Vext.',
     image: g.image_url || [heroBg, heroBg2, heroBg3][i % 3],
     badge: 'VEXT',
-    gameId: g._id || g.id || ''
+    gameId: g._id || g.id || '',
+    trailerUrl: g.trailer_url || g.trailerUrl || ''
   }))
   return [...fallbackSlides, ...vext]
 })
@@ -76,25 +83,34 @@ const goToGameDetails = (gameId: string) => {
   router.push({ name: 'game-details', params: { id: gameId } })
 }
 
-const handlePlayNow = (slide: any) => {
-  if (slide.gameId) {
-    goToGameDetails(slide.gameId)
-    return
-  }
-  // Extract main title part (before colon or newline)
+const findGameForSlide = (slide: any) => {
+  if (slide.gameId) return { _id: slide.gameId }
   const title = slide.title.split(':')[0].split('\n')[0].trim().toLowerCase()
-  
-  // Find matching game in store
-  const game = gameStore.games.find((g: any) => 
-    g.game_name.toLowerCase().includes(title) || 
+  return gameStore.games.find((g: any) =>
+    g.game_name.toLowerCase().includes(title) ||
     title.includes(g.game_name.toLowerCase())
   )
+}
 
+const handlePlayNow = (slide: any) => {
+  const game = findGameForSlide(slide)
   if (game) {
     goToGameDetails(game._id || game.id)
   } else {
-    // Optional: Show a toast or alert
-    alert('This game is coming soon!')
+    toastStore.info('Ce jeu arrive bientôt sur Vext !')
+  }
+}
+
+const handleWatchTrailer = async (slide: any) => {
+  if (slide.trailerUrl) {
+    await tauriAPI.openExternalUrl(slide.trailerUrl)
+    return
+  }
+  const game = findGameForSlide(slide)
+  if (game) {
+    goToGameDetails(game._id || game.id)
+  } else {
+    toastStore.info('Aucune bande-annonce disponible pour le moment.')
   }
 }
 
@@ -152,7 +168,7 @@ const categories = [
                     <p>{{ slide.desc }}</p>
                     <div class="hero-actions">
                       <button class="btn-neon btn-play" @click="handlePlayNow(slide)">PLAY NOW</button>
-                      <button class="btn-glass">WATCH TRAILER</button>
+                      <button class="btn-glass" @click="handleWatchTrailer(slide)">WATCH TRAILER</button>
                     </div>
                   </div>
                 </div>

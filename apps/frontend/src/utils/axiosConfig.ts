@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { useUserStore } from '../stores/userStore'
 
 const getBaseURL = () => {
     // If VITE_API_URL is explicitly set and not pointing to old render domain
@@ -13,6 +14,17 @@ const getBaseURL = () => {
 axios.defaults.baseURL = getBaseURL()
 axios.defaults.headers.common['Content-Type'] = 'application/json'
 
+let isHandlingUnauthorized = false
+
+function redactSensitive(data: unknown): unknown {
+    if (!data || typeof data !== 'object' || data instanceof FormData) return data
+    const clone: Record<string, unknown> = { ...(data as Record<string, unknown>) }
+    for (const key of ['password', 'currentPassword', 'newPassword', 'confirmPassword', 'token']) {
+        if (key in clone) clone[key] = '[REDACTED]'
+    }
+    return clone
+}
+
 // Request interceptor - automatically add Authorization header
 axios.interceptors.request.use(
     (config) => {
@@ -23,7 +35,7 @@ axios.interceptors.request.use(
 
         // Log requests in development
         if (import.meta.env.DEV) {
-            console.log(`📤 ${config.method?.toUpperCase()} ${config.url}`, config.data || '')
+            console.log(`📤 ${config.method?.toUpperCase()} ${config.url}`, config.data ? redactSensitive(config.data) : '')
         }
 
         return config
@@ -44,13 +56,24 @@ axios.interceptors.response.use(
         return response
     },
     (error) => {
-        // Handle 401 Unauthorized - redirect to login (except on login itself)
+        // Handle 401 Unauthorized - logout cleanly to reset Pinia state and stop pollers
         if (error.response?.status === 401 && !error.config?.url?.includes('/auth/login')) {
             console.warn('⚠️ Unauthorized access, redirecting to login...')
-            localStorage.removeItem('token')
-            sessionStorage.removeItem('token')
-            if (window.location.hash !== '#/login') {
-                window.location.hash = '#/login'
+            if (!isHandlingUnauthorized) {
+                isHandlingUnauthorized = true
+                try {
+                    useUserStore().logout()
+                } catch {
+                    localStorage.removeItem('token')
+                    sessionStorage.removeItem('token')
+                    if (window.location.hash !== '#/login') {
+                        window.location.hash = '#/login'
+                    }
+                } finally {
+                    setTimeout(() => {
+                        isHandlingUnauthorized = false
+                    }, 0)
+                }
             }
         }
 

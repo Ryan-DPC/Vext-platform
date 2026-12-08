@@ -121,8 +121,9 @@ onUnmounted(() => {
                   <span>Elo: {{ userStore.user.elo }}</span>
               </div>
               <div class="burger-actions">
-                  <RouterLink to="/profile" class="burger-link">Profil</RouterLink>
-                  <RouterLink to="/wallet" class="burger-link">Portefeuille</RouterLink>
+                  <RouterLink to="/profile" class="burger-link" @click="isMenuOpen = false">Profil</RouterLink>
+                  <RouterLink to="/wallet" class="burger-link" @click="isMenuOpen = false">Portefeuille</RouterLink>
+                  <RouterLink v-if="userStore.user?.isAdmin" to="/admin" class="burger-link" @click="isMenuOpen = false">Administration</RouterLink>
                   <button @click="logout" class="burger-link danger">Déconnexion</button>
               </div>
             </div>
@@ -154,6 +155,26 @@ onUnmounted(() => {
 .login-btn,
 .burger-menu {
   -webkit-app-region: no-drag;
+}
+
+.login-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 18px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #ff7eb3, #7afcff);
+  color: #120c18;
+  font-weight: 700;
+  font-size: 0.9rem;
+  text-decoration: none;
+  box-shadow: 0 4px 14px rgba(255, 126, 179, 0.35);
+  transition: transform 0.2s, box-shadow 0.2s;
+}
+
+.login-btn:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 20px rgba(255, 126, 179, 0.5);
 }
 
 .search-bar {

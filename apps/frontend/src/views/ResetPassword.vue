@@ -1,6 +1,6 @@
 <script setup>
 import { ref, onMounted } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import axios from 'axios'
 import { useToastStore } from '@/stores/toastStore'
 
@@ -160,8 +160,8 @@ label {
 }
 
 .auth-btn {
-    background: linear-gradient(45deg, var(--accent-primary), var(--accent-secondary));
-    color: white;
+    background: linear-gradient(45deg, #ff7eb3, #ff5c9e);
+    color: #ffffff !important;
     text-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
     border: none;
     padding: 12px;

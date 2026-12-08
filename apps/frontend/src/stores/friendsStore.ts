@@ -133,6 +133,14 @@ export const useFriendsStore = defineStore('friends', {
             self._poll = setInterval(() => this.fetchFriends(), intervalMs)
         },
 
+        stopPolling() {
+            const self = this as any
+            if (self._poll) {
+                clearInterval(self._poll)
+                self._poll = null
+            }
+        },
+
         togglePopup() {
             this.isPopupOpen = !this.isPopupOpen
         },

@@ -142,11 +142,11 @@ const buyUsedGame = async (game: any) => {
         message: 'Purchase successful!',
         type: 'success'
       })
-      await marketplaceStore.fetchUsedGames()
+      await marketplaceStore.fetchUsedGames({}, true)
     } catch (error: any) {
       alertStore.showAlert({
         title: 'Error',
-        message: error.response?.data?.message || 'Purchase failed',
+        message: error.response?.data?.message || error.message || 'Purchase failed',
         type: 'error'
       })
     }

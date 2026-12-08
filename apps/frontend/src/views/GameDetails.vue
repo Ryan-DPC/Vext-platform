@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, RouterLink } from 'vue-router'
 import axios from 'axios'
 // import defaultGameImg from '@/assets/images/default-game.svg'
@@ -18,12 +18,14 @@ import { checkVextUpdate } from '../utils/vextGameUpdates';
 import InstallPathSelector from '../components/InstallPathSelector.vue';
 const pathSelector = ref<InstanceType<typeof InstallPathSelector> | null>(null)
 const route = useRoute()
-const gameId = route.params.id as string
+const gameId = computed(() => route.params.id as string)
 const game = ref<any>(null)
 const isLoading = ref(true)
 const error = ref<string | null>(null)
 const userOwnsGame = ref(false)
 const isPurchasing = ref(false)
+let installListenersReady = false
+let activeLaunchReset: (() => void) | null = null
 
 // Installation state
 const isInstalled = ref(false)
@@ -49,33 +51,39 @@ const reviewForm = ref({ rating: 5, content: '' })
 const isSubmittingReview = ref(false)
 const reviewError = ref('')
 
-onMounted(async () => {
+const loadGameDetails = async (id: string) => {
+    if (!id) return
+    isLoading.value = true
+    error.value = null
+    game.value = null
+    userOwnsGame.value = false
+    isInstalled.value = false
+    hasUpdate.value = false
+    isInWishlist.value = false
+    reviews.value = []
+    patchNotes.value = ''
+
     try {
-        // Try to fetch from regular games API first
-        try {
-            const response = await axios.get(`/games/details/${gameId}`)
-            if (response.data && response.data.game) {
-                const rawGame = response.data.game
-                // Normalize data (backend uses snake_case, frontend uses camelCase)
-                game.value = {
-                    ...rawGame,
-                    gameName: rawGame.gameName || rawGame.game_name,
-                    imageUrl: rawGame.imageUrl || rawGame.image_url,
-                    slug: rawGame.slug || rawGame.folder_name,
-                    isMultiplayer: rawGame.isMultiplayer || rawGame.is_multiplayer,
-                    maxPlayers: rawGame.maxPlayers || rawGame.max_players,
-                    // Ensure other fields are present
-                    description: rawGame.description,
-                    developer: rawGame.developer,
-                    price: rawGame.price,
-                    version: rawGame.latestVersion || rawGame.manifestVersion,
-                    genre: rawGame.genre,
-                    enabled: rawGame.status === 'disponible' || rawGame.status === 'available' || rawGame.enabled
-                }
-                patchNotes.value = rawGame.changelog || rawGame.notes || ''
+        const response = await axios.get(`/games/details/${id}`)
+        if (response.data && response.data.game) {
+            const rawGame = response.data.game
+            // Normalize data (backend uses snake_case, frontend uses camelCase)
+            game.value = {
+                ...rawGame,
+                gameName: rawGame.gameName || rawGame.game_name,
+                imageUrl: rawGame.imageUrl || rawGame.image_url,
+                slug: rawGame.slug || rawGame.folder_name,
+                isMultiplayer: rawGame.isMultiplayer || rawGame.is_multiplayer,
+                maxPlayers: rawGame.maxPlayers || rawGame.max_players,
+                // Ensure other fields are present
+                description: rawGame.description,
+                developer: rawGame.developer,
+                price: rawGame.price,
+                version: rawGame.latestVersion || rawGame.manifestVersion,
+                genre: rawGame.genre,
+                enabled: rawGame.status === 'disponible' || rawGame.status === 'available' || rawGame.enabled
             }
-        } catch (err: any) {
-            throw err
+            patchNotes.value = rawGame.changelog || rawGame.notes || ''
         }
 
         if (game.value) {
@@ -93,7 +101,7 @@ onMounted(async () => {
             }
 
             // Check installation status
-            if ((window as any).__TAURI__) {
+            if ((window as any).__TAURI__ || (window as any).__TAURI_INTERNALS__) {
                 await checkInstallationStatus()
                 setupInstallListeners()
             }
@@ -108,6 +116,22 @@ onMounted(async () => {
     } finally {
         isLoading.value = false
     }
+}
+
+onMounted(() => {
+    if (gameId.value) {
+        void loadGameDetails(gameId.value)
+    }
+})
+
+watch(gameId, (newId, oldId) => {
+    if (newId && newId !== oldId) {
+        void loadGameDetails(newId)
+    }
+})
+
+onUnmounted(() => {
+    activeLaunchReset?.()
 })
 
 const checkInstallationStatus = async () => {
@@ -125,6 +149,9 @@ const checkInstallationStatus = async () => {
 }
 
 const setupInstallListeners = () => {
+    if (installListenersReady) return
+    installListenersReady = true
+
     tauriAPI.onInstallProgress((data: any) => {
         const targetId = data.gameId ?? data.game_id
         if (targetId === game.value?.slug) {
@@ -149,10 +176,12 @@ const setupInstallListeners = () => {
             isInstalled.value = true
             hasUpdate.value = false
             
-            new Notification('VEXT', {
-                body: `✅ ${data.gameName ?? data.game_name ?? game.value?.gameName} installé avec succès!`,
-                silent: false
-            })
+            if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+                new Notification('VEXT', {
+                    body: `✅ ${data.gameName ?? data.game_name ?? game.value?.gameName} installé avec succès!`,
+                    silent: false
+                })
+            }
         }
     })
 
@@ -160,7 +189,6 @@ const setupInstallListeners = () => {
         const targetId = data.gameId ?? data.game_id
         if (targetId === game.value?.slug) {
             isInstalling.value = false
-            installingGameId.value = null
             installingGameId.value = null
             alertStore.showAlert({
                 title: 'Erreur d\'installation',
@@ -172,7 +200,7 @@ const setupInstallListeners = () => {
 }
 
 const installGame = async () => {
-    if (!(window as any).__TAURI__) {
+    if (!(window as any).__TAURI__ && !(window as any).__TAURI_INTERNALS__) {
         alertStore.showAlert({
             title: 'Application requise',
             message: 'L\'installation nécessite l\'application desktop',
@@ -235,7 +263,7 @@ const installGame = async () => {
 }
 
 const launchGame = async () => {
-    if (!(window as any).__TAURI__ || isRunning.value) return
+    if ((!(window as any).__TAURI__ && !(window as any).__TAURI_INTERNALS__) || isRunning.value) return
     
     const installPath = localStorage.getItem('vextInstallPath') || localStorage.getItem('etherInstallPath')
     if (!installPath) return
@@ -249,8 +277,12 @@ const launchGame = async () => {
             fallbackTimer = null
         }
         window.removeEventListener('focus', resetRunning)
+        if (activeLaunchReset === resetRunning) {
+            activeLaunchReset = null
+        }
     }
 
+    activeLaunchReset = resetRunning
     window.addEventListener('focus', resetRunning, { once: true })
     fallbackTimer = setTimeout(resetRunning, 30000)
 
@@ -258,7 +290,7 @@ const launchGame = async () => {
         await statsService.startSession(game.value.slug);
         await tauriAPI.launchGame(installPath, game.value.slug, {
             user: userStore.user,
-            token: localStorage.getItem('token')
+            token: localStorage.getItem('token') || sessionStorage.getItem('token')
         })
     } catch (err: any) {
         resetRunning()
@@ -344,7 +376,7 @@ const purchaseGame = async () => {
 }
 
 const uninstallGame = async () => {
-    if (!(window as any).__TAURI__ || !game.value) return
+    if ((!(window as any).__TAURI__ && !(window as any).__TAURI_INTERNALS__) || !game.value) return
     const installPath = localStorage.getItem('vextInstallPath') || localStorage.getItem('etherInstallPath')
     if (!installPath) return
 
@@ -544,7 +576,7 @@ const submitReview = async () => {
                                     </div>
                                     <div class="rating-display">
                                         <span class="stars">
-                                            {{ '★'.repeat(review.rating) }}{{ '☆'.repeat(5 - review.rating) }}
+                                            {{ '★'.repeat(Math.min(5, Math.max(0, Math.round(Number(review.rating) || 0)))) }}{{ '☆'.repeat(5 - Math.min(5, Math.max(0, Math.round(Number(review.rating) || 0)))) }}
                                         </span>
                                         <span class="date">{{ new Date(review.created_at).toLocaleDateString() }}</span>
                                     </div>

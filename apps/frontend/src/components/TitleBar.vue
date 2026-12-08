@@ -2,8 +2,10 @@
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { wsConnected } from '@/services/native-socket';
 import { useUserStore } from '@/stores/userStore';
+import { useUpdaterStore } from '@/stores/updaterStore';
 
 const userStore = useUserStore();
+const updaterStore = useUpdaterStore();
 const isTauri = !!window.__TAURI_INTERNALS__;
 let appWindow;
 
@@ -30,6 +32,14 @@ const close = () => appWindow?.close();
           title="Reconnexion au serveur en cours..."
           aria-label="Reconnexion au serveur en cours"
         />
+        <button
+          v-if="updaterStore.status === 'available'"
+          type="button"
+          class="update-pill"
+          @click="updaterStore.showModal = true"
+        >
+          MAJ v{{ updaterStore.updateInfo?.version }}
+        </button>
     </div>
     <div class="titlebar-controls">
       <div class="titlebar-button" @click="minimize">
@@ -88,6 +98,29 @@ const close = () => appWindow?.close();
 @keyframes ws-pulse {
   0%, 100% { opacity: 0.45; }
   50% { opacity: 1; }
+}
+
+.update-pill {
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: #a5b4fc;
+  background: rgba(99, 102, 241, 0.16);
+  border: 1px solid rgba(99, 102, 241, 0.4);
+  cursor: pointer;
+  transition: background 0.2s, border-color 0.2s, color 0.2s;
+}
+
+.update-pill:hover {
+  color: #e0e7ff;
+  background: rgba(99, 102, 241, 0.3);
+  border-color: rgba(129, 140, 248, 0.7);
 }
 
 .titlebar-controls {

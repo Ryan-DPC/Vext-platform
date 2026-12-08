@@ -422,8 +422,6 @@ const unequipItem = async (itemId: string) => {
 </template>
 
 <style scoped>
-@import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&family=Rajdhani:wght@400;600;700&display=swap');
-
 :root {
   --cyber-bg: var(--bg-primary);
   --cyber-panel: var(--glass-bg);

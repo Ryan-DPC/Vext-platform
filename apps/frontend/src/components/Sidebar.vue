@@ -1,16 +1,18 @@
 <script setup lang="ts">
 import { RouterLink, useRoute } from 'vue-router'
-import { computed, ref } from 'vue'
+import { ref } from 'vue'
 import { useFriendsStore } from '../stores/friendsStore'
+import { useUpdaterStore } from '../stores/updaterStore'
 import DownloadBar from './DownloadBar.vue'
 
 const route = useRoute()
 const friendsStore = useFriendsStore()
+const updaterStore = useUpdaterStore()
 
-const isActive = (path: string) => computed(() => route.path === path || route.path.startsWith(path + '/'))
+const isActive = (path: string) => route.path === path || route.path.startsWith(path + '/')
 
 const navItems = [
-  { name: 'Accueil', path: '/', icon: 'fas fa-home' },
+  { name: 'Accueil', path: '/home', icon: 'fas fa-home' },
   { name: 'Bibliothèque', path: '/library', icon: 'fas fa-gamepad' },
   { name: 'Boutique', path: '/store', icon: 'fas fa-shopping-bag' },
   { name: 'Marketplace', path: '/marketplace', icon: 'fas fa-exchange-alt' },
@@ -37,7 +39,7 @@ const isExpanded = ref(false)
           :to="item.path" 
           class="icon-item"
           :class="{ 
-            active: isActive(item.path).value,
+            active: isActive(item.path),
             hovered: hoveredIndex === index
           }"
           @mouseenter="hoveredIndex = index"
@@ -45,13 +47,18 @@ const isExpanded = ref(false)
           <div class="icon">
               <i :class="item.icon"></i>
               <span
-                v-if="item.path === '/social' && friendsStore.friendRequests.length > 0"
+                v-if="!isExpanded && item.path === '/social' && friendsStore.friendRequests.length > 0"
                 class="nav-badge-dot"
               >
                 {{ friendsStore.friendRequests.length }}
               </span>
+              <span
+                v-if="!isExpanded && item.path === '/settings' && updaterStore.status === 'available'"
+                class="nav-update-dot"
+                title="Mise à jour disponible"
+              />
           </div>
-          <div class="active-indicator" v-if="isActive(item.path).value"></div>
+          <div class="active-indicator" v-if="isActive(item.path)"></div>
         </RouterLink>
       </div>
 
@@ -63,7 +70,7 @@ const isExpanded = ref(false)
           :to="item.path" 
           class="label-item"
           :class="{ 
-            active: isActive(item.path).value,
+            active: isActive(item.path),
             hovered: hoveredIndex === index
           }"
           @mouseenter="hoveredIndex = index"
@@ -74,6 +81,12 @@ const isExpanded = ref(false)
             class="nav-badge-pill"
           >
             {{ friendsStore.friendRequests.length }}
+          </span>
+          <span
+            v-if="item.path === '/settings' && updaterStore.status === 'available'"
+            class="nav-update-pill"
+          >
+            MAJ
           </span>
         </RouterLink>
       </div>
@@ -254,5 +267,29 @@ const isExpanded = ref(false)
   margin-top: auto;
   padding-bottom: 16px;
   flex-shrink: 0;
+}
+
+.nav-update-dot {
+  position: absolute;
+  top: -3px;
+  right: -5px;
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: #34d399;
+  box-shadow: 0 0 6px rgba(52, 211, 153, 0.7);
+}
+
+.nav-update-pill {
+  margin-left: auto;
+  margin-right: 12px;
+  padding: 1px 7px;
+  border-radius: 9999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #a5b4fc;
+  background: rgba(99, 102, 241, 0.18);
+  border: 1px solid rgba(99, 102, 241, 0.35);
 }
 </style>

@@ -27,6 +27,7 @@ const getSocketUrl = () => {
 
 class SocketService {
     private socket: NativeSocketService | null = null;
+    private listenersRegistered = false;
     public isConnected = false;
 
     connect(token: string) {
@@ -47,6 +48,11 @@ class SocketService {
 
         // NativeSocketService handles auth via connect(token) which appends query param
         this.socket.connect(token);
+
+        if (this.listenersRegistered) {
+            return;
+        }
+        this.listenersRegistered = true;
 
         // Connection established
         this.socket.on('connect', () => {
@@ -170,20 +176,23 @@ class SocketService {
             const toastStore = useToastStore();
 
             // Update balance
-            if (data.newBalance !== undefined) {
+            if (data?.newBalance !== undefined) {
                 userStore.updateBalance('CHF', data.newBalance);
             }
+
+            const gameName = data?.game?.game_name || data?.gameName || 'votre jeu';
+            const pricePart = data?.game?.purchase_price != null ? ` pour ${data.game.purchase_price} CHF` : '';
 
             // Add notification
             notificationStore.addNotification({
                 title: 'Achat confirmé',
-                message: `Vous avez acheté ${data.game.game_name} pour ${data.game.purchase_price} CHF.`,
+                message: `Vous avez acheté ${gameName}${pricePart}.`,
                 type: 'success',
                 actionUrl: '/library'
             });
 
             // Show toast
-            toastStore.success(`Achat réussi : ${data.game.game_name}`);
+            toastStore.success(`Achat réussi : ${gameName}`);
         });
 
         this.socket.on('transaction:seller_notification', (data: any) => {
@@ -207,10 +216,59 @@ class SocketService {
             toastStore.success(data.message);
         });
 
+        // Wallet / Stripe real-time events
+        this.socket.on('wallet:updated', (data: any) => {
+            console.log('📡 Wallet updated:', data);
+            const userStore = useUserStore();
+            const notificationStore = useNotificationStore();
+            const toastStore = useToastStore();
+
+            void userStore.fetchProfile();
+            window.dispatchEvent(new CustomEvent('wallet:updated', { detail: data }));
+
+            const amt = data?.amount != null ? `${Number(data.amount).toFixed(2)} ${data?.currency || 'CHF'}` : '';
+            if (data?.type === 'deposit') {
+                toastStore.success(`Dépôt confirmé : +${amt}`);
+                notificationStore.addNotification({
+                    title: 'Portefeuille crédité',
+                    message: `Votre dépôt de ${amt} a été confirmé par Stripe.`,
+                    type: 'success',
+                    actionUrl: '/wallet'
+                });
+            } else if (data?.type === 'withdrawal') {
+                toastStore.success(`Retrait envoyé : ${amt}`);
+                notificationStore.addNotification({
+                    title: 'Retrait Stripe Connect',
+                    message: `Un transfert de ${amt} a été envoyé vers votre compte Stripe.`,
+                    type: 'success',
+                    actionUrl: '/wallet'
+                });
+            } else if (data?.type === 'refund') {
+                toastStore.info(`Remboursement traité : -${amt}`);
+            } else if (data?.type === 'dispute') {
+                toastStore.addToast({ message: 'Portefeuille gelé suite à un litige Stripe.', type: 'warning' });
+                notificationStore.addNotification({
+                    title: 'Litige Stripe ouvert',
+                    message: 'Votre portefeuille est temporairement gelé pendant la vérification du litige.',
+                    type: 'warning',
+                    actionUrl: '/wallet'
+                });
+            } else if (data?.type === 'dispute_closed') {
+                if (data?.disputeStatus === 'won' && !data?.walletFrozen) {
+                    toastStore.success('Litige clos en votre faveur : portefeuille débloqué.');
+                } else {
+                    toastStore.info(`Litige Stripe clôturé (${data?.disputeStatus || 'terminé'}).`);
+                }
+            } else if (data?.type === 'connect_updated' && data?.payoutsEnabled) {
+                toastStore.success('Compte Stripe Connect activé pour les retraits.');
+            }
+        });
+
         console.log('📡 WebSocket event listeners registered');
     }
 
     disconnect() {
+        this.isConnected = false;
         if (this.socket) {
             this.socket.disconnect();
             // Keep the instance but mark as disconnected/cleanup if needed
@@ -233,15 +291,13 @@ class SocketService {
         }
     }
 
-    off(event: string) {
+    off(event: string, callback?: (data: any) => void) {
         if (this.socket) {
-            // Remove listener not fully implemented in NativeSocketService using EventEmitter
-            // But EventEmitter has .off (alias for removeListener)
-            this.socket.off(event, () => { }); // removeAllListeners(event) might be better if no callback passed
-            // NativeSocketService extends EventEmitter, so it has off or removeListener.
-            // But we need the reference to the callback to remove specific one.
-            // For now, simple wrapper.
-            this.socket.removeAllListeners(event);
+            if (callback) {
+                this.socket.off(event, callback);
+            } else {
+                this.socket.removeAllListeners(event);
+            }
         }
     }
 

@@ -7,7 +7,14 @@ export const useThemeStore = defineStore('theme', () => {
     const darkMode = ref(localStorage.getItem('vext_dark_mode') !== 'false') // Default to true
 
     // Plugins (Mock for now, as per request to add the section)
-    const plugins = ref(JSON.parse(localStorage.getItem('vext_plugins') || '[]'))
+    let initialPlugins: any[] = []
+    try {
+        const parsed = JSON.parse(localStorage.getItem('vext_plugins') || '[]')
+        initialPlugins = Array.isArray(parsed) ? parsed : []
+    } catch {
+        initialPlugins = []
+    }
+    const plugins = ref(initialPlugins)
 
     // Actions
     function setTheme(theme: string) {

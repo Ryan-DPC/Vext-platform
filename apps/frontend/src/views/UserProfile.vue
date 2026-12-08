@@ -1,24 +1,40 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { useRoute, RouterLink } from 'vue-router'
 import axios from 'axios'
 import { getApiUrl } from '../utils/url'
 
 const route = useRoute()
-const userId = route.params.userId as string
+const userId = computed(() => route.params.userId as string)
 
 const user = ref<any>(null)
 const loading = ref(true)
 const error = ref('')
 
-onMounted(async () => {
+const loadProfile = async (id: string) => {
+  if (!id) return
+  loading.value = true
+  error.value = ''
+  user.value = null
   try {
-    const response = await axios.get(`/users/${userId}`)
+    const response = await axios.get(`/users/${id}`)
     user.value = response.data.user
   } catch (err: any) {
     error.value = err.response?.data?.message || 'Utilisateur introuvable'
   } finally {
     loading.value = false
+  }
+}
+
+onMounted(() => {
+  if (userId.value) {
+    void loadProfile(userId.value)
+  }
+})
+
+watch(userId, (newId, oldId) => {
+  if (newId && newId !== oldId) {
+    void loadProfile(newId)
   }
 })
 </script>
@@ -70,7 +86,7 @@ onMounted(async () => {
       </header>
 
       <!-- Main Content -->
-      <main class="profile-main">
+      <div class="profile-main">
         <div class="about-section">
           <div class="profile-left-column">
             <!-- Information Section -->
@@ -114,7 +130,7 @@ onMounted(async () => {
         </div>
 
         <RouterLink to="/home" class="back-link">← Retour à l'accueil</RouterLink>
-      </main>
+      </div>
     </div>
   </div>
 </template>

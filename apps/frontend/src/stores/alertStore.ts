@@ -25,7 +25,16 @@ export const useAlertStore = defineStore('alert', () => {
 
     let resolvePromise: ((value: boolean) => void) | null = null
 
+    const dismissPending = () => {
+        if (resolvePromise) {
+            const prev = resolvePromise
+            resolvePromise = null
+            prev(false)
+        }
+    }
+
     const showAlert = (opts: AlertOptions) => {
+        dismissPending()
         options.value = {
             ...opts,
             type: opts.type || 'info',
@@ -39,6 +48,7 @@ export const useAlertStore = defineStore('alert', () => {
     }
 
     const showConfirm = (opts: AlertOptions) => {
+        dismissPending()
         options.value = {
             ...opts,
             type: opts.type || 'warning',

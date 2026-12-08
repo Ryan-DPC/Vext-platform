@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, watch, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useUserStore } from '../stores/userStore'
 import { useGameStore } from '../stores/gameStore'
@@ -25,7 +25,18 @@ const { t, locale } = useI18n()
 
 
 const activeTab = ref('Account')
-const tabs = ['Account', 'Profile', 'Security', 'Notifications', 'Appearance', 'Updates']
+const tabs = ['Account', 'Profile', 'Application', 'Storage', 'Integrations', 'Security', 'Notifications', 'Appearance', 'Updates']
+const tabIcons: Record<string, string> = {
+  Account: 'fas fa-user-cog',
+  Profile: 'fas fa-id-card',
+  Application: 'fas fa-desktop',
+  Storage: 'fas fa-hdd',
+  Integrations: 'fas fa-plug',
+  Security: 'fas fa-shield-alt',
+  Notifications: 'fas fa-bell',
+  Appearance: 'fas fa-palette',
+  Updates: 'fas fa-sync-alt'
+}
 
 const form = reactive({
   username: '',
@@ -117,7 +128,20 @@ onMounted(async () => {
   }
 })
 
-// Watcher removed to defer language change
+watch(activeTab, () => {
+  statusMessage.value = ''
+  statusType.value = ''
+})
+
+watch(() => form.language, (lang) => {
+  if (['English', 'French', 'Spanish'].includes(lang)) {
+    locale.value = lang
+  }
+})
+
+onUnmounted(() => {
+  clearSteamPollTimer()
+})
 
 const saveChanges = async () => {
   statusMessage.value = ''
@@ -230,9 +254,17 @@ const addNewPlugin = () => {
 }
 
 const isLinkingSteam = ref(false)
+let steamPollTimer: ReturnType<typeof setInterval> | null = null
+const clearSteamPollTimer = () => {
+    if (steamPollTimer) {
+        clearInterval(steamPollTimer)
+        steamPollTimer = null
+    }
+}
 const linkSteamAccount = async () => {
     isLinkingSteam.value = true
     statusMessage.value = ''
+    clearSteamPollTimer()
     try {
         const res = await axios.post('/steam/link/start')
         if (res.data?.authUrl) {
@@ -240,16 +272,16 @@ const linkSteamAccount = async () => {
             statusMessage.value = 'Page Steam ouverte dans votre navigateur. Connectez-vous pour finaliser la liaison.'
             statusType.value = 'info'
             const started = Date.now()
-            const poll = setInterval(async () => {
+            steamPollTimer = setInterval(async () => {
                 if (Date.now() - started > 120000) {
-                    clearInterval(poll)
+                    clearSteamPollTimer()
                     isLinkingSteam.value = false
                     return
                 }
                 try {
                     await userStore.fetchProfile()
                     if (userStore.user?.steam_id) {
-                        clearInterval(poll)
+                        clearSteamPollTimer()
                         isLinkingSteam.value = false
                         statusMessage.value = `Compte Steam ${userStore.user.steam_username || userStore.user.steam_id} lié avec succès !`
                         statusType.value = 'success'
@@ -260,6 +292,7 @@ const linkSteamAccount = async () => {
             }, 3000)
         }
     } catch (error: any) {
+        clearSteamPollTimer()
         isLinkingSteam.value = false
         statusMessage.value = error.response?.data?.message || 'Impossible de démarrer la connexion Steam.'
         statusType.value = 'error'
@@ -346,411 +379,524 @@ const unlinkEaAccount = async () => {
 <template>
   <div class="settings-page">
     <div class="settings-container">
-      <!-- Sidebar -->
-      <div class="settings-sidebar">
+      <!-- Sidebar Navigation -->
+      <aside class="settings-sidebar">
         <div class="sidebar-header">
           <img :src="logo" alt="VEXT Logo" class="sidebar-logo" />
+          <span class="sidebar-title">Settings</span>
         </div>
-        <nav class="sidebar-nav">
-          <div 
-            v-for="tab in tabs" 
+        <nav class="sidebar-nav" aria-label="Settings sections">
+          <button
+            v-for="tab in tabs"
             :key="tab"
+            type="button"
             class="nav-item"
             :class="{ active: activeTab === tab }"
             @click="activeTab = tab"
           >
-            {{ t(`settings.tabs.${tab}`) }}
-          </div>
+            <i :class="tabIcons[tab]" class="nav-icon"></i>
+            <span class="nav-label">{{ t(`settings.tabs.${tab}`) }}</span>
+          </button>
         </nav>
-      </div>
+      </aside>
 
-      <!-- Content -->
-      <div class="settings-content">
-        <h1 class="page-title">{{ t('settings.title', { tab: t(`settings.tabs.${activeTab}`) }) }}</h1>
+      <!-- Main Content -->
+      <main class="settings-content">
+        <header class="content-header">
+          <h1 class="page-title">{{ t('settings.title', { tab: t(`settings.tabs.${activeTab}`) }) }}</h1>
+        </header>
 
         <!-- ACCOUNT TAB -->
         <div v-if="activeTab === 'Account'" class="tab-content">
-            <div class="form-group">
-            <label>{{ t('settings.account.username') }}</label>
-            <div class="input-wrapper">
-                <input v-model="form.username" type="text" />
+          <!-- General Account Info Card -->
+          <section class="settings-card">
+            <div class="card-header">
+              <h2 class="card-title">Informations du compte</h2>
+              <p class="card-desc">Gérez votre identifiant, adresse e-mail et langue de l'interface.</p>
             </div>
+            <div class="card-body">
+              <div class="form-group">
+                <label>{{ t('settings.account.username') }}</label>
+                <input v-model="form.username" type="text" class="form-input" />
+              </div>
+              <div class="form-group">
+                <label>{{ t('settings.account.email') }}</label>
+                <input v-model="form.email" type="email" class="form-input" />
+              </div>
+              <div class="form-group">
+                <label>{{ t('settings.account.language') }}</label>
+                <div class="select-wrapper">
+                  <select v-model="form.language" class="form-input form-select">
+                    <option value="English">English</option>
+                    <option value="French">Français</option>
+                    <option value="Spanish">Español</option>
+                  </select>
+                  <i class="fas fa-chevron-down select-icon"></i>
+                </div>
+              </div>
             </div>
+          </section>
+        </div>
 
-            <div class="form-group">
-            <label>{{ t('settings.account.email') }}</label>
-            <div class="input-wrapper">
-                <input v-model="form.email" type="email" />
+        <!-- INTEGRATIONS TAB -->
+        <div v-if="activeTab === 'Integrations'" class="tab-content">
+          <!-- Connected Platforms Card -->
+          <section class="settings-card">
+            <div class="card-header">
+              <h2 class="card-title">Plateformes connectées</h2>
+              <p class="card-desc">Synchronisez vos bibliothèques de jeux externes avec VEXT.</p>
             </div>
-            </div>
+            <div class="card-body">
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">
+                    <i class="fab fa-steam platform-icon steam"></i>
+                    <span>{{ userStore.user?.steam_id ? (userStore.user?.steam_username || 'Compte Steam lié') : 'Compte Steam (OpenID 2.0 + Scan local)' }}</span>
+                  </div>
+                  <p class="setting-desc">
+                    {{ userStore.user?.steam_id ? `SteamID64 : ${userStore.user.steam_id} (synchronisé avec le scan local)` : 'Liez votre compte Steam pour synchroniser toute votre bibliothèque (en plus du scan local).' }}
+                  </p>
+                </div>
+                <div class="setting-control">
+                  <button v-if="userStore.user?.steam_id" type="button" class="btn-danger" @click="unlinkSteamAccount">
+                    Délier
+                  </button>
+                  <button v-else type="button" class="btn-secondary" @click="linkSteamAccount" :disabled="isLinkingSteam">
+                    <i class="fab fa-steam"></i>
+                    <span>{{ isLinkingSteam ? 'Connexion...' : 'Se connecter avec Steam' }}</span>
+                  </button>
+                </div>
+              </div>
 
-            <div class="form-group">
-            <label>{{ t('settings.account.language') }}</label>
-            <div class="input-wrapper">
-                <select v-model="form.language">
-                <option value="English">English</option>
-                <option value="French">Français</option>
-                <option value="Spanish">Español</option>
-                </select>
-                <i class="fas fa-chevron-down input-icon"></i>
-            </div>
-            </div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">
+                    <i class="fas fa-bolt platform-icon epic"></i>
+                    <span>{{ userStore.user?.epic_id ? (userStore.user?.epic_username || 'Compte Epic Games lié') : 'Compte Epic Games (OAuth + Scan local)' }}</span>
+                  </div>
+                  <p class="setting-desc">
+                    {{ userStore.user?.epic_id ? 'Synchronisé avec votre bibliothèque Epic Games Launcher.' : 'Connectez Epic Games pour synchroniser vos jeux installés.' }}
+                  </p>
+                </div>
+                <div class="setting-control">
+                  <button v-if="userStore.user?.epic_id" type="button" class="btn-danger" @click="unlinkEpicAccount">
+                    Délier
+                  </button>
+                  <button v-else type="button" class="btn-secondary" @click="linkEpicAccount" :disabled="isLinkingEpic">
+                    <i class="fas fa-bolt"></i>
+                    <span>{{ isLinkingEpic ? 'Connexion...' : 'Se connecter avec Epic Games' }}</span>
+                  </button>
+                </div>
+              </div>
 
-            <div class="section-label">Compte Steam (OpenID 2.0 + Scan local)</div>
-            <div class="toggle-item" style="margin-bottom: 12px;">
-                <div class="toggle-info">
-                    <span class="toggle-label">
-                        <i class="fab fa-steam" style="color:#66c0f4; margin-right:6px;"></i>
-                        {{ userStore.user?.steam_id ? (userStore.user?.steam_username || 'Compte Steam lié') : 'Aucun compte Steam lié' }}
-                    </span>
-                    <span class="toggle-desc">
-                        {{ userStore.user?.steam_id ? `SteamID64 : ${userStore.user.steam_id} (synchronisé avec le scan local)` : 'Liez votre compte Steam pour synchroniser toute votre bibliothèque (en plus du scan local).' }}
-                    </span>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">
+                    <i class="fas fa-gamepad platform-icon ea"></i>
+                    <span>{{ userStore.user?.ea_id ? (userStore.user?.ea_username || 'Compte EA App lié') : 'Compte EA App (Scan local)' }}</span>
+                  </div>
+                  <p class="setting-desc">
+                    {{ userStore.user?.ea_id ? 'Synchronisé avec vos jeux EA App / Origin locaux.' : 'Connectez EA App pour détecter automatiquement vos jeux EA.' }}
+                  </p>
                 </div>
-                <div>
-                    <button v-if="userStore.user?.steam_id" type="button" class="remove-btn" @click="unlinkSteamAccount">
-                        Délier
-                    </button>
-                    <button v-else type="button" class="btn-check-updates" @click="linkSteamAccount" :disabled="isLinkingSteam">
-                        <i class="fab fa-steam"></i> {{ isLinkingSteam ? 'Connexion...' : 'Se connecter avec Steam' }}
-                    </button>
+                <div class="setting-control">
+                  <button v-if="userStore.user?.ea_id" type="button" class="btn-danger" @click="unlinkEaAccount">
+                    Délier
+                  </button>
+                  <button v-else type="button" class="btn-secondary" @click="linkEaAccount" :disabled="isLinkingEa">
+                    <i class="fas fa-gamepad"></i>
+                    <span>{{ isLinkingEa ? 'Connexion...' : 'Connecter EA App' }}</span>
+                  </button>
                 </div>
+              </div>
             </div>
+          </section>
+        </div>
 
-            <div class="section-label">Compte Epic Games (OAuth + Scan local)</div>
-            <div class="toggle-item" style="margin-bottom: 12px;">
-                <div class="toggle-info">
-                    <span class="toggle-label">
-                        <i class="fas fa-bolt" style="color:#a78bfa; margin-right:6px;"></i>
-                        {{ userStore.user?.epic_id ? (userStore.user?.epic_username || 'Compte Epic Games lié') : 'Aucun compte Epic Games lié' }}
-                    </span>
-                    <span class="toggle-desc">
-                        {{ userStore.user?.epic_id ? 'Synchronisé avec votre bibliothèque Epic Games Launcher.' : 'Connectez Epic Games pour synchroniser vos jeux installés.' }}
-                    </span>
-                </div>
-                <div>
-                    <button v-if="userStore.user?.epic_id" type="button" class="remove-btn" @click="unlinkEpicAccount">
-                        Délier
-                    </button>
-                    <button v-else type="button" class="btn-check-updates" @click="linkEpicAccount" :disabled="isLinkingEpic">
-                        <i class="fas fa-bolt"></i> {{ isLinkingEpic ? 'Connexion...' : 'Se connecter avec Epic Games' }}
-                    </button>
-                </div>
+        <!-- STORAGE TAB -->
+        <div v-if="activeTab === 'Storage'" class="tab-content">
+          <!-- Libraries / Install Drives Card -->
+          <section class="settings-card">
+            <div class="card-header card-header-row">
+              <div>
+                <h2 class="card-title">Bibliothèques (disques d'installation)</h2>
+                <p class="card-desc">
+                  Ajoutez plusieurs disques et choisissez-en un à chaque installation. Les jeux VEXT vont dans VextLibrary\vextapps\common, et les jeux Steam installés via Vext dans la bibliothèque Steam du même disque.
+                </p>
+              </div>
+              <button type="button" class="btn-secondary shrink-0" @click="changeInstallDrive">
+                <i class="fas fa-plus"></i>
+                <span>Ajouter un disque</span>
+              </button>
             </div>
+            <div class="card-body">
+              <div v-if="libraries.length === 0" class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">Aucun disque configuré</div>
+                  <p class="setting-desc">Un disque vous sera demandé lors de votre première installation.</p>
+                </div>
+              </div>
+              <div v-for="lib in libraries" :key="lib" class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">
+                    <i class="fas fa-hdd platform-icon drive"></i>
+                    <span>{{ lib }}</span>
+                    <span v-if="isDefaultLibrary(lib)" class="badge-default">
+                      <i class="fas fa-star"></i> Par défaut
+                    </span>
+                  </div>
+                  <p v-if="libraryFreeSpace(lib)" class="setting-desc">{{ libraryFreeSpace(lib) }}</p>
+                </div>
+                <div class="setting-control setting-actions">
+                  <button v-if="!isDefaultLibrary(lib)" type="button" class="btn-secondary btn-sm" @click="makeDefaultLibrary(lib)">
+                    Par défaut
+                  </button>
+                  <button v-if="libraries.length > 1" type="button" class="btn-danger btn-sm" @click="dropLibrary(lib)">
+                    Retirer
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
 
-            <div class="section-label">Compte EA App (Scan local)</div>
-            <div class="toggle-item" style="margin-bottom: 12px;">
-                <div class="toggle-info">
-                    <span class="toggle-label">
-                        <i class="fas fa-gamepad" style="color:#ff4747; margin-right:6px;"></i>
-                        {{ userStore.user?.ea_id ? (userStore.user?.ea_username || 'Compte EA App lié') : 'Aucun compte EA App lié' }}
-                    </span>
-                    <span class="toggle-desc">
-                        {{ userStore.user?.ea_id ? 'Synchronisé avec vos jeux EA App / Origin locaux.' : 'Connectez EA App pour détecter automatiquement vos jeux EA.' }}
-                    </span>
-                </div>
-                <div>
-                    <button v-if="userStore.user?.ea_id" type="button" class="remove-btn" @click="unlinkEaAccount">
-                        Délier
-                    </button>
-                    <button v-else type="button" class="btn-check-updates" @click="linkEaAccount" :disabled="isLinkingEa">
-                        <i class="fas fa-gamepad"></i> {{ isLinkingEa ? 'Connexion...' : 'Connecter EA App' }}
-                    </button>
-                </div>
+        <!-- APPLICATION TAB -->
+        <div v-if="activeTab === 'Application'" class="tab-content">
+          <!-- Desktop App Behavior Card -->
+          <section class="settings-card">
+            <div class="card-header">
+              <h2 class="card-title">Application (Bureau)</h2>
+              <p class="card-desc">Comportement de l'application VEXT sur votre système.</p>
             </div>
-
-            <div class="section-label">Bibliothèques (disques d'installation)</div>
-            <p class="toggle-desc" style="margin: 0 0 10px;">
-                Comme les dossiers de bibliothèque de Steam : ajoute plusieurs disques et choisis-en un à chaque installation.
-                Les jeux VEXT vont dans VextLibrary\vextapps\common, et les jeux Steam installés via Vext dans la bibliothèque Steam
-                du même disque (créée automatiquement si besoin).
-            </p>
-            <div v-if="libraries.length === 0" class="toggle-item" style="margin-bottom: 12px;">
-                <div class="toggle-info">
-                    <span class="toggle-label">Aucun disque configuré (demandé à la première installation)</span>
+            <div class="card-body">
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">Réduire dans la barre des tâches à la fermeture</div>
+                  <p class="setting-desc">Garde VEXT actif en arrière-plan lorsque vous fermez la fenêtre.</p>
                 </div>
+                <div class="setting-control">
+                  <label class="switch">
+                    <input type="checkbox" v-model="minimizeToTray" @change="toggleMinimizeToTray">
+                    <span class="slider round"></span>
+                  </label>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">Lancer VEXT au démarrage de Windows</div>
+                  <p class="setting-desc">Démarre automatiquement VEXT à l'ouverture de votre session Windows.</p>
+                </div>
+                <div class="setting-control">
+                  <label class="switch">
+                    <input type="checkbox" v-model="autoStart" @change="toggleAutoStart">
+                    <span class="slider round"></span>
+                  </label>
+                </div>
+              </div>
             </div>
-            <div v-for="lib in libraries" :key="lib" class="toggle-item" style="margin-bottom: 8px;">
-                <div class="toggle-info">
-                    <span class="toggle-label">
-                        <i class="fas fa-hdd" style="color:#4a9eff; margin-right:6px;"></i>
-                        {{ lib }}
-                        <i v-if="isDefaultLibrary(lib)" class="fas fa-star" style="color:#f5c518; margin-left:6px;" title="Disque par défaut"></i>
-                    </span>
-                    <span class="toggle-desc">{{ libraryFreeSpace(lib) }}</span>
-                </div>
-                <div style="display:flex; gap:8px;">
-                    <button v-if="!isDefaultLibrary(lib)" type="button" class="btn-check-updates" @click="makeDefaultLibrary(lib)">Par défaut</button>
-                    <button v-if="libraries.length > 1" type="button" class="btn-check-updates" @click="dropLibrary(lib)">Retirer</button>
-                </div>
-            </div>
-            <button type="button" class="btn-check-updates" style="margin-bottom: 12px;" @click="changeInstallDrive">
-                <i class="fas fa-plus"></i> Ajouter un disque
-            </button>
-
-            <div class="section-label">Application (Bureau)</div>
-            <div class="toggle-group">
-                <div class="toggle-item">
-                    <div class="toggle-info">
-                        <span class="toggle-label">Réduire dans la barre des tâches à la fermeture</span>
-                        <span class="toggle-desc">Garde VEXT actif en arrière-plan lorsque vous fermez la fenêtre.</span>
-                    </div>
-                    <label class="switch">
-                        <input type="checkbox" v-model="minimizeToTray" @change="toggleMinimizeToTray">
-                        <span class="slider round"></span>
-                    </label>
-                </div>
-                <div class="toggle-item">
-                    <div class="toggle-info">
-                        <span class="toggle-label">Lancer VEXT au démarrage de Windows</span>
-                        <span class="toggle-desc">Démarre automatiquement VEXT à l'ouverture de votre session Windows.</span>
-                    </div>
-                    <label class="switch">
-                        <input type="checkbox" v-model="autoStart" @change="toggleAutoStart">
-                        <span class="slider round"></span>
-                    </label>
-                </div>
-            </div>
+          </section>
         </div>
 
         <!-- PROFILE TAB -->
         <div v-if="activeTab === 'Profile'" class="tab-content">
-            <div class="form-group">
+          <section class="settings-card">
+            <div class="card-header">
+              <h2 class="card-title">{{ t('settings.tabs.Profile') }}</h2>
+              <p class="card-desc">Personnalisez votre biographie et vos liens publics.</p>
+            </div>
+            <div class="card-body">
+              <div class="form-group">
                 <label>{{ t('settings.account.bio') }}</label>
-                <div class="input-wrapper">
-                    <textarea v-model="form.bio" rows="4" placeholder="Tell us about yourself..."></textarea>
-                </div>
+                <textarea v-model="form.bio" rows="4" class="form-input form-textarea" placeholder="Tell us about yourself..."></textarea>
+              </div>
             </div>
-            
-            <div class="section-label">{{ t('settings.account.social_links') }}</div>
-            <div class="form-group">
+          </section>
+
+          <section class="settings-card">
+            <div class="card-header">
+              <h2 class="card-title">{{ t('settings.account.social_links') }}</h2>
+              <p class="card-desc">Ajoutez vos profils sociaux pour que vos amis puissent vous retrouver.</p>
+            </div>
+            <div class="card-body">
+              <div class="form-group">
                 <label>{{ t('settings.account.twitter') }}</label>
-                <div class="input-wrapper">
-                    <input v-model="form.social_links.twitter" type="text" placeholder="@username" />
-                </div>
-            </div>
-            <div class="form-group">
+                <input v-model="form.social_links.twitter" type="text" class="form-input" placeholder="@username" />
+              </div>
+              <div class="form-group">
                 <label>{{ t('settings.account.discord') }}</label>
-                <div class="input-wrapper">
-                    <input v-model="form.social_links.discord" type="text" placeholder="username#0000" />
-                </div>
-            </div>
-            <div class="form-group">
+                <input v-model="form.social_links.discord" type="text" class="form-input" placeholder="username#0000" />
+              </div>
+              <div class="form-group">
                 <label>{{ t('settings.account.website') }}</label>
-                <div class="input-wrapper">
-                    <input v-model="form.social_links.website" type="text" placeholder="https://example.com" />
-                </div>
+                <input v-model="form.social_links.website" type="text" class="form-input" placeholder="https://example.com" />
+              </div>
             </div>
+          </section>
         </div>
 
         <!-- SECURITY TAB -->
         <div v-if="activeTab === 'Security'" class="tab-content">
-            <div class="form-group">
+          <section class="settings-card">
+            <div class="card-header">
+              <h2 class="card-title">{{ t('settings.tabs.Security') }}</h2>
+              <p class="card-desc">Mettez à jour votre mot de passe pour sécuriser votre compte.</p>
+            </div>
+            <div class="card-body">
+              <div class="form-group">
                 <label>{{ t('settings.security.current_password') }}</label>
-                <div class="input-wrapper">
-                    <input v-model="passwordForm.currentPassword" type="password" />
-                </div>
-            </div>
-            <div class="form-group">
+                <input v-model="passwordForm.currentPassword" type="password" class="form-input" />
+              </div>
+              <div class="form-group">
                 <label>{{ t('settings.security.new_password') }}</label>
-                <div class="input-wrapper">
-                    <input v-model="passwordForm.newPassword" type="password" />
-                </div>
-            </div>
-            <div class="form-group">
+                <input v-model="passwordForm.newPassword" type="password" class="form-input" />
+              </div>
+              <div class="form-group">
                 <label>{{ t('settings.security.confirm_password') }}</label>
-                <div class="input-wrapper">
-                    <input v-model="passwordForm.confirmPassword" type="password" />
-                </div>
+                <input v-model="passwordForm.confirmPassword" type="password" class="form-input" />
+              </div>
+              <div class="card-actions">
+                <button type="button" class="btn-primary" @click="changePassword">
+                  {{ t('settings.security.update_btn') }}
+                </button>
+              </div>
             </div>
-            <button class="save-btn" @click="changePassword">{{ t('settings.security.update_btn') }}</button>
+          </section>
         </div>
-
-
 
         <!-- NOTIFICATIONS TAB -->
         <div v-if="activeTab === 'Notifications'" class="tab-content">
-            <div class="section-label">{{ t('settings.notifications.section_title') }}</div>
-            <div class="toggle-group">
-                <div class="toggle-item">
-                    <div class="toggle-info">
-                        <span class="toggle-label">{{ t('settings.notifications.email_updates') }}</span>
-                        <span class="toggle-desc">{{ t('settings.notifications.email_updates_desc') }}</span>
-                    </div>
-                    <label class="switch">
-                        <input type="checkbox" v-model="form.notification_preferences.email_updates">
-                        <span class="slider round"></span>
-                    </label>
-                </div>
-
-                <div class="toggle-item">
-                    <div class="toggle-info">
-                        <span class="toggle-label">{{ t('settings.notifications.push_notifications') }}</span>
-                        <span class="toggle-desc">{{ t('settings.notifications.push_notifications_desc') }}</span>
-                    </div>
-                    <label class="switch">
-                        <input type="checkbox" v-model="form.notification_preferences.push_notifications">
-                        <span class="slider round"></span>
-                    </label>
-                </div>
-
-                <div class="toggle-item">
-                    <div class="toggle-info">
-                        <span class="toggle-label">{{ t('settings.notifications.marketing_emails') }}</span>
-                        <span class="toggle-desc">{{ t('settings.notifications.marketing_emails_desc') }}</span>
-                    </div>
-                    <label class="switch">
-                        <input type="checkbox" v-model="form.notification_preferences.marketing_emails">
-                        <span class="slider round"></span>
-                    </label>
-                </div>
+          <section class="settings-card">
+            <div class="card-header">
+              <h2 class="card-title">{{ t('settings.notifications.section_title') }}</h2>
+              <p class="card-desc">Choisissez comment et quand VEXT vous informe.</p>
             </div>
+            <div class="card-body">
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">{{ t('settings.notifications.email_updates') }}</div>
+                  <p class="setting-desc">{{ t('settings.notifications.email_updates_desc') }}</p>
+                </div>
+                <div class="setting-control">
+                  <label class="switch">
+                    <input type="checkbox" v-model="form.notification_preferences.email_updates">
+                    <span class="slider round"></span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">{{ t('settings.notifications.push_notifications') }}</div>
+                  <p class="setting-desc">{{ t('settings.notifications.push_notifications_desc') }}</p>
+                </div>
+                <div class="setting-control">
+                  <label class="switch">
+                    <input type="checkbox" v-model="form.notification_preferences.push_notifications">
+                    <span class="slider round"></span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">{{ t('settings.notifications.marketing_emails') }}</div>
+                  <p class="setting-desc">{{ t('settings.notifications.marketing_emails_desc') }}</p>
+                </div>
+                <div class="setting-control">
+                  <label class="switch">
+                    <input type="checkbox" v-model="form.notification_preferences.marketing_emails">
+                    <span class="slider round"></span>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </section>
         </div>
 
         <!-- APPEARANCE TAB -->
         <div v-if="activeTab === 'Appearance'" class="tab-content">
-            <div class="section-label">{{ t('settings.appearance.display_mode') }}</div>
-            <div class="toggle-group">
-                <div class="toggle-item">
-                    <div class="toggle-info">
-                        <span class="toggle-label">{{ t('settings.appearance.dark_mode') }}</span>
-                        <span class="toggle-desc">{{ t('settings.appearance.dark_mode_desc') }}</span>
-                    </div>
-                    <label class="switch">
-                        <input type="checkbox" :checked="themeStore.darkMode" @change="themeStore.toggleDarkMode()">
-                        <span class="slider round"></span>
-                    </label>
-                </div>
+          <section class="settings-card">
+            <div class="card-header">
+              <h2 class="card-title">{{ t('settings.appearance.display_mode') }}</h2>
+              <p class="card-desc">Basculez entre le thème sombre et le thème clair.</p>
             </div>
+            <div class="card-body">
+              <div class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">{{ t('settings.appearance.dark_mode') }}</div>
+                  <p class="setting-desc">{{ t('settings.appearance.dark_mode_desc') }}</p>
+                </div>
+                <div class="setting-control">
+                  <label class="switch">
+                    <input type="checkbox" :checked="themeStore.darkMode" @change="themeStore.toggleDarkMode()">
+                    <span class="slider round"></span>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </section>
 
-            <div class="section-label">{{ t('settings.appearance.themes') }}</div>
-            <div class="themes-grid">
-                <div 
-                    v-for="theme in availableThemes" 
-                    :key="theme.id" 
-                    class="theme-card"
-                    :class="{ active: themeStore.currentTheme === theme.id }"
-                    @click="selectTheme(theme.id)"
+          <section class="settings-card">
+            <div class="card-header">
+              <h2 class="card-title">{{ t('settings.appearance.themes') }}</h2>
+              <p class="card-desc">Sélectionnez la palette visuelle de votre client VEXT.</p>
+            </div>
+            <div class="card-body">
+              <div class="themes-grid">
+                <button
+                  v-for="theme in availableThemes"
+                  :key="theme.id"
+                  type="button"
+                  class="theme-card"
+                  :class="{ active: themeStore.currentTheme === theme.id }"
+                  @click="selectTheme(theme.id)"
                 >
-                    <div class="theme-preview" :style="{ background: theme.previewColor }"></div>
-                    <div class="theme-info">
-                        <div class="theme-name">{{ theme.name }}</div>
-                        <div v-if="theme.requiredItem" class="theme-req">
-                            <i class="fas fa-lock" style="font-size: 0.8em; margin-right: 5px;"></i> {{ theme.requiredItem }}
-                        </div>
+                  <div class="theme-preview" :style="{ background: theme.previewColor }"></div>
+                  <div class="theme-info">
+                    <div class="theme-name">{{ theme.name }}</div>
+                    <div v-if="theme.requiredItem" class="theme-req">
+                      <i class="fas fa-lock"></i> {{ theme.requiredItem }}
                     </div>
-                </div>
+                  </div>
+                  <i v-if="themeStore.currentTheme === theme.id" class="fas fa-check theme-check"></i>
+                </button>
+              </div>
             </div>
+          </section>
 
-            <div class="section-label">{{ t('settings.appearance.community_plugins') }}</div>
-            <div class="plugins-list">
-                <div v-if="themeStore.plugins.length === 0" class="empty-plugins">
-                    {{ t('settings.appearance.no_plugins') }}
-                </div>
-                <div v-for="(plugin, index) in themeStore.plugins" :key="index" class="plugin-item">
-                    <div class="plugin-details">
-                        <span class="plugin-name">{{ plugin.name }}</span>
-                        <span class="plugin-version">v{{ plugin.version }}</span>
-                    </div>
-                    <div class="plugin-actions">
-                         <button class="remove-btn" @click="themeStore.removePlugin(Number(index))">{{ t('settings.appearance.remove') }}</button>
-                    </div>
-                </div>
-                <button class="add-plugin-btn" @click="addNewPlugin()">{{ t('settings.appearance.install_plugin') }}</button>
+          <section class="settings-card">
+            <div class="card-header card-header-row">
+              <div>
+                <h2 class="card-title">{{ t('settings.appearance.community_plugins') }}</h2>
+                <p class="card-desc">Gérez les extensions installées dans votre client.</p>
+              </div>
+              <button type="button" class="btn-secondary shrink-0" @click="addNewPlugin()">
+                <i class="fas fa-plus"></i>
+                <span>{{ t('settings.appearance.install_plugin') }}</span>
+              </button>
             </div>
+            <div class="card-body">
+              <div v-if="themeStore.plugins.length === 0" class="empty-state">
+                {{ t('settings.appearance.no_plugins') }}
+              </div>
+              <div v-for="(plugin, index) in themeStore.plugins" :key="index" class="setting-row">
+                <div class="setting-info">
+                  <div class="setting-label">{{ plugin.name }}</div>
+                  <p class="setting-desc">v{{ plugin.version }}</p>
+                </div>
+                <div class="setting-control">
+                  <button type="button" class="btn-danger btn-sm" @click="themeStore.removePlugin(Number(index))">
+                    {{ t('settings.appearance.remove') }}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
         </div>
 
         <!-- UPDATES TAB -->
         <div v-if="activeTab === 'Updates'" class="tab-content">
-            <div class="updates-card">
-                <div class="app-brand-info">
-                    <img :src="logo" alt="VEXT" class="app-logo-small" />
-                    <div>
-                        <h3 class="app-name">{{ t('settings.updates.client_name') }}</h3>
-                        <div class="app-version-badge">Version v{{ appVersion }} &bull; {{ t('settings.updates.channel') }}</div>
-                    </div>
+          <section class="settings-card">
+            <div class="card-header">
+              <div class="app-brand-info">
+                <img :src="logo" alt="VEXT" class="app-logo-small" />
+                <div>
+                  <h2 class="card-title">{{ t('settings.updates.client_name') }}</h2>
+                  <p class="card-desc">Version v{{ appVersion }} &bull; {{ t('settings.updates.channel') }}</p>
                 </div>
-
-                <div class="update-status-row">
-                    <div class="status-indicator">
-                        <template v-if="updaterStore.status === 'checking'">
-                            <i class="fas fa-spinner fa-spin icon-spin"></i>
-                            <span>{{ t('settings.updates.checking') }}</span>
-                        </template>
-                        <template v-else-if="updaterStore.status === 'available'">
-                            <i class="fas fa-arrow-alt-circle-up icon-available"></i>
-                            <span>{{ t('settings.updates.available', { version: 'v' + (updaterStore.updateInfo?.version || '') }) }}</span>
-                        </template>
-                        <template v-else-if="updaterStore.status === 'downloading'">
-                            <i class="fas fa-cloud-download-alt icon-downloading"></i>
-                            <span>{{ t('settings.updates.downloading', { progress: updaterStore.progress }) }}</span>
-                        </template>
-                        <template v-else-if="updaterStore.status === 'error'">
-                            <i class="fas fa-exclamation-circle icon-error"></i>
-                            <span>{{ updaterStore.errorMessage || t('settings.updates.error_default') }}</span>
-                        </template>
-                        <template v-else>
-                            <i class="fas fa-check-circle icon-success"></i>
-                            <span>{{ t('settings.updates.up_to_date') }}</span>
-                        </template>
-                    </div>
-                </div>
-
-                <div v-if="updaterStore.status === 'downloading'" class="updates-progress-bar">
-                    <div class="progress-fill" :style="{ width: updaterStore.progress + '%' }"></div>
-                </div>
-
-                <div v-if="updaterStore.updateInfo?.body" class="release-preview">
-                    <h4>{{ t('settings.updates.release_notes') }}</h4>
-                    <div class="notes-body">{{ updaterStore.updateInfo.body }}</div>
-                </div>
-
-                <div class="updates-actions">
-                    <button 
-                        class="btn-check-updates" 
-                        :disabled="updaterStore.status === 'checking' || updaterStore.status === 'downloading'" 
-                        @click="updaterStore.checkForUpdates(false)"
-                    >
-                        <i class="fas fa-sync-alt" :class="{ 'fa-spin': updaterStore.status === 'checking' }"></i>
-                        {{ t('settings.updates.check_btn') }}
-                    </button>
-
-                    <button 
-                        v-if="updaterStore.status === 'available'" 
-                        class="btn-install-now" 
-                        @click="updaterStore.startUpdate()"
-                    >
-                        <i class="fas fa-download"></i> {{ t('settings.updates.install_btn', { version: updaterStore.updateInfo?.version }) }}
-                    </button>
-                </div>
+              </div>
             </div>
+            <div class="card-body">
+              <div class="update-status-row">
+                <div class="status-indicator">
+                  <template v-if="updaterStore.status === 'checking'">
+                    <i class="fas fa-spinner fa-spin icon-spin"></i>
+                    <span>{{ t('settings.updates.checking') }}</span>
+                  </template>
+                  <template v-else-if="updaterStore.status === 'available'">
+                    <i class="fas fa-arrow-alt-circle-up icon-available"></i>
+                    <span>{{ t('settings.updates.available', { version: 'v' + (updaterStore.updateInfo?.version || '') }) }}</span>
+                  </template>
+                  <template v-else-if="updaterStore.status === 'downloading'">
+                    <i class="fas fa-cloud-download-alt icon-downloading"></i>
+                    <span>{{ t('settings.updates.downloading', { progress: updaterStore.progress }) }}</span>
+                  </template>
+                  <template v-else-if="updaterStore.status === 'error'">
+                    <i class="fas fa-exclamation-circle icon-error"></i>
+                    <span>{{ updaterStore.errorMessage || t('settings.updates.error_default') }}</span>
+                  </template>
+                  <template v-else>
+                    <i class="fas fa-check-circle icon-success"></i>
+                    <span>{{ t('settings.updates.up_to_date') }}</span>
+                  </template>
+                </div>
+              </div>
+
+              <div v-if="updaterStore.status === 'downloading'" class="updates-progress-bar">
+                <div class="progress-fill" :style="{ width: updaterStore.progress + '%' }"></div>
+              </div>
+
+              <div v-if="updaterStore.updateInfo?.body" class="release-preview">
+                <h4>{{ t('settings.updates.release_notes') }}</h4>
+                <div class="notes-body">{{ updaterStore.updateInfo.body }}</div>
+              </div>
+
+              <div class="updates-actions">
+                <button
+                  type="button"
+                  class="btn-secondary"
+                  :disabled="updaterStore.status === 'checking' || updaterStore.status === 'downloading'"
+                  @click="updaterStore.checkForUpdates(false)"
+                >
+                  <i class="fas fa-sync-alt" :class="{ 'fa-spin': updaterStore.status === 'checking' }"></i>
+                  <span>{{ t('settings.updates.check_btn') }}</span>
+                </button>
+
+                <button
+                  v-if="updaterStore.status === 'available'"
+                  type="button"
+                  class="btn-primary"
+                  @click="updaterStore.startUpdate()"
+                >
+                  <i class="fas fa-download"></i>
+                  <span>{{ t('settings.updates.install_btn', { version: updaterStore.updateInfo?.version }) }}</span>
+                </button>
+              </div>
+            </div>
+          </section>
         </div>
 
-        <button v-if="activeTab !== 'Security' && activeTab !== 'Updates'" class="save-btn" @click="saveChanges" :disabled="userStore.isLoading">
-          {{ userStore.isLoading ? t('settings.saving') : t('settings.save_btn') }}
-        </button>
-        
-        <div v-if="statusMessage" class="status-message" :class="statusType">
-          {{ statusMessage }}
+        <!-- Footer Save & Status -->
+        <div v-if="(activeTab !== 'Security' && activeTab !== 'Updates') || statusMessage" class="settings-footer">
+          <button
+            v-if="activeTab !== 'Security' && activeTab !== 'Updates'"
+            type="button"
+            class="btn-primary"
+            @click="saveChanges"
+            :disabled="userStore.isLoading"
+          >
+            {{ userStore.isLoading ? t('settings.saving') : t('settings.save_btn') }}
+          </button>
+
+          <div v-if="statusMessage" class="status-message" :class="statusType">
+            {{ statusMessage }}
+          </div>
         </div>
-      </div>
+      </main>
     </div>
     <InstallPathSelector ref="pathSelector" />
   </div>
 </template>
 
 <style scoped>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
-
 .settings-page {
   display: flex;
   justify-content: center;
   align-items: flex-start;
   min-height: 100%;
-  padding: 40px 40px 80px;
-  font-family: 'Inter', sans-serif;
+  padding: 32px 24px 64px;
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
   color: var(--text-primary);
-  position: relative;
   box-sizing: border-box;
 }
 
@@ -758,59 +904,78 @@ const unlinkEaAccount = async () => {
   display: flex;
   align-items: flex-start;
   width: 100%;
-  max-width: 920px;
-  min-height: 560px;
-  background: transparent;
-  gap: 40px;
+  max-width: 980px;
+  gap: 28px;
 }
 
-/* Sidebar */
+/* Sidebar Navigation */
 .settings-sidebar {
-  width: 250px;
+  width: 232px;
   flex-shrink: 0;
+  position: sticky;
+  top: 24px;
   background: var(--glass-bg);
-  border-radius: 20px;
-  padding: 30px 0;
+  border: 1px solid var(--glass-border);
+  border-radius: 14px;
+  padding: 16px 12px;
   display: flex;
   flex-direction: column;
-  backdrop-filter: blur(10px);
-  border: 1px solid var(--glass-border);
+  gap: 12px;
 }
 
 .sidebar-header {
-  padding: 0 30px 40px;
   display: flex;
-  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 10px 12px;
+  border-bottom: 1px solid var(--glass-border);
 }
 
 .sidebar-logo {
-  width: 60px;
-  height: 60px;
-  filter: drop-shadow(0 0 10px rgba(255, 126, 179, 0.3));
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+}
+
+.sidebar-title {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
 }
 
 .sidebar-nav {
   display: flex;
   flex-direction: column;
-  background: transparent;  
+  gap: 4px;
 }
 
 .nav-item {
-  padding: 15px 30px;
-  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 10px 12px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
   color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.9rem;
   font-weight: 500;
-  transition: all 0.3s ease;
+  text-align: left;
+  cursor: pointer;
   position: relative;
-  font-size: 1.1rem;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 
 .nav-item:hover {
+  background: rgba(255, 255, 255, 0.05);
   color: var(--text-primary);
-  background: var(--glass-border);
 }
 
 .nav-item.active {
+  background: rgba(255, 126, 179, 0.12);
   color: var(--text-primary);
   font-weight: 600;
 }
@@ -819,196 +984,305 @@ const unlinkEaAccount = async () => {
   content: '';
   position: absolute;
   left: 0;
-  top: 0;
-  bottom: 0;
-  width: 4px;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
   background: #ff7eb3;
-  box-shadow: 0 0 10px #ff7eb3;
 }
 
-/* Content */
+.nav-icon {
+  width: 16px;
+  text-align: center;
+  font-size: 0.9rem;
+  opacity: 0.85;
+}
+
+.nav-item.active .nav-icon {
+  color: #ff7eb3;
+  opacity: 1;
+}
+
+/* Main Content */
 .settings-content {
   flex: 1;
-  padding: 20px 0;
-  width: 100%; /* Ensure full width */
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.content-header {
+  padding-bottom: 4px;
 }
 
 .page-title {
-  font-size: 2rem;
+  margin: 0;
+  font-size: 1.5rem;
   font-weight: 700;
-  margin-bottom: 40px;
-  text-transform: uppercase;
-  letter-spacing: 1px;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
 }
 
+.tab-content {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+/* Setting Cards */
+.settings-card {
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.card-header {
+  padding: 18px 22px 14px;
+  border-bottom: 1px solid var(--glass-border);
+}
+
+.card-header-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.card-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.card-desc {
+  margin: 4px 0 0;
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.card-body {
+  padding: 18px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* Setting Rows (Title + Description on left, Control on right) */
+.setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--glass-border);
+}
+
+.setting-row:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.setting-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.setting-label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.setting-desc {
+  margin: 4px 0 0;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.setting-control {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+}
+
+.setting-actions {
+  gap: 8px;
+}
+
+.platform-icon {
+  font-size: 1rem;
+}
+.platform-icon.steam { color: #66c0f4; }
+.platform-icon.epic { color: #a78bfa; }
+.platform-icon.ea { color: #ff4747; }
+.platform-icon.drive { color: #4a9eff; }
+
+.badge-default {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(245, 197, 24, 0.14);
+  color: #f5c518;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+/* Form Controls */
 .form-group {
-  margin-bottom: 25px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .form-group label {
-  display: block;
-  color: #8a8a9b;
-  margin-bottom: 10px;
-  font-size: 0.95rem;
+  font-size: 0.84rem;
+  font-weight: 500;
+  color: var(--text-secondary);
 }
 
-.input-wrapper {
-  position: relative;
-  background: var(--glass-bg);
-  border-radius: 12px;
-  border: 1px solid var(--glass-border);
-  display: flex;
-  align-items: center;
-  transition: border-color 0.3s;
-}
-
-.input-wrapper:focus-within {
-  border-color: #ff7eb3;
-}
-
-.input-wrapper input,
-.input-wrapper select,
-.input-wrapper textarea {
+.form-input {
   width: 100%;
-  background: transparent;
-  border: none;
-  padding: 15px 20px;
+  box-sizing: border-box;
+  background: rgba(0, 0, 0, 0.2);
+  border: 1px solid var(--glass-border);
+  border-radius: 9px;
+  padding: 10px 14px;
   color: var(--text-primary);
-  font-size: 1rem;
   font-family: inherit;
+  font-size: 0.92rem;
   outline: none;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.form-input:focus {
+  border-color: #ff7eb3;
+  background: rgba(0, 0, 0, 0.3);
+}
+
+.form-textarea {
+  resize: vertical;
+  min-height: 92px;
+}
+
+.select-wrapper {
+  position: relative;
+}
+
+.form-select {
   appearance: none;
-  resize: none; /* For textarea */
-}
-
-/* Fix for invisible text in dropdown options */
-.input-wrapper select option {
-    background-color: var(--bg-secondary);
-    color: var(--text-primary);
-}
-
-
-.change-link {
-  color: #ff7eb3;
-  padding: 0 20px;
+  padding-right: 36px;
   cursor: pointer;
-  font-weight: 600;
-  white-space: nowrap;
 }
 
-.input-icon {
-  padding: 0 20px;
-  color: #8a8a9b;
+.form-select option {
+  background-color: var(--bg-secondary);
+  color: var(--text-primary);
+}
+
+.select-icon {
+  position: absolute;
+  right: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-secondary);
+  font-size: 0.8rem;
   pointer-events: none;
 }
 
-.save-btn {
-  margin-top: 20px;
-  width: 100%;
-  padding: 15px;
-  background: #ff7eb3;
-  border: none;
-  border-radius: 12px;
-  color: white;
-  font-weight: 700;
-  font-size: 1.1rem;
+.card-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 4px;
+}
+
+/* Buttons */
+.btn-primary,
+.btn-secondary,
+.btn-danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 9px;
+  font-family: inherit;
+  font-size: 0.88rem;
+  font-weight: 600;
+  padding: 9px 16px;
   cursor: pointer;
-  transition: all 0.3s;
-  text-transform: uppercase;
-  letter-spacing: 1px;
+  transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
 }
 
-.save-btn:hover {
-  background: #ff5c9e;
-  box-shadow: 0 0 20px rgba(255, 126, 179, 0.4);
-  transform: translateY(-2px);
+.btn-sm {
+  padding: 6px 12px;
+  font-size: 0.82rem;
 }
 
-.save-btn:disabled {
-    opacity: 0.7;
-    cursor: not-allowed;
-}
-
-.status-message {
-  margin-top: 15px;
-  padding: 10px;
-  border-radius: 8px;
-  text-align: center;
-  font-weight: 500;
-}
-
-.status-message.success {
-  background: rgba(46, 204, 113, 0.2);
-  color: #2ecc71;
-  border: 1px solid rgba(46, 204, 113, 0.3);
-}
-
-.status-message.error {
-  background: rgba(231, 76, 60, 0.2);
-  color: #e74c3c;
-  border: 1px solid rgba(231, 76, 60, 0.3);
-}
-
-.status-message.info {
-  background: rgba(52, 152, 219, 0.2);
-  color: #3498db;
-  border: 1px solid rgba(52, 152, 219, 0.3);
-}
-
-.section-label {
-    color: var(--text-primary);
-    font-size: 1.1rem;
-    font-weight: 600;
-    margin-bottom: 20px;
-    margin-top: 30px;
-    border-bottom: 1px solid var(--glass-border);
-    padding-bottom: 10px;
-}
-
-/* Toggle Switch */
-.toggle-group {
-    display: flex;
-    flex-direction: column;
-    gap: 20px;
-}
-
-.toggle-item {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 15px;
-    padding: 15px;
-    background: var(--glass-bg);
-    border-radius: 12px;
-    border: 1px solid var(--glass-border);
-}
-
-.toggle-info {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-    padding-right: 16px;
-}
-
-.toggle-label {
-    font-weight: 600;
-    color: var(--text-primary);
-}
-
-.toggle-desc {
-    font-size: 0.85rem;
-    color: var(--text-secondary);
-}
-
-.switch {
-  position: relative;
-  display: inline-block;
-  width: 50px;
-  height: 26px;
+.shrink-0 {
   flex-shrink: 0;
 }
 
-.switch input { 
+.btn-primary {
+  background: #ff7eb3;
+  border: 1px solid #ff7eb3;
+  color: #14121b;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: #ff66a6;
+  border-color: #ff66a6;
+}
+
+.btn-primary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.btn-secondary {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--glass-border);
+  color: var(--text-primary);
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.btn-secondary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn-danger {
+  background: rgba(231, 76, 60, 0.14);
+  border: 1px solid rgba(231, 76, 60, 0.3);
+  color: #f87171;
+}
+
+.btn-danger:hover {
+  background: rgba(231, 76, 60, 0.24);
+}
+
+/* Toggle Switch */
+.switch {
+  position: relative;
+  display: inline-block;
+  width: 44px;
+  height: 24px;
+  flex-shrink: 0;
+}
+
+.switch input {
   opacity: 0;
   width: 0;
   height: 0;
@@ -1017,302 +1291,293 @@ const unlinkEaAccount = async () => {
 .slider {
   position: absolute;
   cursor: pointer;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background-color: #2c2c3a;
-  transition: .4s;
+  inset: 0;
+  background-color: rgba(255, 255, 255, 0.14);
+  transition: background-color 0.2s ease;
 }
 
-.slider:before {
+.slider::before {
   position: absolute;
-  content: "";
-  height: 20px;
-  width: 20px;
+  content: '';
+  height: 18px;
+  width: 18px;
   left: 3px;
   bottom: 3px;
-  background-color: white;
-  transition: .4s;
+  background-color: #ffffff;
+  transition: transform 0.2s ease;
 }
 
 input:checked + .slider {
   background-color: #ff7eb3;
 }
 
-input:focus + .slider {
-  box-shadow: 0 0 1px #ff7eb3;
+input:focus-visible + .slider {
+  outline: 2px solid #ff7eb3;
+  outline-offset: 2px;
 }
 
-input:checked + .slider:before {
-  transform: translateX(24px);
+input:checked + .slider::before {
+  transform: translateX(20px);
 }
 
-/* Rounded sliders */
 .slider.round {
-  border-radius: 34px;
+  border-radius: 999px;
 }
 
-.slider.round:before {
+.slider.round::before {
   border-radius: 50%;
 }
 
 /* Themes Grid */
 .themes-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-    gap: 20px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 12px;
 }
 
 .theme-card {
-    background: var(--bg-secondary);
-    border: 2px solid transparent;
-    border-radius: 12px;
-    overflow: hidden;
-    cursor: pointer;
-    transition: all 0.3s ease;
-    padding: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  position: relative;
+  background: rgba(0, 0, 0, 0.18);
+  border: 1px solid var(--glass-border);
+  border-radius: 10px;
+  padding: 10px;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
 .theme-card:hover {
-    transform: translateY(-5px);
-    border-color: var(--accent-color);
+  border-color: rgba(255, 255, 255, 0.25);
 }
 
 .theme-card.active {
-    border-color: var(--accent-color);
-    box-shadow: 0 0 15px var(--accent-glow);
+  border-color: #ff7eb3;
+  background: rgba(255, 126, 179, 0.08);
 }
 
 .theme-preview {
-    height: 80px;
-    border-radius: 8px;
-    margin-bottom: 10px;
-    box-shadow: inset 0 0 10px rgba(0,0,0,0.2);
+  height: 56px;
+  border-radius: 6px;
+  margin-bottom: 10px;
 }
 
 .theme-info {
-    text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .theme-name {
-    font-weight: 600;
-    color: var(--text-primary);
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text-primary);
 }
 
 .theme-req {
-    font-size: 0.75rem;
-    color: var(--text-secondary);
-    margin-top: 5px;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 
-/* Plugins */
-.plugins-list {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
+.theme-check {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  color: #ffffff;
+  background: rgba(0, 0, 0, 0.55);
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.72rem;
 }
 
-.plugin-item {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 15px;
-    background: var(--bg-secondary);
-    border-radius: 8px;
-    border: 1px solid var(--border-color);
-}
-
-.plugin-details {
-    display: flex;
-    flex-direction: column;
-}
-
-.plugin-name {
-    font-weight: 600;
-    color: var(--text-primary);
-}
-
-.plugin-version {
-    font-size: 0.8rem;
-    color: var(--text-secondary);
-}
-
-.remove-btn {
-    background: rgba(231, 76, 60, 0.2);
-    color: #e74c3c;
-    border: 1px solid rgba(231, 76, 60, 0.3);
-    padding: 6px 12px;
-    font-size: 0.8rem;
-    border-radius: 8px;
-    cursor: pointer;
-    font-weight: 600;
-    transition: all 0.2s;
-}
-
-.remove-btn:hover {
-    background: rgba(231, 76, 60, 0.4);
-}
-
-.add-plugin-btn {
-    margin-top: 15px;
-    background: transparent;
-    border: 2px dashed var(--glass-border);
-    color: var(--text-secondary);
-    padding: 15px;
-    border-radius: 10px;
-    cursor: pointer;
-    font-weight: 600;
-    transition: all 0.2s;
-}
-
-.add-plugin-btn:hover {
-    border-color: var(--accent-color);
-    color: var(--accent-color);
+.empty-state {
+  font-size: 0.88rem;
+  color: var(--text-secondary);
+  padding: 8px 0;
 }
 
 /* Updates Tab */
-.updates-card {
-    background: rgba(30, 25, 45, 0.6);
-    border: 1px solid rgba(255, 126, 179, 0.2);
-    border-radius: 12px;
-    padding: 24px;
-    display: flex;
-    flex-direction: column;
-    gap: 20px;
-}
-
 .app-brand-info {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    padding-bottom: 16px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  gap: 14px;
 }
 
 .app-logo-small {
-    width: 48px;
-    height: 48px;
-    object-fit: contain;
-}
-
-.app-name {
-    margin: 0;
-    font-size: 1.15rem;
-    color: white;
-    font-weight: 700;
-}
-
-.app-version-badge {
-    font-size: 0.85rem;
-    color: #ff7eb3;
-    font-weight: 500;
-    margin-top: 4px;
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
 }
 
 .update-status-row {
-    padding: 14px 18px;
-    background: rgba(0, 0, 0, 0.25);
-    border-radius: 8px;
-    border: 1px solid rgba(255, 255, 255, 0.06);
+  padding: 12px 14px;
+  background: rgba(0, 0, 0, 0.2);
+  border: 1px solid var(--glass-border);
+  border-radius: 9px;
 }
 
 .status-indicator {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    font-size: 0.95rem;
-    color: #d1d5db;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.9rem;
+  color: var(--text-primary);
 }
 
-.icon-spin { color: #7afcff; font-size: 1.1rem; }
-.icon-available { color: #7afcff; font-size: 1.2rem; }
-.icon-downloading { color: #ff7eb3; font-size: 1.2rem; }
-.icon-error { color: #ef4444; font-size: 1.1rem; }
-.icon-success { color: #00e676; font-size: 1.1rem; }
+.icon-spin,
+.icon-available { color: #60a5fa; }
+.icon-downloading { color: #ff7eb3; }
+.icon-error { color: #f87171; }
+.icon-success { color: #34d399; }
 
 .updates-progress-bar {
-    width: 100%;
-    height: 8px;
-    background: rgba(255, 255, 255, 0.08);
-    border-radius: 4px;
-    overflow: hidden;
+  width: 100%;
+  height: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+  overflow: hidden;
 }
 
 .progress-fill {
-    height: 100%;
-    background: linear-gradient(90deg, #ff7eb3, #7afcff);
-    transition: width 0.2s ease;
-    box-shadow: 0 0 10px rgba(122, 252, 255, 0.5);
+  height: 100%;
+  background: #ff7eb3;
+  transition: width 0.2s ease;
 }
 
 .release-preview {
-    background: rgba(0, 0, 0, 0.3);
-    border: 1px solid rgba(255, 255, 255, 0.06);
-    border-radius: 8px;
-    padding: 14px;
+  background: rgba(0, 0, 0, 0.2);
+  border: 1px solid var(--glass-border);
+  border-radius: 9px;
+  padding: 12px 14px;
 }
+
 .release-preview h4 {
-    margin: 0 0 8px 0;
-    font-size: 0.8rem;
-    color: #ff7eb3;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
+  margin: 0 0 6px;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
 }
+
 .notes-body {
-    font-size: 0.84rem;
-    color: #cbd5e1;
-    line-height: 1.45;
-    white-space: pre-wrap;
+  font-size: 0.84rem;
+  color: var(--text-primary);
+  line-height: 1.45;
+  white-space: pre-wrap;
 }
 
 .updates-actions {
-    display: flex;
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* Footer */
+.settings-footer {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+}
+
+.status-message {
+  padding: 8px 14px;
+  border-radius: 8px;
+  font-size: 0.86rem;
+  font-weight: 500;
+}
+
+.status-message.success {
+  background: rgba(46, 204, 113, 0.14);
+  color: #34d399;
+  border: 1px solid rgba(46, 204, 113, 0.28);
+}
+
+.status-message.error {
+  background: rgba(231, 76, 60, 0.14);
+  color: #f87171;
+  border: 1px solid rgba(231, 76, 60, 0.28);
+}
+
+.status-message.info {
+  background: rgba(52, 152, 219, 0.14);
+  color: #60a5fa;
+  border: 1px solid rgba(52, 152, 219, 0.28);
+}
+
+/* Responsive: collapse sidebar to horizontal tabs on narrow / quarter-screen windows */
+@media (max-width: 768px) {
+  .settings-page {
+    padding: 16px 14px 48px;
+  }
+
+  .settings-container {
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .settings-sidebar {
+    position: static;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 10px;
+    gap: 8px;
+  }
+
+  .sidebar-header {
+    display: none;
+  }
+
+  .sidebar-nav {
+    flex-direction: row;
+    overflow-x: auto;
+    gap: 6px;
+    padding-bottom: 2px;
+    scrollbar-width: thin;
+  }
+
+  .nav-item {
+    width: auto;
+    white-space: nowrap;
+    padding: 8px 12px;
+    flex-shrink: 0;
+  }
+
+  .nav-item.active::before {
+    left: 10px;
+    right: 10px;
+    top: auto;
+    bottom: 0;
+    width: auto;
+    height: 2px;
+    border-radius: 2px 2px 0 0;
+  }
+
+  .card-header-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .setting-row {
+    flex-direction: column;
+    align-items: flex-start;
     gap: 12px;
-    flex-wrap: wrap;
-    margin-top: 8px;
-}
+  }
 
-.btn-check-updates {
-    background: rgba(255, 255, 255, 0.08);
-    border: 1px solid rgba(255, 255, 255, 0.15);
-    color: white;
-    padding: 10px 20px;
-    border-radius: 8px;
-    font-size: 0.9rem;
-    font-weight: 600;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    transition: all 0.2s;
-}
-.btn-check-updates:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.15);
-    border-color: rgba(255, 255, 255, 0.3);
-}
-.btn-check-updates:disabled {
-    opacity: 0.6;
-    cursor: not-allowed;
-}
-
-.btn-install-now {
-    background: linear-gradient(135deg, #ff7eb3, #ff5c9e);
-    border: none;
-    color: white;
-    padding: 10px 22px;
-    border-radius: 8px;
-    font-size: 0.9rem;
-    font-weight: 700;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    box-shadow: 0 0 15px rgba(255, 126, 179, 0.4);
-    transition: all 0.2s;
-}
-.btn-install-now:hover {
-    box-shadow: 0 0 22px rgba(255, 126, 179, 0.7);
-    transform: translateY(-1px);
+  .setting-control {
+    width: 100%;
+    justify-content: flex-end;
+  }
 }
 </style>

@@ -141,7 +141,13 @@ export class NativeSocketService {
     private emitLocal(event: string, data: any) {
         const list = this.listeners.get(event);
         if (list) {
-            list.forEach(cb => cb(data));
+            [...list].forEach(cb => {
+                try {
+                    cb(data);
+                } catch (err) {
+                    console.error(`WS listener error for ${event}:`, err);
+                }
+            });
         }
     }
 
