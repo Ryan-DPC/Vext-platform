@@ -122,6 +122,10 @@ const fr = {
     dark: 'Sombre',
     light: 'Clair',
     language: 'Langue',
+    notifications: 'Notifications',
+    on: 'Oui',
+    off: 'Non',
+    notificationsError: "Impossible d'enregistrer ce réglage. Réessayez.",
     version: 'Version',
     logout: 'Se déconnecter'
   },
@@ -293,6 +297,10 @@ const en: Strings = {
     dark: 'Dark',
     light: 'Light',
     language: 'Language',
+    notifications: 'Notifications',
+    on: 'On',
+    off: 'Off',
+    notificationsError: "Couldn't save this setting. Try again.",
     version: 'Version',
     logout: 'Log out'
   },

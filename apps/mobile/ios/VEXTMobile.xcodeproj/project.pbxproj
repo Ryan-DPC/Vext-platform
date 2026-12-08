@@ -380,6 +380,7 @@
 					"-lc++",
 				);
 				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_DEBUG";
+				DEVELOPMENT_TEAM = YPN47FF6BM;
 				PRODUCT_BUNDLE_IDENTIFIER = ch.vext.mobile;
 				PRODUCT_NAME = VEXTMobile;
 				SWIFT_OBJC_BRIDGING_HEADER = "VEXTMobile/VEXTMobile-Bridging-Header.h";
@@ -412,6 +413,7 @@
 					"-lc++",
 				);
 				OTHER_SWIFT_FLAGS = "$(inherited) -D EXPO_CONFIGURATION_RELEASE";
+				DEVELOPMENT_TEAM = YPN47FF6BM;
 				PRODUCT_BUNDLE_IDENTIFIER = ch.vext.mobile;
 				PRODUCT_NAME = VEXTMobile;
 				SWIFT_OBJC_BRIDGING_HEADER = "VEXTMobile/VEXTMobile-Bridging-Header.h";

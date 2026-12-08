@@ -4,6 +4,7 @@ import {
   FriendRequest,
   Group,
   GroupMessage,
+  NotificationPreferences,
   QrInspectedSession,
   QuickCodePayload,
   UserSearchResult,
@@ -178,6 +179,11 @@ class VextApiClient {
   async getMe(): Promise<VextUser> {
     const data = await this.request<any>('/users/me');
     return (data?.user || data) as VextUser;
+  }
+
+  /** Replaces the whole preferences object on the server: always send every field. */
+  async updateNotificationPreferences(prefs: NotificationPreferences): Promise<void> {
+    await this.request('/users/me', { method: 'PUT', body: { notification_preferences: prefs } });
   }
 
   // Push notifications

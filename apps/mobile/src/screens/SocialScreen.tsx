@@ -21,24 +21,35 @@ import { Friend, FriendRequest, Group, UserSearchResult } from '../types/vext';
 import { sortFriendsByPresence } from '../utils/qrAuth';
 import { Avatar } from '../components/Avatar';
 
-type SocialTab = 'friends' | 'requests' | 'groups' | 'add';
+export type SocialTab = 'friends' | 'requests' | 'groups' | 'add';
 
 interface SocialScreenProps {
   onOpenFriendChat: (friend: Friend) => void;
   onOpenGroupChat: (group: Group) => void;
   onRequestsCountChange?: (count: number) => void;
+  /** Sub-tab to show once (e.g. after tapping a friend-request notification). */
+  focusTab?: SocialTab | null;
+  onFocusHandled?: () => void;
 }
 
 export const SocialScreen: React.FC<SocialScreenProps> = ({
   onOpenFriendChat,
   onOpenGroupChat,
-  onRequestsCountChange
+  onRequestsCountChange,
+  focusTab,
+  onFocusHandled
 }) => {
   const { serverUrl, wsConnected } = useAuth();
   const styles = useStyles();
   const { colors, t } = usePrefs();
 
-  const [tab, setTab] = useState<SocialTab>('friends');
+  const [tab, setTab] = useState<SocialTab>(focusTab || 'friends');
+
+  useEffect(() => {
+    if (!focusTab) return;
+    setTab(focusTab);
+    onFocusHandled?.();
+  }, [focusTab, onFocusHandled]);
   const [friends, setFriends] = useState<Friend[]>([]);
   const [requests, setRequests] = useState<FriendRequest[]>([]);
   const [groups, setGroups] = useState<Group[]>([]);

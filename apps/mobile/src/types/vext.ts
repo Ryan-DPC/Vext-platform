@@ -5,8 +5,15 @@ export interface UserBalances {
   gbp?: number;
 }
 
+export interface NotificationPreferences {
+  email_updates?: boolean;
+  push_notifications?: boolean;
+  marketing_emails?: boolean;
+}
+
 export interface VextUser {
   id: string;
+  notification_preferences?: NotificationPreferences;
   username: string;
   email?: string;
   profile_pic?: string | null;

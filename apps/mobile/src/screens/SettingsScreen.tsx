@@ -1,5 +1,5 @@
-import React from 'react';
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import Constants from 'expo-constants';
@@ -7,6 +7,8 @@ import { createThemedStyles, usePrefs } from '../context/PreferencesContext';
 import { fonts } from '../theme/typography';
 import { useAuth } from '../context/AuthContext';
 import { Avatar } from '../components/Avatar';
+import { apiClient } from '../services/api';
+import { registerForPushNotifications } from '../services/notifications';
 
 type IconName = keyof typeof Ionicons.glyphMap;
 
@@ -110,9 +112,37 @@ function SegmentedPicker<T extends string>({
 }
 
 export const SettingsScreen: React.FC = () => {
-  const { user, serverUrl, logout } = useAuth();
+  const { user, serverUrl, logout, refreshProfile } = useAuth();
   const { colors, t, theme, setTheme, language, setLanguage } = usePrefs();
   const styles = useStyles();
+
+  // Server-side switch (notification_preferences.push_notifications, on by default).
+  const serverPushEnabled = user?.notification_preferences?.push_notifications !== false;
+  const [pushEnabled, setPushEnabled] = useState(serverPushEnabled);
+  const [savingPush, setSavingPush] = useState(false);
+  useEffect(() => setPushEnabled(serverPushEnabled), [serverPushEnabled]);
+
+  const togglePush = async (next: boolean) => {
+    if (!user || savingPush) return;
+    setPushEnabled(next);
+    setSavingPush(true);
+    try {
+      // The server replaces the whole object: keep the other preferences as they are.
+      const current = user.notification_preferences || {};
+      await apiClient.updateNotificationPreferences({
+        email_updates: current.email_updates ?? true,
+        marketing_emails: current.marketing_emails ?? false,
+        push_notifications: next
+      });
+      if (next) void registerForPushNotifications(language);
+      await refreshProfile().catch(() => {});
+    } catch {
+      setPushEnabled(!next);
+      Alert.alert(t.settings.notifications, t.settings.notificationsError);
+    } finally {
+      setSavingPush(false);
+    }
+  };
 
   if (!user) return null;
 
@@ -215,6 +245,23 @@ export const SettingsScreen: React.FC = () => {
               options={[
                 { value: 'fr', label: 'FR' },
                 { value: 'en', label: 'EN' }
+              ]}
+            />
+          }
+        />
+        <SettingsRow
+          icon={pushEnabled ? 'notifications-outline' : 'notifications-off-outline'}
+          iconColor={colors.amber}
+          iconBg={colors.bgSurface}
+          label={t.settings.notifications}
+          trailing={
+            <SegmentedPicker
+              accessibilityLabel={t.settings.notifications}
+              value={pushEnabled ? 'on' : 'off'}
+              onChange={(v) => void togglePush(v === 'on')}
+              options={[
+                { value: 'on', label: t.settings.on },
+                { value: 'off', label: t.settings.off }
               ]}
             />
           }

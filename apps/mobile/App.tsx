@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Image, StyleSheet, Text, View } from 'react-native';
 import { Camera } from 'expo-camera';
 import { StatusBar } from 'expo-status-bar';
@@ -17,7 +17,7 @@ import { LoginScreen } from './src/screens/LoginScreen';
 import { RegisterScreen } from './src/screens/RegisterScreen';
 import { VerifyEmailScreen } from './src/screens/VerifyEmailScreen';
 import { QrAuthScreen } from './src/screens/QrAuthScreen';
-import { SocialScreen } from './src/screens/SocialScreen';
+import { SocialScreen, SocialTab } from './src/screens/SocialScreen';
 import { ChatScreen, ChatTarget } from './src/screens/ChatScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
 import { BottomTabBar, MobileTab } from './src/components/BottomTabBar';
@@ -46,6 +46,8 @@ const MainNavigator: React.FC = () => {
   const [activeTab, setActiveTab] = useState<MobileTab>('social');
   const [chatTarget, setChatTarget] = useState<ChatTarget | null>(null);
   const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
+  const [socialFocus, setSocialFocus] = useState<SocialTab | null>(null);
+  const clearSocialFocus = useCallback(() => setSocialFocus(null), []);
 
   useEffect(() => {
     void (async () => {
@@ -113,7 +115,7 @@ const MainNavigator: React.FC = () => {
     } else if (data.type === 'friend-request' || data.type === 'friend-accepted') {
       setChatTarget(null);
       setActiveTab('social');
-      if (data.type === 'friend-request') setPendingRequestsCount((n) => Math.max(n, 1));
+      setSocialFocus(data.type === 'friend-request' ? 'requests' : 'friends');
     }
   }, [isAuthenticated, pendingPush]);
 
@@ -171,6 +173,8 @@ const MainNavigator: React.FC = () => {
             onOpenFriendChat={(friend) => setChatTarget({ type: 'friend', friend })}
             onOpenGroupChat={(group) => setChatTarget({ type: 'group', group })}
             onRequestsCountChange={setPendingRequestsCount}
+            focusTab={socialFocus}
+            onFocusHandled={clearSocialFocus}
           />
         ) : activeTab === 'auth' ? (
           <QrAuthScreen />
