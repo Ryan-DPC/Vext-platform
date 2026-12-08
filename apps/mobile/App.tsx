@@ -1,17 +1,26 @@
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Image, StyleSheet, Text, View } from 'react-native';
+import { Camera } from 'expo-camera';
 import { StatusBar } from 'expo-status-bar';
+import { useFonts } from 'expo-font';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from './src/context/AuthContext';
-import { colors } from './src/theme/colors';
+import {
+  createThemedStyles,
+  PreferencesProvider,
+  usePrefs
+} from './src/context/PreferencesContext';
+import { lightColors } from './src/theme/colors';
+import { fontAssets, fonts } from './src/theme/typography';
 import { LoginScreen } from './src/screens/LoginScreen';
 import { RegisterScreen } from './src/screens/RegisterScreen';
 import { VerifyEmailScreen } from './src/screens/VerifyEmailScreen';
 import { QrAuthScreen } from './src/screens/QrAuthScreen';
 import { SocialScreen } from './src/screens/SocialScreen';
 import { ChatScreen, ChatTarget } from './src/screens/ChatScreen';
-import { ProfileScreen } from './src/screens/ProfileScreen';
+import { SettingsScreen } from './src/screens/SettingsScreen';
 import { BottomTabBar, MobileTab } from './src/components/BottomTabBar';
+import { AppHeader } from './src/components/AppHeader';
 import { apiClient } from './src/services/api';
 
 type AuthRoute =
@@ -21,10 +30,25 @@ type AuthRoute =
 
 const MainNavigator: React.FC = () => {
   const { isLoading, isAuthenticated } = useAuth();
+  const styles = useStyles();
+  const { colors, t } = usePrefs();
   const [authRoute, setAuthRoute] = useState<AuthRoute>({ name: 'login' });
-  const [activeTab, setActiveTab] = useState<MobileTab>('qr');
+  const [activeTab, setActiveTab] = useState<MobileTab>('social');
   const [chatTarget, setChatTarget] = useState<ChatTarget | null>(null);
   const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const current = await Camera.getCameraPermissionsAsync();
+        if (current.status === 'undetermined') {
+          await Camera.requestCameraPermissionsAsync();
+        }
+      } catch {
+        // Ignore on unsupported platforms (e.g. web)
+      }
+    })();
+  }, []);
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -43,7 +67,7 @@ const MainNavigator: React.FC = () => {
       <View style={styles.splash}>
         <Image source={require('./assets/logo.png')} style={styles.splashLogo} />
         <ActivityIndicator size="large" color={colors.pink} />
-        <Text style={styles.splashText}>Chargement de VEXT Mobile...</Text>
+        <Text style={styles.splashText}>{t.app.loading}</Text>
       </View>
     );
   }
@@ -81,17 +105,18 @@ const MainNavigator: React.FC = () => {
 
   return (
     <View style={styles.shell}>
+      <AppHeader />
       <View style={styles.screenArea}>
-        {activeTab === 'qr' ? (
-          <QrAuthScreen />
-        ) : activeTab === 'social' ? (
+        {activeTab === 'social' ? (
           <SocialScreen
             onOpenFriendChat={(friend) => setChatTarget({ type: 'friend', friend })}
             onOpenGroupChat={(group) => setChatTarget({ type: 'group', group })}
             onRequestsCountChange={setPendingRequestsCount}
           />
+        ) : activeTab === 'auth' ? (
+          <QrAuthScreen />
         ) : (
-          <ProfileScreen />
+          <SettingsScreen />
         )}
       </View>
       <BottomTabBar
@@ -104,17 +129,33 @@ const MainNavigator: React.FC = () => {
 };
 
 export default function App() {
+  const [fontsLoaded, fontError] = useFonts(fontAssets);
+
+  if (!fontsLoaded && !fontError) {
+    return <View style={fontGateStyle} />;
+  }
+
   return (
     <SafeAreaProvider>
-      <AuthProvider>
-        <StatusBar style="light" />
-        <MainNavigator />
-      </AuthProvider>
+      <PreferencesProvider>
+        <AuthProvider>
+          <ThemedStatusBar />
+          <MainNavigator />
+        </AuthProvider>
+      </PreferencesProvider>
     </SafeAreaProvider>
   );
 }
 
-const styles = StyleSheet.create({
+const ThemedStatusBar: React.FC = () => {
+  const { theme } = usePrefs();
+  return <StatusBar style={theme === 'dark' ? 'light' : 'dark'} />;
+};
+
+const fontGateStyle = { flex: 1, backgroundColor: lightColors.bgPrimary };
+
+const useStyles = createThemedStyles((colors) =>
+  StyleSheet.create({
   shell: {
     flex: 1,
     backgroundColor: colors.bgPrimary
@@ -137,6 +178,7 @@ const styles = StyleSheet.create({
   splashText: {
     color: colors.textSecondary,
     fontSize: 14,
-    fontWeight: '600'
+    fontFamily: fonts.medium
   }
-});
+})
+);

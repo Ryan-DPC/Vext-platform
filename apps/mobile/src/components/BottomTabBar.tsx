@@ -3,9 +3,10 @@ import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors } from '../theme/colors';
+import { createThemedStyles, usePrefs } from '../context/PreferencesContext';
+import { fonts } from '../theme/typography';
 
-export type MobileTab = 'qr' | 'social' | 'profile';
+export type MobileTab = 'social' | 'auth' | 'settings';
 
 interface BottomTabBarProps {
   activeTab: MobileTab;
@@ -19,6 +20,8 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
   pendingRequestsCount = 0
 }) => {
   const insets = useSafeAreaInsets();
+  const styles = useStyles();
+  const { colors, t } = usePrefs();
 
   const handlePress = (tab: MobileTab) => {
     try {
@@ -36,20 +39,25 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
     activeIcon: keyof typeof Ionicons.glyphMap;
     badge?: number;
   }[] = [
-    { key: 'qr', label: 'QR / 3-3', icon: 'qr-code-outline', activeIcon: 'qr-code' },
     {
       key: 'social',
-      label: 'Social',
+      label: t.tabs.social,
       icon: 'people-outline',
       activeIcon: 'people',
       badge: pendingRequestsCount
     },
-    { key: 'profile', label: 'Profil', icon: 'person-circle-outline', activeIcon: 'person-circle' }
+    {
+      key: 'auth',
+      label: t.tabs.auth,
+      icon: 'shield-checkmark-outline',
+      activeIcon: 'shield-checkmark'
+    },
+    { key: 'settings', label: t.tabs.settings, icon: 'settings-outline', activeIcon: 'settings' }
   ];
 
   return (
     <View style={[styles.wrapper, { paddingBottom: Math.max(insets.bottom, 10) }]}>
-      <View style={styles.bar}>
+      <View style={styles.bar} accessibilityRole="tablist">
         {items.map((item) => {
           const active = activeTab === item.key;
           return (
@@ -58,12 +66,15 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
               style={[styles.tab, active && styles.tabActive]}
               onPress={() => handlePress(item.key)}
               activeOpacity={0.8}
+              accessibilityRole="tab"
+              accessibilityLabel={item.label}
+              accessibilityState={{ selected: active }}
             >
-              <View style={styles.iconWrap}>
+              <View>
                 <Ionicons
                   name={active ? item.activeIcon : item.icon}
-                  size={22}
-                  color={active ? colors.pink : colors.textSecondary}
+                  size={24}
+                  color={active ? colors.textPrimary : colors.textSecondary}
                 />
                 {item.badge && item.badge > 0 ? (
                   <View style={styles.badge}>
@@ -71,7 +82,6 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
                   </View>
                 ) : null}
               </View>
-              <Text style={[styles.label, active && styles.labelActive]}>{item.label}</Text>
             </TouchableOpacity>
           );
         })}
@@ -80,58 +90,47 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
-  wrapper: {
-    paddingHorizontal: 16,
-    paddingTop: 6,
-    backgroundColor: colors.bgPrimary
-  },
-  bar: {
-    flexDirection: 'row',
-    backgroundColor: colors.bgCard,
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: 6
-  },
-  tab: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 8,
-    borderRadius: 16,
-    gap: 3
-  },
-  tabActive: {
-    backgroundColor: 'rgba(255, 126, 179, 0.14)'
-  },
-  iconWrap: {
-    position: 'relative'
-  },
-  badge: {
-    position: 'absolute',
-    top: -4,
-    right: -10,
-    minWidth: 16,
-    height: 16,
-    borderRadius: 8,
-    backgroundColor: colors.pink,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 4
-  },
-  badgeText: {
-    color: '#ffffff',
-    fontSize: 10,
-    fontWeight: '800'
-  },
-  label: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: colors.textSecondary
-  },
-  labelActive: {
-    color: colors.pink,
-    fontWeight: '800'
-  }
-});
+const useStyles = createThemedStyles((colors) =>
+  StyleSheet.create({
+    wrapper: {
+      paddingHorizontal: 16,
+      paddingTop: 6,
+      backgroundColor: colors.bgPrimary
+    },
+    bar: {
+      flexDirection: 'row',
+      backgroundColor: colors.bgCard,
+      borderRadius: 22,
+      borderWidth: 1,
+      borderColor: colors.border,
+      padding: 6
+    },
+    tab: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingVertical: 12,
+      borderRadius: 16
+    },
+    tabActive: {
+      backgroundColor: colors.bgSurface
+    },
+    badge: {
+      position: 'absolute',
+      top: -4,
+      right: -10,
+      minWidth: 16,
+      height: 16,
+      borderRadius: 8,
+      backgroundColor: colors.pink,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: 4
+    },
+    badgeText: {
+      color: colors.onAccent,
+      fontSize: 10,
+      fontFamily: fonts.bold
+    }
+  })
+);

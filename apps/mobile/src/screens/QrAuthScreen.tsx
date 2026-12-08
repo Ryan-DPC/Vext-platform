@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Linking,
   ScrollView,
   StyleSheet,
   Text,
@@ -11,19 +12,19 @@ import { BarcodeScanningResult, CameraView, useCameraPermissions } from 'expo-ca
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors } from '../theme/colors';
+import { createThemedStyles, usePrefs } from '../context/PreferencesContext';
+import { fonts } from '../theme/typography';
 import { apiClient } from '../services/api';
 import { QrInspectedSession, QuickCodePayload } from '../types/vext';
-import { formatThreeThreeCode, parseQrLoginPayload } from '../utils/qrAuth';
-import { SixDigitCodeInput } from '../components/SixDigitCodeInput';
+import { parseQrLoginPayload } from '../utils/qrAuth';
 import { ApprovalModal } from '../components/ApprovalModal';
 
 type QrScreenMode = 'scanner' | 'code';
 
 export const QrAuthScreen: React.FC = () => {
-  const insets = useSafeAreaInsets();
   const [mode, setMode] = useState<QrScreenMode>('scanner');
+  const styles = useStyles();
+  const { colors, t } = usePrefs();
   const [permission, requestPermission] = useCameraPermissions();
 
   // Scanner state
@@ -44,17 +45,30 @@ export const QrAuthScreen: React.FC = () => {
   const [quickLoading, setQuickLoading] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [copied, setCopied] = useState(false);
-  const [revokedManually, setRevokedManually] = useState(false);
-
-  // Desktop -> Mobile manual 3-3 pairing code state
-  const [desktopCode, setDesktopCode] = useState('');
 
   const showBanner = useCallback((type: 'success' | 'error' | 'info', text: string) => {
     setBanner({ type, text });
   }, []);
 
+  // Banners dismiss themselves; errors stay a little longer so they can be read.
+  useEffect(() => {
+    if (!banner) return;
+    const id = setTimeout(() => setBanner(null), banner.type === 'error' ? 6000 : 4000);
+    return () => clearTimeout(id);
+  }, [banner]);
+
+  const selectMode = (next: QrScreenMode) => {
+    if (next === mode) return;
+    try {
+      void Haptics.selectionAsync();
+    } catch {
+      // Haptics optional
+    }
+    setMode(next);
+  };
+
+  // A code is only created when the user asks for one (no auto-generation on tab entry).
   const fetchQuickCode = useCallback(async () => {
-    setRevokedManually(false);
     setQuickLoading(true);
     try {
       const payload = await apiClient.generateQuickCode();
@@ -62,12 +76,11 @@ export const QrAuthScreen: React.FC = () => {
       setSecondsLeft(payload.expiresIn || 90);
       setCopied(false);
     } catch (err: any) {
-      setRevokedManually(true);
-      showBanner('error', err?.message || 'Impossible de générer un code 3 - 3.');
+      showBanner('error', err?.message || t.auth.codeError);
     } finally {
       setQuickLoading(false);
     }
-  }, [showBanner]);
+  }, [showBanner, t]);
 
   // Countdown tick for mobile 3-3 quick code
   useEffect(() => {
@@ -78,20 +91,13 @@ export const QrAuthScreen: React.FC = () => {
     return () => clearInterval(id);
   }, [quickCode, secondsLeft]);
 
-  // Auto-generate quick code when user enters 3-3 tab if none active
-  useEffect(() => {
-    if (mode === 'code' && !revokedManually && (!quickCode || secondsLeft <= 0) && !quickLoading) {
-      void fetchQuickCode();
-    }
-  }, [mode, revokedManually, quickCode, secondsLeft, quickLoading, fetchQuickCode]);
-
   const handleBarcodeScanned = async (result: BarcodeScanningResult) => {
     if (scanLockRef.current || pendingSession || inspecting) return;
     scanLockRef.current = true;
 
     const parsed = parseQrLoginPayload(result.data);
     if (!parsed) {
-      showBanner('error', 'Ce QR code n\'est pas un QR code de connexion VEXT.');
+      showBanner('error', t.auth.notVextQr);
       setTimeout(() => {
         scanLockRef.current = false;
       }, 2000);
@@ -111,30 +117,10 @@ export const QrAuthScreen: React.FC = () => {
       const session = await apiClient.inspectQrSession({ challengeId: parsed.challengeId });
       setPendingSession(session);
     } catch (err: any) {
-      showBanner('error', err?.message || 'QR code invalide ou expiré.');
+      showBanner('error', err?.message || t.auth.invalidQr);
       setTimeout(() => {
         scanLockRef.current = false;
       }, 1600);
-    } finally {
-      setInspecting(false);
-    }
-  };
-
-  const handleInspectDesktopCode = async (digitsOverride?: string) => {
-    const target = (digitsOverride ?? desktopCode).replace(/\D/g, '');
-    if (target.length !== 6) {
-      showBanner('error', 'Veuillez saisir les 6 chiffres du code affiché sur le PC.');
-      return;
-    }
-
-    setInspecting(true);
-    setBanner(null);
-    setApprovalError(null);
-    try {
-      const session = await apiClient.inspectQrSession({ pairingCode: target });
-      setPendingSession(session);
-    } catch (err: any) {
-      showBanner('error', err?.message || 'Code 3 - 3 introuvable ou expiré.');
     } finally {
       setInspecting(false);
     }
@@ -152,11 +138,10 @@ export const QrAuthScreen: React.FC = () => {
         // Haptics optional
       }
       setPendingSession(null);
-      setDesktopCode('');
       scanLockRef.current = false;
-      showBanner('success', 'Connexion approuvée ! Votre appareil est maintenant connecté.');
+      showBanner('success', t.auth.approved);
     } catch (err: any) {
-      setApprovalError(err?.message || 'Impossible de valider la connexion.');
+      setApprovalError(err?.message || t.auth.approveError);
     } finally {
       setApprovalLoading(false);
     }
@@ -172,10 +157,16 @@ export const QrAuthScreen: React.FC = () => {
     } finally {
       setApprovalLoading(false);
       setPendingSession(null);
-      setDesktopCode('');
       scanLockRef.current = false;
-      showBanner('info', 'Demande de connexion refusée.');
+      showBanner('info', t.auth.declined);
     }
+  };
+
+  const handleExpired = () => {
+    setPendingSession(null);
+    setApprovalError(null);
+    scanLockRef.current = false;
+    showBanner('info', t.approval.expired);
   };
 
   const handleCopyQuickCode = async () => {
@@ -191,15 +182,14 @@ export const QrAuthScreen: React.FC = () => {
   };
 
   const handleRevokeQuickCode = async () => {
-    setRevokedManually(true);
     setQuickLoading(true);
     try {
       await apiClient.revokeQuickCode();
       setQuickCode(null);
       setSecondsLeft(0);
-      showBanner('info', 'Code rapide révoqué.');
+      showBanner('info', t.auth.revoked);
     } catch (err: any) {
-      showBanner('error', err?.message || 'Erreur lors de la révocation.');
+      showBanner('error', err?.message || t.auth.revokeError);
     } finally {
       setQuickLoading(false);
     }
@@ -211,25 +201,20 @@ export const QrAuthScreen: React.FC = () => {
     quickCode && quickCode.expiresIn > 0
       ? Math.max(0, Math.min(100, (secondsLeft / quickCode.expiresIn) * 100))
       : 0;
+  const codeActive = Boolean(quickCode) && secondsLeft > 0;
+  const timerColor =
+    secondsLeft <= 5 ? colors.red : secondsLeft <= 10 ? colors.amber : colors.pink;
 
   return (
-    <View style={[styles.root, { paddingTop: Math.max(insets.top + 10, 20) }]}>
-      <View style={styles.header}>
-        <View>
-          <Text style={styles.headerTitle}>Connexion rapide</Text>
-          <Text style={styles.headerSubtitle}>QR Code ou Code à 6 chiffres (3 - 3)</Text>
-        </View>
-        <View style={styles.shieldPill}>
-          <Ionicons name="shield-checkmark" size={14} color={colors.cyan} />
-          <Text style={styles.shieldText}>VEXT Auth</Text>
-        </View>
-      </View>
-
+    <View style={styles.root}>
       {/* Segmented Mode Control */}
-      <View style={styles.segmentBar}>
+      <View style={styles.segmentBar} accessibilityRole="tablist">
         <TouchableOpacity
           style={[styles.segmentBtn, mode === 'scanner' && styles.segmentBtnActive]}
-          onPress={() => setMode('scanner')}
+          onPress={() => selectMode('scanner')}
+          activeOpacity={0.7}
+          accessibilityRole="tab"
+          accessibilityState={{ selected: mode === 'scanner' }}
         >
           <Ionicons
             name="qr-code-outline"
@@ -237,13 +222,16 @@ export const QrAuthScreen: React.FC = () => {
             color={mode === 'scanner' ? colors.textPrimary : colors.textSecondary}
           />
           <Text style={[styles.segmentText, mode === 'scanner' && styles.segmentTextActive]}>
-            Scanner QR
+            {t.auth.scanQr}
           </Text>
         </TouchableOpacity>
 
         <TouchableOpacity
           style={[styles.segmentBtn, mode === 'code' && styles.segmentBtnActive]}
-          onPress={() => setMode('code')}
+          onPress={() => selectMode('code')}
+          activeOpacity={0.7}
+          accessibilityRole="tab"
+          accessibilityState={{ selected: mode === 'code' }}
         >
           <Ionicons
             name="keypad-outline"
@@ -251,7 +239,7 @@ export const QrAuthScreen: React.FC = () => {
             color={mode === 'code' ? colors.textPrimary : colors.textSecondary}
           />
           <Text style={[styles.segmentText, mode === 'code' && styles.segmentTextActive]}>
-            Code 3 - 3
+            {t.auth.code}
           </Text>
         </TouchableOpacity>
       </View>
@@ -302,15 +290,24 @@ export const QrAuthScreen: React.FC = () => {
               <View style={styles.permIconCircle}>
                 <Ionicons name="camera-outline" size={34} color={colors.pink} />
               </View>
-              <Text style={styles.permTitle}>Accès à la caméra requis</Text>
-              <Text style={styles.permDesc}>
-                Autorisez la caméra pour scanner instantanément le QR code affiché sur le launcher PC VEXT.
-              </Text>
-              <TouchableOpacity style={styles.btnPrimary} onPress={requestPermission}>
-                <Text style={styles.btnPrimaryText}>Autoriser la caméra</Text>
+              <Text style={styles.permTitle}>{t.auth.cameraRequired}</Text>
+              <Text style={styles.permDesc}>{t.auth.cameraDescription}</Text>
+              <TouchableOpacity
+                style={styles.btnPrimary}
+                onPress={() => {
+                  if (permission.canAskAgain === false) {
+                    void Linking.openSettings();
+                  } else {
+                    void requestPermission();
+                  }
+                }}
+              >
+                <Text style={styles.btnPrimaryText}>
+                  {permission.canAskAgain === false ? t.auth.openSettings : t.auth.allowCamera}
+                </Text>
               </TouchableOpacity>
               <TouchableOpacity style={styles.btnGhost} onPress={() => setMode('code')}>
-                <Text style={styles.btnGhostText}>Utiliser le code 3 - 3 à la place</Text>
+                <Text style={styles.btnGhostText}>{t.auth.useCodeInstead}</Text>
               </TouchableOpacity>
             </View>
           ) : (
@@ -335,146 +332,127 @@ export const QrAuthScreen: React.FC = () => {
 
                   {inspecting ? (
                     <View style={styles.inspectingBadge}>
-                      <ActivityIndicator color="#ffffff" size="small" />
-                      <Text style={styles.inspectingText}>Lecture de la session...</Text>
+                      <ActivityIndicator color={colors.white} size="small" />
+                      <Text style={styles.inspectingText}>{t.auth.readingSession}</Text>
                     </View>
                   ) : null}
 
                   <TouchableOpacity
                     style={[styles.torchBtn, torchOn && styles.torchBtnActive]}
                     onPress={() => setTorchOn((prev) => !prev)}
+                    accessibilityLabel={t.auth.torch}
                   >
                     <Ionicons
                       name={torchOn ? 'flash' : 'flash-outline'}
                       size={20}
-                      color={torchOn ? colors.bgPrimary : '#ffffff'}
+                      color={torchOn ? colors.bgPrimary : colors.white}
                     />
                   </TouchableOpacity>
                 </View>
               </View>
 
-              <Text style={styles.scanHint}>
-                Placez le QR code du launcher PC dans le cadre pour vous connecter instantanément.
-              </Text>
-
-              <TouchableOpacity style={styles.manualLinkBtn} onPress={() => setMode('code')}>
-                <Ionicons name="keypad-outline" size={16} color={colors.cyan} />
-                <Text style={styles.manualLinkText}>
-                  Saisir le code 3 - 3 manuellement
-                </Text>
-              </TouchableOpacity>
+              <View style={styles.stepsCard}>
+                <Text style={styles.stepsTitle}>{t.auth.connectTitle}</Text>
+                {t.auth.steps.map((step, index) => (
+                  <View key={index} style={styles.stepRow}>
+                    <View style={styles.stepBadge}>
+                      <Text style={styles.stepBadgeText}>{index + 1}</Text>
+                    </View>
+                    <Text style={styles.stepText}>{step}</Text>
+                  </View>
+                ))}
+              </View>
             </View>
           )}
         </ScrollView>
       ) : (
         <ScrollView contentContainerStyle={styles.codeScroll} showsVerticalScrollIndicator={false}>
-          {/* Section 1: Mobile -> Desktop Steam-Guard style 3-3 code */}
-          <View style={styles.quickCard}>
-            <View style={styles.cardTopRow}>
-              <View style={styles.cardBadgePink}>
-                <Ionicons name="key-outline" size={14} color={colors.pink} />
-                <Text style={styles.cardBadgePinkText}>Mobile → PC</Text>
+          {/* Mobile -> Desktop Steam-Guard style 3-3 code */}
+          {!quickCode ? (
+            <View style={styles.idleCard}>
+              <View style={styles.permIconCircle}>
+                <Ionicons name="keypad-outline" size={30} color={colors.pink} />
               </View>
-              <Text style={styles.countdownText}>
-                {secondsLeft > 0 ? `${secondsLeft}s` : 'Expiré'}
-              </Text>
+              <Text style={styles.permTitle}>{t.auth.connectTitle}</Text>
+              <Text style={styles.permDesc}>{t.auth.codeIdle}</Text>
+              <TouchableOpacity
+                style={[styles.btnPrimary, quickLoading && styles.btnDisabled]}
+                onPress={fetchQuickCode}
+                disabled={quickLoading}
+              >
+                {quickLoading ? (
+                  <ActivityIndicator color={colors.onAccent} />
+                ) : (
+                  <Text style={styles.btnPrimaryText}>{t.auth.generateCode}</Text>
+                )}
+              </TouchableOpacity>
             </View>
-
-            <Text style={styles.cardTitle}>Votre code rapide 3 - 3</Text>
-            <Text style={styles.cardSubtitle}>
-              Tapez ce code sur l'onglet « Code 3 - 3 » du launcher PC pour vous connecter sans mot de passe.
-            </Text>
-
-            <TouchableOpacity
-              style={styles.bigCodeDisplay}
-              onPress={handleCopyQuickCode}
-              activeOpacity={0.85}
-              disabled={!quickCode || secondsLeft <= 0}
-            >
-              {quickLoading && !quickCode ? (
-                <ActivityIndicator color={colors.pink} />
-              ) : (
-                <View style={styles.bigCodeRow}>
+          ) : (
+            <View style={styles.codeSection}>
+              <TouchableOpacity
+                style={styles.codeTap}
+                onPress={handleCopyQuickCode}
+                activeOpacity={0.7}
+                disabled={!codeActive}
+              >
+                <View style={[styles.bigCodeRow, !codeActive && styles.bigCodeExpired]}>
                   <Text style={styles.bigCodeDigits}>{splitLeft}</Text>
                   <Text style={styles.bigCodeSep}>—</Text>
                   <Text style={styles.bigCodeDigits}>{splitRight}</Text>
                 </View>
-              )}
-              <Text style={styles.tapCopyHint}>
-                {copied
-                  ? '✓ Code copié dans le presse-papiers'
-                  : quickCode && secondsLeft > 0
-                    ? `Touchez pour copier (${formatThreeThreeCode(quickCode.code)})`
-                    : 'Appuyez sur Nouveau code'}
-              </Text>
-            </TouchableOpacity>
-
-            <View style={styles.progressTrack}>
-              <View style={[styles.progressFill, { width: `${progressPct}%` }]} />
-            </View>
-
-            <View style={styles.quickActionsRow}>
-              <TouchableOpacity
-                style={styles.btnSecondary}
-                onPress={fetchQuickCode}
-                disabled={quickLoading}
-              >
-                <Ionicons name="refresh" size={16} color={colors.cyan} />
-                <Text style={styles.btnSecondaryText}>Nouveau code</Text>
+                <Text style={[styles.tapCopyHint, !codeActive && { color: colors.red }]}>
+                  {!codeActive ? t.auth.expired : copied ? t.auth.copied : t.auth.tapToCopy}
+                </Text>
               </TouchableOpacity>
 
-              <TouchableOpacity
-                style={styles.btnOutlineDanger}
-                onPress={handleRevokeQuickCode}
-                disabled={quickLoading || !quickCode}
-              >
-                <Ionicons name="close-circle-outline" size={16} color={colors.red} />
-                <Text style={styles.btnOutlineDangerText}>Révoquer</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
+              <View style={styles.timerRow}>
+                <View style={styles.progressTrack}>
+                  <View
+                    style={[
+                      styles.progressFill,
+                      { width: `${progressPct}%`, backgroundColor: timerColor }
+                    ]}
+                  />
+                </View>
+                <Text
+                  style={[
+                    styles.countdownText,
+                    { color: codeActive && secondsLeft > 10 ? colors.textSecondary : timerColor }
+                  ]}
+                >
+                  {codeActive ? `${secondsLeft} s` : t.auth.expiredShort}
+                </Text>
+              </View>
 
-          {/* Section 2: Desktop -> Mobile manual 3-3 pairing */}
-          <View style={styles.pairCard}>
-            <View style={styles.cardTopRow}>
-              <View style={styles.cardBadgeCyan}>
-                <Ionicons name="desktop-outline" size={14} color={colors.cyan} />
-                <Text style={styles.cardBadgeCyanText}>PC → Mobile</Text>
+              <Text style={styles.codeHelp}>{t.auth.codeHelp}</Text>
+
+              <View style={styles.quickActionsRow}>
+                <TouchableOpacity
+                  style={styles.btnSecondary}
+                  onPress={fetchQuickCode}
+                  disabled={quickLoading}
+                >
+                  {quickLoading ? (
+                    <ActivityIndicator color={colors.cyan} size="small" />
+                  ) : (
+                    <Ionicons name="refresh" size={16} color={colors.cyan} />
+                  )}
+                  <Text style={styles.btnSecondaryText}>{t.auth.newCode}</Text>
+                </TouchableOpacity>
+
+                {codeActive ? (
+                  <TouchableOpacity
+                    style={styles.btnOutlineDanger}
+                    onPress={handleRevokeQuickCode}
+                    disabled={quickLoading}
+                  >
+                    <Ionicons name="close-circle-outline" size={16} color={colors.red} />
+                    <Text style={styles.btnOutlineDangerText}>{t.auth.revoke}</Text>
+                  </TouchableOpacity>
+                ) : null}
               </View>
             </View>
-
-            <Text style={styles.cardTitle}>Connecter un PC via son code 3 - 3</Text>
-            <Text style={styles.cardSubtitle}>
-              Saisissez le code à 6 chiffres affiché sous le QR code du launcher PC.
-            </Text>
-
-            <View style={styles.pairInputWrap}>
-              <SixDigitCodeInput
-                value={desktopCode}
-                onChange={setDesktopCode}
-                onComplete={(digits) => {
-                  void handleInspectDesktopCode(digits);
-                }}
-                disabled={inspecting}
-                accent="cyan"
-              />
-            </View>
-
-            <TouchableOpacity
-              style={[
-                styles.btnPrimary,
-                (inspecting || desktopCode.replace(/\D/g, '').length !== 6) && styles.btnDisabled
-              ]}
-              onPress={() => handleInspectDesktopCode()}
-              disabled={inspecting || desktopCode.replace(/\D/g, '').length !== 6}
-            >
-              {inspecting ? (
-                <ActivityIndicator color="#ffffff" />
-              ) : (
-                <Text style={styles.btnPrimaryText}>VÉRIFIER L'APPAREIL</Text>
-              )}
-            </TouchableOpacity>
-          </View>
+          )}
         </ScrollView>
       )}
 
@@ -485,57 +463,25 @@ export const QrAuthScreen: React.FC = () => {
         error={approvalError}
         onApprove={handleApprove}
         onReject={handleReject}
+        onExpired={handleExpired}
       />
     </View>
   );
 };
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((colors) =>
+  StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: colors.bgPrimary,
     paddingHorizontal: 18
   },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 14
-  },
-  headerTitle: {
-    fontSize: 22,
-    fontWeight: '900',
-    color: colors.textPrimary
-  },
-  headerSubtitle: {
-    fontSize: 12,
-    color: colors.textSecondary,
-    marginTop: 2
-  },
-  shieldPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: 'rgba(122, 252, 255, 0.1)',
-    borderWidth: 1,
-    borderColor: colors.borderCyan,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999
-  },
-  shieldText: {
-    color: colors.cyan,
-    fontSize: 11,
-    fontWeight: '700'
-  },
   segmentBar: {
     flexDirection: 'row',
-    backgroundColor: colors.bgCard,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: 4,
-    gap: 6,
+    backgroundColor: colors.bgSurface,
+    borderRadius: 14,
+    padding: 3,
+    gap: 4,
     marginBottom: 14
   },
   segmentBtn: {
@@ -544,17 +490,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 7,
-    paddingVertical: 10,
-    borderRadius: 12
+    paddingVertical: 9,
+    borderRadius: 11
   },
   segmentBtnActive: {
-    backgroundColor: 'rgba(255, 126, 179, 0.2)',
-    borderWidth: 1,
-    borderColor: colors.borderPink
+    backgroundColor: colors.bgCard,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.borderStrong
   },
   segmentText: {
     color: colors.textSecondary,
-    fontWeight: '700',
+    fontFamily: fonts.semiBold,
     fontSize: 13
   },
   segmentTextActive: {
@@ -570,20 +516,21 @@ const styles = StyleSheet.create({
     marginBottom: 12
   },
   bannerSuccess: {
-    backgroundColor: 'rgba(46, 204, 113, 0.12)',
-    borderColor: 'rgba(46, 204, 113, 0.35)'
+    backgroundColor: colors.greenSoft,
+    borderColor: colors.greenBorder
   },
   bannerError: {
-    backgroundColor: 'rgba(255, 71, 87, 0.14)',
-    borderColor: 'rgba(255, 71, 87, 0.35)'
+    backgroundColor: colors.redSoft,
+    borderColor: colors.redBorder
   },
   bannerInfo: {
-    backgroundColor: 'rgba(122, 252, 255, 0.1)',
+    backgroundColor: colors.accentSecondarySoft,
     borderColor: colors.borderCyan
   },
   bannerText: {
     flex: 1,
     color: colors.textPrimary,
+    fontFamily: fonts.regular,
     fontSize: 13
   },
   scannerScroll: {
@@ -608,7 +555,7 @@ const styles = StyleSheet.create({
     width: 72,
     height: 72,
     borderRadius: 36,
-    backgroundColor: 'rgba(255, 126, 179, 0.12)',
+    backgroundColor: colors.accentSoft,
     borderWidth: 1,
     borderColor: colors.borderPink,
     alignItems: 'center',
@@ -617,11 +564,12 @@ const styles = StyleSheet.create({
   },
   permTitle: {
     fontSize: 19,
-    fontWeight: '800',
+    fontFamily: fonts.bold,
     color: colors.textPrimary,
     marginBottom: 8
   },
   permDesc: {
+    fontFamily: fonts.regular,
     fontSize: 13,
     color: colors.textSecondary,
     textAlign: 'center',
@@ -633,11 +581,11 @@ const styles = StyleSheet.create({
   },
   cameraFrame: {
     width: '100%',
-    height: 360,
+    height: 320,
     borderRadius: 26,
     overflow: 'hidden',
     borderWidth: 1.5,
-    borderColor: colors.borderCyan,
+    borderColor: colors.borderStrong,
     backgroundColor: '#000000',
     position: 'relative'
   },
@@ -662,12 +610,12 @@ const styles = StyleSheet.create({
     position: 'absolute',
     width: 34,
     height: 34,
-    borderColor: colors.pink
+    borderColor: colors.white
   },
-  tl: { top: 0, left: 0, borderTopWidth: 4, borderLeftWidth: 4, borderTopLeftRadius: 12 },
-  tr: { top: 0, right: 0, borderTopWidth: 4, borderRightWidth: 4, borderTopRightRadius: 12 },
-  bl: { bottom: 0, left: 0, borderBottomWidth: 4, borderLeftWidth: 4, borderBottomLeftRadius: 12 },
-  br: { bottom: 0, right: 0, borderBottomWidth: 4, borderRightWidth: 4, borderBottomRightRadius: 12 },
+  tl: { top: 0, left: 0, borderTopWidth: 3, borderLeftWidth: 3, borderTopLeftRadius: 12 },
+  tr: { top: 0, right: 0, borderTopWidth: 3, borderRightWidth: 3, borderTopRightRadius: 12 },
+  bl: { bottom: 0, left: 0, borderBottomWidth: 3, borderLeftWidth: 3, borderBottomLeftRadius: 12 },
+  br: { bottom: 0, right: 0, borderBottomWidth: 3, borderRightWidth: 3, borderBottomRightRadius: 12 },
   torchBtn: {
     position: 'absolute',
     right: 16,
@@ -675,7 +623,7 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: 'rgba(15, 10, 21, 0.72)',
+    backgroundColor: colors.overlayDark,
     borderWidth: 1,
     borderColor: colors.border,
     alignItems: 'center',
@@ -692,156 +640,143 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: 'rgba(15, 10, 21, 0.85)',
+    backgroundColor: colors.overlayDark,
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 999
   },
   inspectingText: {
-    color: '#ffffff',
+    color: colors.white,
     fontSize: 12,
-    fontWeight: '700'
+    fontFamily: fonts.semiBold
   },
-  scanHint: {
-    marginTop: 14,
-    fontSize: 13,
-    color: colors.textSecondary,
-    textAlign: 'center',
-    lineHeight: 19,
-    paddingHorizontal: 10
-  },
-  manualLinkBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginTop: 14,
-    paddingVertical: 10,
-    paddingHorizontal: 16,
-    borderRadius: 999,
+  stepsCard: {
+    width: '100%',
+    marginTop: 16,
     backgroundColor: colors.bgCard,
-    borderWidth: 1,
-    borderColor: colors.borderCyan
-  },
-  manualLinkText: {
-    color: colors.cyan,
-    fontSize: 13,
-    fontWeight: '700'
-  },
-  codeScroll: {
-    gap: 16,
-    paddingBottom: 28
-  },
-  quickCard: {
-    backgroundColor: colors.bgCard,
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: colors.borderPink,
-    padding: 18
-  },
-  pairCard: {
-    backgroundColor: colors.bgCard,
-    borderRadius: 22,
+    borderRadius: 20,
     borderWidth: 1,
     borderColor: colors.border,
-    padding: 18
+    paddingHorizontal: 18,
+    paddingVertical: 16,
+    gap: 10
   },
-  cardTopRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 10
+  stepsTitle: {
+    fontFamily: fonts.bold,
+    fontSize: 16,
+    color: colors.textPrimary,
+    marginBottom: 2
   },
-  cardBadgePink: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: 'rgba(255, 126, 179, 0.14)',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999
-  },
-  cardBadgePinkText: {
-    color: colors.pink,
-    fontSize: 11,
-    fontWeight: '800'
-  },
-  cardBadgeCyan: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: 'rgba(122, 252, 255, 0.12)',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999
-  },
-  cardBadgeCyanText: {
-    color: colors.cyan,
-    fontSize: 11,
-    fontWeight: '800'
-  },
-  countdownText: {
-    color: colors.cyan,
-    fontWeight: '800',
-    fontSize: 13
-  },
-  cardTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: colors.textPrimary
-  },
-  cardSubtitle: {
-    fontSize: 12,
-    color: colors.textSecondary,
-    lineHeight: 18,
-    marginTop: 4
-  },
-  bigCodeDisplay: {
-    marginTop: 14,
-    backgroundColor: colors.bgPrimary,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: colors.border,
-    paddingVertical: 18,
-    paddingHorizontal: 14,
-    alignItems: 'center'
-  },
-  bigCodeRow: {
+  stepRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12
   },
-  bigCodeDigits: {
-    fontSize: 34,
-    fontWeight: '900',
-    letterSpacing: 4,
+  stepBadge: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: colors.accentSoft,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  stepBadgeText: {
+    fontFamily: fonts.bold,
+    fontSize: 12,
     color: colors.pink
   },
+  stepText: {
+    flex: 1,
+    fontFamily: fonts.regular,
+    fontSize: 14,
+    lineHeight: 19,
+    color: colors.textSecondary
+  },
+  idleCard: {
+    backgroundColor: colors.bgCard,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: 24,
+    alignItems: 'center'
+  },
+  btnDisabled: {
+    opacity: 0.6
+  },
+  bigCodeExpired: {
+    opacity: 0.35
+  },
+  codeScroll: {
+    paddingTop: 24,
+    paddingBottom: 28
+  },
+  codeSection: {
+    paddingHorizontal: 4
+  },
+  codeTap: {
+    alignItems: 'center',
+    paddingVertical: 12
+  },
+  bigCodeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 16
+  },
+  bigCodeDigits: {
+    fontSize: 54,
+    fontFamily: fonts.bold,
+    letterSpacing: 1,
+    color: colors.textPrimary,
+    fontVariant: ['tabular-nums']
+  },
   bigCodeSep: {
-    fontSize: 28,
-    fontWeight: '900',
-    color: colors.cyan
+    fontSize: 32,
+    fontFamily: fonts.medium,
+    color: colors.textMuted
   },
   tapCopyHint: {
     marginTop: 8,
-    fontSize: 12,
+    fontFamily: fonts.regular,
+    fontSize: 13,
+    color: colors.textSecondary
+  },
+  timerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginTop: 28
+  },
+  countdownText: {
+    minWidth: 36,
+    textAlign: 'right',
+    color: colors.textSecondary,
+    fontFamily: fonts.medium,
+    fontSize: 13,
+    fontVariant: ['tabular-nums']
+  },
+  codeHelp: {
+    marginTop: 14,
+    textAlign: 'center',
+    fontFamily: fonts.regular,
+    fontSize: 14,
     color: colors.textSecondary
   },
   progressTrack: {
+    flex: 1,
     height: 4,
     borderRadius: 2,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    marginTop: 12,
+    backgroundColor: colors.border,
     overflow: 'hidden'
   },
   progressFill: {
     height: '100%',
-    backgroundColor: colors.cyan,
+    backgroundColor: colors.pink,
     borderRadius: 2
   },
   quickActionsRow: {
     flexDirection: 'row',
     gap: 10,
-    marginTop: 14
+    marginTop: 32
   },
   btnSecondary: {
     flex: 1,
@@ -851,13 +786,13 @@ const styles = StyleSheet.create({
     gap: 6,
     paddingVertical: 11,
     borderRadius: 12,
-    backgroundColor: 'rgba(122, 252, 255, 0.1)',
+    backgroundColor: colors.accentSecondarySoft,
     borderWidth: 1,
     borderColor: colors.borderCyan
   },
   btnSecondaryText: {
     color: colors.cyan,
-    fontWeight: '700',
+    fontFamily: fonts.semiBold,
     fontSize: 13
   },
   btnOutlineDanger: {
@@ -868,17 +803,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 11,
     borderRadius: 12,
-    backgroundColor: 'rgba(255, 71, 87, 0.08)',
+    backgroundColor: colors.redSoft,
     borderWidth: 1,
-    borderColor: 'rgba(255, 71, 87, 0.35)'
+    borderColor: colors.redBorder
   },
   btnOutlineDangerText: {
     color: colors.red,
-    fontWeight: '700',
+    fontFamily: fonts.semiBold,
     fontSize: 13
-  },
-  pairInputWrap: {
-    marginVertical: 16
   },
   btnPrimary: {
     width: '100%',
@@ -889,13 +821,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center'
   },
   btnPrimaryText: {
-    color: '#ffffff',
-    fontWeight: '800',
-    fontSize: 14,
-    letterSpacing: 0.8
-  },
-  btnDisabled: {
-    opacity: 0.45
+    color: colors.onAccent,
+    fontFamily: fonts.bold,
+    fontSize: 15
   },
   btnGhost: {
     marginTop: 12,
@@ -903,7 +831,8 @@ const styles = StyleSheet.create({
   },
   btnGhostText: {
     color: colors.cyan,
-    fontWeight: '700',
+    fontFamily: fonts.semiBold,
     fontSize: 13
   }
-});
+})
+);

@@ -11,9 +11,11 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors } from '../theme/colors';
+import { createThemedStyles, usePrefs } from '../context/PreferencesContext';
+import { fonts } from '../theme/typography';
 import { useAuth } from '../context/AuthContext';
 import { SixDigitCodeInput } from '../components/SixDigitCodeInput';
+import { BackButton } from '../components/BackButton';
 
 interface VerifyEmailScreenProps {
   email: string;
@@ -26,12 +28,15 @@ export const VerifyEmailScreen: React.FC<VerifyEmailScreenProps> = ({
 }) => {
   const insets = useSafeAreaInsets();
   const { verifyEmail, resendVerificationCode } = useAuth();
+  const styles = useStyles();
+  const { colors, t } = usePrefs();
 
   const [code, setCode] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [cooldown, setCooldown] = useState(60);
+  const [codeInvalid, setCodeInvalid] = useState(false);
 
   useEffect(() => {
     const id = setInterval(() => {
@@ -43,17 +48,20 @@ export const VerifyEmailScreen: React.FC<VerifyEmailScreenProps> = ({
   const handleVerify = async (submittedCode?: string) => {
     const target = (submittedCode ?? code).replace(/\D/g, '');
     if (target.length !== 6) {
-      setError('Veuillez saisir les 6 chiffres du code.');
+      setError(t.verify.needSixDigits);
+      setCodeInvalid(true);
       return;
     }
 
     setError('');
+    setCodeInvalid(false);
     setSuccessMsg('');
     setLoading(true);
     try {
       await verifyEmail(email, target);
     } catch (err: any) {
-      setError(err?.message || 'Code invalide ou expiré.');
+      setError(err?.message || t.verify.invalid);
+      setCodeInvalid(true);
     } finally {
       setLoading(false);
     }
@@ -66,11 +74,11 @@ export const VerifyEmailScreen: React.FC<VerifyEmailScreenProps> = ({
     setLoading(true);
     try {
       const msg = await resendVerificationCode(email);
-      setSuccessMsg(msg || 'Nouveau code envoyé.');
+      setSuccessMsg(msg || t.verify.resent);
       setCooldown(60);
       setCode('');
     } catch (err: any) {
-      setError(err?.message || 'Impossible de renvoyer le code.');
+      setError(err?.message || t.verify.resendError);
     } finally {
       setLoading(false);
     }
@@ -81,25 +89,21 @@ export const VerifyEmailScreen: React.FC<VerifyEmailScreenProps> = ({
       style={styles.flex}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
+      <View style={[styles.topBar, { paddingTop: Math.max(insets.top + 4, 16) }]}>
+        <BackButton onPress={onBackToLogin} accessibilityLabel={t.register.backToLogin} />
+      </View>
+
       <ScrollView
-        contentContainerStyle={[
-          styles.container,
-          { paddingTop: Math.max(insets.top + 24, 44), paddingBottom: insets.bottom + 24 }
-        ]}
+        contentContainerStyle={[styles.container, { paddingBottom: insets.bottom + 24 }]}
         keyboardShouldPersistTaps="handled"
       >
-        <TouchableOpacity style={styles.backBtn} onPress={onBackToLogin}>
-          <Ionicons name="arrow-back" size={20} color={colors.textPrimary} />
-          <Text style={styles.backText}>Retour à la connexion</Text>
-        </TouchableOpacity>
-
         <View style={styles.card}>
           <View style={styles.iconCircle}>
             <Ionicons name="mail-open-outline" size={30} color={colors.pink} />
           </View>
-          <Text style={styles.title}>Vérification e-mail</Text>
+          <Text style={styles.title}>{t.verify.title}</Text>
           <Text style={styles.subtitle}>
-            Entrez le code à 6 chiffres envoyé à{'\n'}
+            {t.verify.subtitle}{'\n'}
             <Text style={styles.email}>{email}</Text>
           </Text>
 
@@ -123,12 +127,14 @@ export const VerifyEmailScreen: React.FC<VerifyEmailScreenProps> = ({
               onChange={(val) => {
                 setCode(val);
                 setError('');
+                setCodeInvalid(false);
               }}
               onComplete={(val) => {
                 void handleVerify(val);
               }}
               disabled={loading}
               accent="pink"
+              invalid={codeInvalid}
             />
           </View>
 
@@ -138,9 +144,9 @@ export const VerifyEmailScreen: React.FC<VerifyEmailScreenProps> = ({
             disabled={loading || code.length !== 6}
           >
             {loading ? (
-              <ActivityIndicator color="#ffffff" />
+              <ActivityIndicator color={colors.onAccent} />
             ) : (
-              <Text style={styles.btnPrimaryText}>VALIDER LE CODE</Text>
+              <Text style={styles.btnPrimaryText}>{t.verify.submit}</Text>
             )}
           </TouchableOpacity>
 
@@ -150,7 +156,7 @@ export const VerifyEmailScreen: React.FC<VerifyEmailScreenProps> = ({
             disabled={cooldown > 0 || loading}
           >
             <Text style={[styles.resendText, cooldown > 0 && styles.resendDisabled]}>
-              {cooldown > 0 ? `Renvoyer un code (${cooldown}s)` : 'Renvoyer un nouveau code'}
+              {cooldown > 0 ? t.verify.resendIn(cooldown) : t.verify.resend}
             </Text>
           </TouchableOpacity>
         </View>
@@ -159,25 +165,19 @@ export const VerifyEmailScreen: React.FC<VerifyEmailScreenProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((colors) =>
+  StyleSheet.create({
   flex: {
     flex: 1,
     backgroundColor: colors.bgPrimary
   },
+  topBar: {
+    paddingHorizontal: 6
+  },
   container: {
     flexGrow: 1,
+    justifyContent: 'center',
     paddingHorizontal: 22
-  },
-  backBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginBottom: 24
-  },
-  backText: {
-    color: colors.textSecondary,
-    fontSize: 14,
-    fontWeight: '600'
   },
   card: {
     backgroundColor: colors.bgCard,
@@ -191,7 +191,7 @@ const styles = StyleSheet.create({
     width: 64,
     height: 64,
     borderRadius: 32,
-    backgroundColor: 'rgba(255, 126, 179, 0.12)',
+    backgroundColor: colors.accentSoft,
     borderWidth: 1,
     borderColor: colors.borderPink,
     alignItems: 'center',
@@ -200,11 +200,12 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: 22,
-    fontWeight: '800',
+    fontFamily: fonts.bold,
     color: colors.textPrimary
   },
   subtitle: {
     color: colors.textSecondary,
+    fontFamily: fonts.regular,
     fontSize: 13,
     textAlign: 'center',
     lineHeight: 20,
@@ -213,14 +214,14 @@ const styles = StyleSheet.create({
   },
   email: {
     color: colors.pink,
-    fontWeight: '700'
+    fontFamily: fonts.semiBold
   },
   errorBox: {
     width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: 'rgba(255, 71, 87, 0.14)',
+    backgroundColor: colors.redSoft,
     borderRadius: 12,
     padding: 10,
     marginBottom: 14
@@ -228,6 +229,7 @@ const styles = StyleSheet.create({
   errorText: {
     flex: 1,
     color: colors.red,
+    fontFamily: fonts.regular,
     fontSize: 13
   },
   successBox: {
@@ -235,7 +237,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: 'rgba(46, 204, 113, 0.14)',
+    backgroundColor: colors.greenSoft,
     borderRadius: 12,
     padding: 10,
     marginBottom: 14
@@ -243,6 +245,7 @@ const styles = StyleSheet.create({
   successText: {
     flex: 1,
     color: colors.green,
+    fontFamily: fonts.regular,
     fontSize: 13
   },
   codeWrap: {
@@ -258,10 +261,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center'
   },
   btnPrimaryText: {
-    color: '#ffffff',
-    fontWeight: '800',
-    fontSize: 15,
-    letterSpacing: 0.8
+    color: colors.onAccent,
+    fontFamily: fonts.bold,
+    fontSize: 16
   },
   btnDisabled: {
     opacity: 0.5
@@ -272,10 +274,11 @@ const styles = StyleSheet.create({
   },
   resendText: {
     color: colors.cyan,
-    fontWeight: '700',
+    fontFamily: fonts.semiBold,
     fontSize: 13
   },
   resendDisabled: {
     color: colors.textMuted
   }
-});
+})
+);

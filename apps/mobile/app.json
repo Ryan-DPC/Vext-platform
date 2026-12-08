@@ -6,12 +6,12 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "scheme": "vext",
-    "userInterfaceStyle": "dark",
-    "backgroundColor": "#0f0a15",
+    "userInterfaceStyle": "light",
+    "backgroundColor": "#F7F3FA",
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#0f0a15"
+      "backgroundColor": "#F7F3FA"
     },
     "ios": {
       "supportsTablet": false,
@@ -23,7 +23,7 @@
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#0f0a15"
+        "backgroundColor": "#0F0A15"
       },
       "package": "ch.vext.mobile",
       "permissions": [

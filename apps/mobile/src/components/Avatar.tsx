@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Image, StyleSheet, Text, View } from 'react-native';
-import { colors } from '../theme/colors';
+import { createThemedStyles, usePrefs } from '../context/PreferencesContext';
+import { fonts } from '../theme/typography';
 import { FriendStatus } from '../types/vext';
 import { DEFAULT_API_URL, getInitials, resolveAssetUrl } from '../utils/qrAuth';
 
@@ -19,6 +20,8 @@ export const Avatar: React.FC<AvatarProps> = ({
   status,
   serverUrl = DEFAULT_API_URL
 }) => {
+  const styles = useStyles();
+  const { colors } = usePrefs();
   const resolved = resolveAssetUrl(uri, serverUrl);
   const [imgFailed, setImgFailed] = useState(false);
 
@@ -74,7 +77,8 @@ export const Avatar: React.FC<AvatarProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((colors) =>
+  StyleSheet.create({
   wrapper: {
     position: 'relative'
   },
@@ -90,7 +94,7 @@ const styles = StyleSheet.create({
   },
   initials: {
     color: colors.pink,
-    fontWeight: '800'
+    fontFamily: fonts.bold
   },
   statusDot: {
     position: 'absolute',
@@ -99,4 +103,5 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     borderColor: colors.bgPrimary
   }
-});
+})
+);

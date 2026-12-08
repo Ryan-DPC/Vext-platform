@@ -60,10 +60,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let cancelled = false;
     const bootstrap = async () => {
       try {
-        const storedUrl = await mobileStorage.getServerUrl();
-        if (cancelled) return;
-        setServerUrl(storedUrl);
-        apiClient.setBaseUrl(storedUrl);
+        setServerUrl(DEFAULT_API_URL);
+        apiClient.setBaseUrl(DEFAULT_API_URL);
 
         const storedToken = await mobileStorage.getToken();
         if (!storedToken || cancelled) return;
@@ -74,7 +72,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
         setToken(storedToken);
         setUser(profile);
-        mobileSocket.connect(storedUrl, storedToken);
+        mobileSocket.connect(DEFAULT_API_URL, storedToken);
       } catch {
         if (!cancelled) {
           apiClient.setToken(null);

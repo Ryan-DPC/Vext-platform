@@ -7,7 +7,8 @@ import {
   TextInputKeyPressEvent,
   View
 } from 'react-native';
-import { colors } from '../theme/colors';
+import { createThemedStyles, usePrefs } from '../context/PreferencesContext';
+import { fonts } from '../theme/typography';
 import { normalizeSixDigits } from '../utils/qrAuth';
 
 interface SixDigitCodeInputProps {
@@ -16,6 +17,7 @@ interface SixDigitCodeInputProps {
   onComplete?: (digits: string) => void;
   disabled?: boolean;
   accent?: 'pink' | 'cyan';
+  invalid?: boolean;
 }
 
 export const SixDigitCodeInput: React.FC<SixDigitCodeInputProps> = ({
@@ -23,10 +25,13 @@ export const SixDigitCodeInput: React.FC<SixDigitCodeInputProps> = ({
   onChange,
   onComplete,
   disabled = false,
-  accent = 'cyan'
+  accent = 'cyan',
+  invalid = false
 }) => {
   const inputRefs = useRef<(TextInputInstance | null)[]>([]);
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
+  const styles = useStyles();
+  const { colors, t } = usePrefs();
 
   const cleanValue = normalizeSixDigits(value);
   const digits = Array.from({ length: 6 }, (_, i) => cleanValue[i] ?? '');
@@ -98,11 +103,12 @@ export const SixDigitCodeInput: React.FC<SixDigitCodeInputProps> = ({
         textContentType="oneTimeCode"
         autoComplete="one-time-code"
         selectTextOnFocus
-        accessibilityLabel={`Chiffre ${idx + 1}`}
+        accessibilityLabel={t.verify.digit(idx + 1)}
         style={[
           styles.box,
           isFilled && { borderColor: colors.borderPink, color: colors.pink },
-          isFocused && { borderColor: activeBorder, backgroundColor: 'rgba(122, 252, 255, 0.08)' },
+          isFocused && { borderColor: activeBorder, backgroundColor: colors.accentSoft },
+          invalid && { borderColor: colors.red, backgroundColor: colors.redSoft, color: colors.red },
           disabled && styles.boxDisabled
         ]}
       />
@@ -118,7 +124,8 @@ export const SixDigitCodeInput: React.FC<SixDigitCodeInputProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((colors) =>
+  StyleSheet.create({
   container: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -135,10 +142,10 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderWidth: 1.5,
     borderColor: colors.border,
-    backgroundColor: 'rgba(15, 10, 21, 0.9)',
+    backgroundColor: colors.bgPrimary,
     color: colors.textPrimary,
     fontSize: 22,
-    fontWeight: '800',
+    fontFamily: fonts.bold,
     textAlign: 'center'
   },
   boxDisabled: {
@@ -147,7 +154,8 @@ const styles = StyleSheet.create({
   separator: {
     color: colors.cyan,
     fontSize: 20,
-    fontWeight: '800',
+    fontFamily: fonts.bold,
     marginHorizontal: 2
   }
-});
+})
+);
