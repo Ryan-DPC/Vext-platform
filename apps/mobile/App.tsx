@@ -3,6 +3,7 @@ import { ActivityIndicator, Image, StyleSheet, Text, View } from 'react-native';
 import { Camera } from 'expo-camera';
 import { StatusBar } from 'expo-status-bar';
 import { useFonts } from 'expo-font';
+import * as SplashScreen from 'expo-splash-screen';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from './src/context/AuthContext';
 import {
@@ -22,6 +23,10 @@ import { SettingsScreen } from './src/screens/SettingsScreen';
 import { BottomTabBar, MobileTab } from './src/components/BottomTabBar';
 import { AppHeader } from './src/components/AppHeader';
 import { apiClient } from './src/services/api';
+
+// Keep the native splash (logo on lavender) up until fonts, preferences and the
+// session are loaded, so startup goes straight from splash to the right screen.
+void SplashScreen.preventAutoHideAsync().catch(() => {});
 
 type AuthRoute =
   | { name: 'login' }
@@ -61,6 +66,10 @@ const MainNavigator: React.FC = () => {
       .then((reqs) => setPendingRequestsCount(reqs.length))
       .catch(() => {});
   }, [isAuthenticated]);
+
+  useEffect(() => {
+    if (!isLoading) void SplashScreen.hideAsync().catch(() => {});
+  }, [isLoading]);
 
   if (isLoading) {
     return (
