@@ -141,6 +141,7 @@ const fr = {
   register: {
     title: 'Créer un compte',
     subtitle: 'Rejoignez la plateforme sociale VEXT.',
+    emailPlaceholder: 'joueur@vext.io',
     usernameTag: 'Pseudo & Tag',
     username: 'Pseudo',
     email: 'Adresse e-mail',
@@ -309,6 +310,7 @@ const en: Strings = {
   register: {
     title: 'Create an account',
     subtitle: 'Join the VEXT social platform.',
+    emailPlaceholder: 'player@vext.io',
     usernameTag: 'Username & Tag',
     username: 'Username',
     email: 'Email address',

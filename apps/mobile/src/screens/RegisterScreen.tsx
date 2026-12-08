@@ -170,7 +170,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
               setEmail(t);
               clearFieldError('email');
             }}
-            placeholder="joueur@vext.io"
+            placeholder={t.register.emailPlaceholder}
             keyboardType="email-address"
             autoCapitalize="none"
             autoCorrect={false}
