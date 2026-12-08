@@ -3,7 +3,32 @@ import { t, Elysia } from 'elysia';
 import { jwt } from '@elysiajs/jwt';
 import { JWT_SECRET } from '../../config/jwt';
 import { Users, UserModel, sendPushToUsers } from '@vext/database';
-import { issueVerificationCode, verifySubmittedCode } from '../../services/mailer.service';
+import { verifySubmittedCode } from '../../services/mailer.service';
+import {
+    checkVerificationStatus,
+    confirmVerificationToken,
+    issueVerificationLink,
+    type IssuedVerification
+} from '../../services/emailVerification.service';
+import { sanitizeAuthUser } from './qr-auth.service';
+import { renderVerifyConfirmPage, renderVerifyResultPage } from './verifyEmailPages';
+
+/** Sends a confirmation link; returns what the requesting device needs to wait for the click. */
+async function sendLinkFor(user: { id: any; email: string; username: string }): Promise<IssuedVerification | null> {
+    try {
+        return await issueVerificationLink(user);
+    } catch (err) {
+        console.error('[VEXT Auth] Erreur lors de l\'envoi du lien de vérification:', err);
+        return null;
+    }
+}
+
+const HTML_HEADERS = {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Referrer-Policy': 'no-referrer',
+    'X-Frame-Options': 'DENY'
+};
 
 export const authRoutes = new Elysia({ prefix: '/api/auth' })
     .use(jwt({
@@ -55,18 +80,17 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
             is_verified: false
         } as any);
 
-        // Envoyer le code à 6 chiffres par email via Infomaniak SMTP
-        try {
-            await issueVerificationCode(newUser.id, cleanEmail, fullUsername, 'email_verify');
-        } catch (err) {
-            console.error('[VEXT Auth] Erreur lors de l\'envoi de l\'email de vérification:', err);
-        }
+        // Lien « Confirmer mon adresse » par e-mail ; cet appareil attend le clic.
+        const verification = await sendLinkFor({ id: newUser.id, email: cleanEmail, username: fullUsername });
 
         return {
             success: true,
             requiresVerification: true,
             email: cleanEmail,
-            message: 'Compte créé avec succès ! Un code de vérification à 6 chiffres a été envoyé à votre adresse e-mail.'
+            ...(verification ?? {}),
+            message: verification
+                ? 'Compte créé ! Ouvrez le lien envoyé à votre adresse e-mail pour l\'activer.'
+                : 'Compte créé, mais l\'e-mail n\'a pas pu être envoyé. Demandez un nouveau lien.'
         };
     }, {
         body: t.Object({
@@ -112,18 +136,16 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
 
         // Vérification de l'email : Si le compte n'a pas encore validé son e-mail
         if (user.is_verified === false) {
-            try {
-                await issueVerificationCode(user.id, user.email, user.username, 'email_verify');
-            } catch (err) {
-                console.error('[VEXT Auth] Erreur renvoi code vérification:', err);
-            }
+            // The password was right, so this device may wait for the click and sign in by itself.
+            const verification = await sendLinkFor({ id: user.id, email: user.email, username: user.username });
 
             set.status = 403;
             return {
                 success: false,
                 requiresVerification: true,
                 email: user.email,
-                message: 'Veuillez vérifier votre adresse e-mail. Un nouveau code à 6 chiffres vous a été envoyé.'
+                ...(verification ?? {}),
+                message: 'Veuillez confirmer votre adresse e-mail. Un nouveau lien vous a été envoyé.'
             };
         }
 
@@ -211,19 +233,81 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
             return { success: false, message: 'Aucun compte associé à cette adresse e-mail.' };
         }
 
-        try {
-            await issueVerificationCode(user.id, user.email, user.username, (purpose as any) || 'email_verify');
-            return {
-                success: true,
-                message: 'Un nouveau code de vérification à 6 chiffres vous a été envoyé par e-mail.'
-            };
-        } catch (err: any) {
-            set.status = 500;
-            return { success: false, message: 'Erreur lors de l\'envoi de l\'e-mail: ' + err.message };
+        if (purpose && purpose !== 'email_verify') {
+            set.status = 400;
+            return { success: false, message: 'Type de demande non pris en charge.' };
         }
+        if (user.is_verified !== false) {
+            return { success: true, alreadyVerified: true, message: 'Cette adresse e-mail est déjà confirmée.' };
+        }
+
+        // No poll secret here: this route is not authenticated, so it only re-sends the e-mail.
+        const sent = await sendLinkFor({ id: user.id, email: user.email, username: user.username });
+        if (!sent) {
+            set.status = 500;
+            return { success: false, message: 'Erreur lors de l\'envoi de l\'e-mail. Réessayez plus tard.' };
+        }
+        return {
+            success: true,
+            message: 'Un nouveau lien de confirmation vous a été envoyé par e-mail.'
+        };
     }, {
         body: t.Object({
             email: t.String(),
             purpose: t.Optional(t.String())
         })
+    })
+    .post('/verification-status', async ({ body, jwt, set, headers }) => {
+        if (!allow(`verify-status:${clientIp(headers)}`, 240, 5 * 60_000)) {
+            set.status = 429;
+            return { success: false, message: 'Trop de requêtes. Réessayez dans un instant.' };
+        }
+
+        const result = await checkVerificationStatus(body.verificationId, body.pollSecret);
+        if (result.status === 'invalid') {
+            set.status = 404;
+            return { success: false, status: 'invalid', message: 'Demande de vérification introuvable.' };
+        }
+        if (result.status !== 'verified') {
+            return { success: true, status: result.status };
+        }
+
+        const doc = await UserModel.findById(result.userId).lean();
+        const user = sanitizeAuthUser(doc ? { ...doc, id: String((doc as any)._id) } : null);
+        if (!user) {
+            set.status = 404;
+            return { success: false, status: 'invalid', message: 'Utilisateur introuvable.' };
+        }
+
+        const token = await jwt.sign({
+            id: user.id,
+            username: user.username,
+            isAdmin: Boolean(user.isAdmin)
+        });
+        return { success: true, status: 'verified', token, user };
+    }, {
+        body: t.Object({
+            verificationId: t.String({ minLength: 1, maxLength: 64 }),
+            pollSecret: t.String({ minLength: 1, maxLength: 128 })
+        })
+    })
+    // Page opened from the e-mail. GET only shows a button, so mail scanners that prefetch
+    // links don't confirm the address on the user's behalf.
+    .get('/verify-email', ({ query }) => {
+        const token = String(query.token || '');
+        return new Response(token ? renderVerifyConfirmPage(token) : renderVerifyResultPage('invalid'), {
+            headers: HTML_HEADERS
+        });
+    }, {
+        query: t.Object({ token: t.Optional(t.String()) })
+    })
+    .post('/verify-email', async ({ body, headers }) => {
+        const token = String((body as any)?.token || '');
+        if (!allow(`verify-email:${clientIp(headers)}`, 30, 15 * 60_000)) {
+            return new Response(renderVerifyResultPage('rate-limited'), { headers: HTML_HEADERS });
+        }
+        const result = await confirmVerificationToken(token);
+        return new Response(renderVerifyResultPage(result.status, result.status === 'verified' ? result.username : undefined), {
+            headers: HTML_HEADERS
+        });
     });

@@ -1,12 +1,5 @@
 import React, { useRef, useState } from 'react';
-import {
-  StyleSheet,
-  Text,
-  TextInput,
-  TextInputInstance,
-  TextInputKeyPressEvent,
-  View
-} from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, TextInputInstance, View } from 'react-native';
 import { createThemedStyles, usePrefs } from '../context/PreferencesContext';
 import { fonts } from '../theme/typography';
 import { normalizeSixDigits } from '../utils/qrAuth';
@@ -20,6 +13,10 @@ interface SixDigitCodeInputProps {
   invalid?: boolean;
 }
 
+/**
+ * Six boxes backed by one hidden text field, so fast typing, paste and iOS code autofill all
+ * land in order (per-box fields lose keystrokes while focus moves between them).
+ */
 export const SixDigitCodeInput: React.FC<SixDigitCodeInputProps> = ({
   value,
   onChange,
@@ -28,99 +25,73 @@ export const SixDigitCodeInput: React.FC<SixDigitCodeInputProps> = ({
   accent = 'cyan',
   invalid = false
 }) => {
-  const inputRefs = useRef<(TextInputInstance | null)[]>([]);
-  const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
+  const inputRef = useRef<TextInputInstance | null>(null);
+  const [focused, setFocused] = useState(false);
   const styles = useStyles();
   const { colors, t } = usePrefs();
 
-  const cleanValue = normalizeSixDigits(value);
-  const digits = Array.from({ length: 6 }, (_, i) => cleanValue[i] ?? '');
+  const cleanValue = normalizeSixDigits(value).slice(0, 6);
+  const activeIndex = Math.min(cleanValue.length, 5);
 
-  const commitDigits = (nextArray: string[]) => {
-    const joined = nextArray.join('').slice(0, 6);
-    onChange(joined);
-    if (joined.length === 6) {
-      onComplete?.(joined);
-    }
-  };
-
-  const handleChangeText = (index: number, raw: string) => {
+  const handleChangeText = (raw: string) => {
     if (disabled) return;
-    const cleaned = raw.replace(/\D/g, '');
-
-    // Handle full paste (e.g. "482 - 915" or "482915")
-    if (cleaned.length > 1) {
-      const sliced = cleaned.slice(0, 6);
-      const next = Array.from({ length: 6 }, (_, i) => sliced[i] ?? '');
-      const focusTarget = Math.min(sliced.length, 5);
-      inputRefs.current[focusTarget]?.focus();
-      commitDigits(next);
-      return;
-    }
-
-    const next = [...digits];
-    if (cleaned.length === 1) {
-      next[index] = cleaned;
-      commitDigits(next);
-      if (index < 5) {
-        inputRefs.current[index + 1]?.focus();
-      }
-    } else {
-      next[index] = '';
-      commitDigits(next);
-    }
-  };
-
-  const handleKeyPress = (index: number, e: TextInputKeyPressEvent) => {
-    if (disabled) return;
-    if (e.nativeEvent.key === 'Backspace' && !digits[index] && index > 0) {
-      const next = [...digits];
-      next[index - 1] = '';
-      commitDigits(next);
-      inputRefs.current[index - 1]?.focus();
+    const next = raw.replace(/\D/g, '').slice(0, 6);
+    onChange(next);
+    if (next.length === 6 && next !== cleanValue) {
+      onComplete?.(next);
     }
   };
 
   const renderBox = (idx: number) => {
-    const isFocused = focusedIndex === idx;
-    const isFilled = digits[idx] !== '';
+    const digit = cleanValue[idx] ?? '';
+    const isActive = focused && idx === activeIndex;
     const activeBorder = accent === 'pink' ? colors.pink : colors.cyan;
 
     return (
-      <TextInput
+      <View
         key={idx}
+        style={[
+          styles.box,
+          digit !== '' && { borderColor: colors.borderPink },
+          isActive && { borderColor: activeBorder, backgroundColor: colors.accentSoft },
+          invalid && { borderColor: colors.red, backgroundColor: colors.redSoft },
+          disabled && styles.boxDisabled
+        ]}
+      >
+        <Text style={[styles.digit, { color: invalid ? colors.red : colors.pink }]}>{digit}</Text>
+      </View>
+    );
+  };
+
+  return (
+    <Pressable
+      onPress={() => inputRef.current?.focus()}
+      disabled={disabled}
+      accessibilityRole="none"
+      style={styles.container}
+    >
+      <View style={styles.group}>{[0, 1, 2].map(renderBox)}</View>
+      <Text style={styles.separator}>—</Text>
+      <View style={styles.group}>{[3, 4, 5].map(renderBox)}</View>
+
+      <TextInput
         ref={(el) => {
-          inputRefs.current[idx] = el;
+          inputRef.current = el;
         }}
-        value={digits[idx]}
-        onChangeText={(text) => handleChangeText(idx, text)}
-        onKeyPress={(e) => handleKeyPress(idx, e)}
-        onFocus={() => setFocusedIndex(idx)}
-        onBlur={() => setFocusedIndex((prev) => (prev === idx ? null : prev))}
+        value={cleanValue}
+        onChangeText={handleChangeText}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
         editable={!disabled}
         keyboardType="number-pad"
         maxLength={6}
         textContentType="oneTimeCode"
         autoComplete="one-time-code"
-        selectTextOnFocus
-        accessibilityLabel={t.verify.digit(idx + 1)}
-        style={[
-          styles.box,
-          isFilled && { borderColor: colors.borderPink, color: colors.pink },
-          isFocused && { borderColor: activeBorder, backgroundColor: colors.accentSoft },
-          invalid && { borderColor: colors.red, backgroundColor: colors.redSoft, color: colors.red },
-          disabled && styles.boxDisabled
-        ]}
+        caretHidden
+        accessibilityLabel={t.verify.digit(activeIndex + 1)}
+        style={styles.hiddenInput}
       />
-    );
-  };
-
-  return (
-    <View style={styles.container}>
-      <View style={styles.group}>{[0, 1, 2].map(renderBox)}</View>
-      <Text style={styles.separator}>—</Text>
-      <View style={styles.group}>{[3, 4, 5].map(renderBox)}</View>
-    </View>
+    </Pressable>
   );
 };
 
@@ -143,10 +114,12 @@ const useStyles = createThemedStyles((colors) =>
     borderWidth: 1.5,
     borderColor: colors.border,
     backgroundColor: colors.bgPrimary,
-    color: colors.textPrimary,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  digit: {
     fontSize: 22,
-    fontFamily: fonts.bold,
-    textAlign: 'center'
+    fontFamily: fonts.bold
   },
   boxDisabled: {
     opacity: 0.55
@@ -156,6 +129,16 @@ const useStyles = createThemedStyles((colors) =>
     fontSize: 20,
     fontFamily: fonts.bold,
     marginHorizontal: 2
+  },
+  // Covers the boxes so taps focus it, but draws nothing.
+  hiddenInput: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    opacity: 0.011,
+    color: 'transparent'
   }
 })
 );

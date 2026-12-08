@@ -16,12 +16,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { createThemedStyles, usePrefs } from '../context/PreferencesContext';
 import { fonts } from '../theme/typography';
 import { useAuth } from '../context/AuthContext';
+import { PendingVerification } from '../types/vext';
 import { ApiError } from '../services/api';
 import { AuthField } from '../components/AuthField';
 
 interface LoginScreenProps {
   onGoRegister: () => void;
-  onRequireVerification: (email: string) => void;
+  onRequireVerification: (pending: PendingVerification) => void;
 }
 
 type LoginField = 'identifier' | 'password';
@@ -67,11 +68,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       // requiresVerification flag, so the status alone is enough.
       if ((err instanceof ApiError || err?.name === 'ApiError') && (err.requiresVerification || err.status === 403)) {
         const email = err.email || (identifier.includes('@') ? identifier.trim() : '');
-        if (email) {
-          onRequireVerification(email);
+        // Newer servers hand this device a secret to wait for the e-mail link; older ones only
+        // return the address.
+        if (email || (err.verificationId && err.pollSecret)) {
+          onRequireVerification({ email, verificationId: err.verificationId, pollSecret: err.pollSecret });
           return;
         }
-        // Without the e-mail we can't verify the code; ask to sign in with it instead.
+        // Nothing to wait on: ask to confirm from the e-mail, then sign in again.
         setInvalid(['identifier']);
         setError(t.login.verifyWithEmail);
         return;

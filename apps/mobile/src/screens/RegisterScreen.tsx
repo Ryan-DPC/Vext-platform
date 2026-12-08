@@ -15,12 +15,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { createThemedStyles, usePrefs } from '../context/PreferencesContext';
 import { fonts } from '../theme/typography';
 import { useAuth } from '../context/AuthContext';
+import { PendingVerification } from '../types/vext';
 import { AuthField } from '../components/AuthField';
 import { BackButton } from '../components/BackButton';
 
 interface RegisterScreenProps {
   onBackToLogin: () => void;
-  onRegistered: (email: string) => void;
+  onRegistered: (pending: PendingVerification) => void;
 }
 
 type RegisterField = 'username' | 'tag' | 'email' | 'password';
@@ -87,7 +88,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
         email: cleanEmail,
         password
       });
-      onRegistered(res.email || cleanEmail);
+      onRegistered({ ...res, email: res.email || cleanEmail });
     } catch (err: any) {
       setError(err?.message || t.register.failed);
     } finally {

@@ -6,21 +6,24 @@ import {
   GroupMessage,
   NotificationPreferences,
   QrInspectedSession,
-  QuickCodePayload,
   UserSearchResult,
+  VerificationStatus,
   VextUser
 } from '../types/vext';
-import { DEFAULT_API_URL, normalizeServerUrl, normalizeSixDigits } from '../utils/qrAuth';
+import { DEFAULT_API_URL, normalizeServerUrl } from '../utils/qrAuth';
 
 export class ApiError extends Error {
   public readonly status: number;
   public readonly requiresVerification?: boolean;
   public readonly email?: string;
+  /** Set with requiresVerification by servers that let this device wait for the e-mail link. */
+  public readonly verificationId?: string;
+  public readonly pollSecret?: string;
 
   constructor(
     status: number,
     message: string,
-    extra?: { requiresVerification?: boolean; email?: string }
+    extra?: { requiresVerification?: boolean; email?: string; verificationId?: string; pollSecret?: string }
   ) {
     super(message);
     // Babel's class transform can break `instanceof` for subclasses of Error.
@@ -29,6 +32,8 @@ export class ApiError extends Error {
     this.status = status;
     this.requiresVerification = extra?.requiresVerification;
     this.email = extra?.email;
+    this.verificationId = extra?.verificationId;
+    this.pollSecret = extra?.pollSecret;
   }
 }
 
@@ -80,7 +85,9 @@ class VextApiClient {
       }
       throw new ApiError(res.status, data?.message || `Erreur réseau (${res.status})`, {
         requiresVerification: Boolean(data?.requiresVerification),
-        email: typeof data?.email === 'string' ? data.email : undefined
+        email: typeof data?.email === 'string' ? data.email : undefined,
+        verificationId: typeof data?.verificationId === 'string' ? data.verificationId : undefined,
+        pollSecret: typeof data?.pollSecret === 'string' ? data.pollSecret : undefined
       });
     }
 
@@ -102,7 +109,13 @@ class VextApiClient {
     tag: string;
     email: string;
     password: string;
-  }): Promise<{ requiresVerification: boolean; email: string; message: string }> {
+  }): Promise<{
+    requiresVerification: boolean;
+    email: string;
+    message: string;
+    verificationId?: string;
+    pollSecret?: string;
+  }> {
     return await this.request('/auth/register', {
       method: 'POST',
       body: {
@@ -115,20 +128,21 @@ class VextApiClient {
     });
   }
 
-  async verifyCode(email: string, code: string): Promise<{ token: string; user: VextUser }> {
-    const data = await this.request<{ success: boolean; token: string; user: VextUser }>('/auth/verify-code', {
+  /** Asks whether the e-mail link was clicked; returns a session once, when it was. */
+  async verificationStatus(
+    verificationId: string,
+    pollSecret: string
+  ): Promise<{ status: VerificationStatus; token?: string; user?: VextUser }> {
+    return await this.request('/auth/verification-status', {
       method: 'POST',
-      body: {
-        email: email.trim().toLowerCase(),
-        code: normalizeSixDigits(code),
-        purpose: 'email_verify'
-      },
+      body: { verificationId, pollSecret },
       skipAuth: true
     });
-    return { token: data.token, user: data.user };
   }
 
-  async resendCode(email: string): Promise<{ success: boolean; message: string }> {
+  async resendVerificationLink(
+    email: string
+  ): Promise<{ success: boolean; message: string; alreadyVerified?: boolean }> {
     return await this.request('/auth/resend-code', {
       method: 'POST',
       body: { email: email.trim().toLowerCase(), purpose: 'email_verify' },
@@ -136,7 +150,7 @@ class VextApiClient {
     });
   }
 
-  // QR & 3-3 Quick Auth
+  // QR / pairing-code sign-in on another device
   async inspectQrSession(input: {
     challengeId?: string;
     pairingCode?: string;
@@ -159,19 +173,6 @@ class VextApiClient {
     await this.request('/auth/qr/reject', {
       method: 'POST',
       body: { challengeId }
-    });
-  }
-
-  async generateQuickCode(): Promise<QuickCodePayload> {
-    return await this.request<QuickCodePayload>('/auth/qr/quick-code', {
-      method: 'POST',
-      body: {}
-    });
-  }
-
-  async revokeQuickCode(): Promise<void> {
-    await this.request('/auth/qr/quick-code', {
-      method: 'DELETE'
     });
   }
 

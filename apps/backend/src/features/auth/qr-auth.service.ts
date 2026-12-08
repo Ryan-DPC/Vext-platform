@@ -1,9 +1,8 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import mongoose from 'mongoose';
-import { QrLoginSessionModel, QrLoginStatus, QuickLoginCodeModel } from '@vext/database';
+import { QrLoginSessionModel, QrLoginStatus } from '@vext/database';
 
 export const QR_SESSION_TTL_MS = 180_000; // 3 minutes
-export const QUICK_CODE_TTL_MS = 90_000; // 90 seconds
 
 export class QrAuthError extends Error {
     public readonly status: number;
@@ -79,14 +78,6 @@ export interface QrLoginSessionRecord {
     expiresAt: Date;
 }
 
-export interface QuickLoginCodeRecord {
-    id: string;
-    userId: string;
-    codeHash: string;
-    expiresAt: Date;
-    consumedAt: Date | null;
-}
-
 export interface QrAuthStore {
     createSession(record: QrLoginSessionRecord): Promise<QrLoginSessionRecord>;
     findSessionByChallengeId(challengeId: string): Promise<QrLoginSessionRecord | null>;
@@ -95,11 +86,6 @@ export interface QrAuthStore {
     markSessionApproved(challengeId: string, userId: string, now: Date): Promise<QrLoginSessionRecord | null>;
     markSessionRejected(challengeId: string, userId: string, now: Date): Promise<QrLoginSessionRecord | null>;
     consumeApprovedSession(challengeId: string, now: Date): Promise<QrLoginSessionRecord | null>;
-
-    invalidateQuickCodesForUser(userId: string, now: Date): Promise<void>;
-    findActiveQuickCodeByHash(codeHash: string, now: Date): Promise<QuickLoginCodeRecord | null>;
-    createQuickCode(record: Omit<QuickLoginCodeRecord, 'id'>): Promise<QuickLoginCodeRecord>;
-    consumeQuickCodeByHash(codeHash: string, now: Date): Promise<QuickLoginCodeRecord | null>;
 }
 
 function toSessionRecord(doc: any): QrLoginSessionRecord {
@@ -118,16 +104,6 @@ function toSessionRecord(doc: any): QrLoginSessionRecord {
         approvedAt: doc.approvedAt ? new Date(doc.approvedAt) : null,
         consumedAt: doc.consumedAt ? new Date(doc.consumedAt) : null,
         expiresAt: new Date(doc.expiresAt)
-    };
-}
-
-function toQuickCodeRecord(doc: any): QuickLoginCodeRecord {
-    return {
-        id: doc._id.toString(),
-        userId: doc.userId.toString(),
-        codeHash: doc.codeHash,
-        expiresAt: new Date(doc.expiresAt),
-        consumedAt: doc.consumedAt ? new Date(doc.consumedAt) : null
     };
 }
 
@@ -233,58 +209,10 @@ export class MongoQrAuthStore implements QrAuthStore {
         ).lean();
         return doc ? toSessionRecord(doc) : null;
     }
-
-    async invalidateQuickCodesForUser(userId: string, now: Date): Promise<void> {
-        await QuickLoginCodeModel.updateMany(
-            {
-                userId: new mongoose.Types.ObjectId(userId),
-                consumedAt: null
-            },
-            {
-                $set: { consumedAt: now }
-            }
-        );
-    }
-
-    async findActiveQuickCodeByHash(codeHash: string, now: Date): Promise<QuickLoginCodeRecord | null> {
-        const doc = await QuickLoginCodeModel.findOne({
-            codeHash,
-            consumedAt: null,
-            expiresAt: { $gt: now }
-        }).lean();
-        return doc ? toQuickCodeRecord(doc) : null;
-    }
-
-    async createQuickCode(record: Omit<QuickLoginCodeRecord, 'id'>): Promise<QuickLoginCodeRecord> {
-        const doc = await QuickLoginCodeModel.create({
-            userId: new mongoose.Types.ObjectId(record.userId),
-            codeHash: record.codeHash,
-            expiresAt: record.expiresAt,
-            consumedAt: record.consumedAt
-        });
-        return toQuickCodeRecord(doc);
-    }
-
-    async consumeQuickCodeByHash(codeHash: string, now: Date): Promise<QuickLoginCodeRecord | null> {
-        const doc = await QuickLoginCodeModel.findOneAndUpdate(
-            {
-                codeHash,
-                consumedAt: null,
-                expiresAt: { $gt: now }
-            },
-            {
-                $set: { consumedAt: now }
-            },
-            { new: true }
-        ).lean();
-        return doc ? toQuickCodeRecord(doc) : null;
-    }
 }
 
 export class InMemoryQrAuthStore implements QrAuthStore {
     private sessions = new Map<string, QrLoginSessionRecord>();
-    private quickCodes: QuickLoginCodeRecord[] = [];
-    private nextId = 1;
 
     async createSession(record: QrLoginSessionRecord): Promise<QrLoginSessionRecord> {
         const copy = { ...record };
@@ -349,42 +277,6 @@ export class InMemoryQrAuthStore implements QrAuthStore {
         s.status = 'consumed';
         s.consumedAt = now;
         return { ...s };
-    }
-
-    async invalidateQuickCodesForUser(userId: string, now: Date): Promise<void> {
-        for (const q of this.quickCodes) {
-            if (q.userId === userId && q.consumedAt === null) {
-                q.consumedAt = now;
-            }
-        }
-    }
-
-    async findActiveQuickCodeByHash(codeHash: string, now: Date): Promise<QuickLoginCodeRecord | null> {
-        const found = this.quickCodes.find(
-            (q) => q.codeHash === codeHash && q.consumedAt === null && q.expiresAt.getTime() > now.getTime()
-        );
-        return found ? { ...found } : null;
-    }
-
-    async createQuickCode(record: Omit<QuickLoginCodeRecord, 'id'>): Promise<QuickLoginCodeRecord> {
-        const entry: QuickLoginCodeRecord = {
-            id: String(this.nextId++),
-            userId: record.userId,
-            codeHash: record.codeHash,
-            expiresAt: record.expiresAt,
-            consumedAt: record.consumedAt
-        };
-        this.quickCodes.push(entry);
-        return { ...entry };
-    }
-
-    async consumeQuickCodeByHash(codeHash: string, now: Date): Promise<QuickLoginCodeRecord | null> {
-        const found = this.quickCodes.find(
-            (q) => q.codeHash === codeHash && q.consumedAt === null && q.expiresAt.getTime() > now.getTime()
-        );
-        if (!found) return null;
-        found.consumedAt = now;
-        return { ...found };
     }
 }
 
@@ -465,15 +357,15 @@ export class QrAuthService {
         } else if (rawCode) {
             const digits = normalizeSixDigits(rawCode);
             if (digits.length !== 6) {
-                throw new QrAuthError(400, 'Veuillez saisir un code 3 - 3 valide à 6 chiffres.');
+                throw new QrAuthError(400, 'Veuillez saisir le code à 6 chiffres affiché sur l\'ordinateur.');
             }
             session = await this.store.findActiveSessionByPairingCode(digits, current);
         } else {
-            throw new QrAuthError(400, 'Code QR ou code 3 - 3 requis.');
+            throw new QrAuthError(400, 'QR code ou code à 6 chiffres requis.');
         }
 
         if (!session) {
-            throw new QrAuthError(404, 'Session QR introuvable ou expirée.');
+            throw new QrAuthError(404, rawCode && !challengeId ? 'Code inconnu ou expiré. Vérifiez le code affiché sur l\'ordinateur.' : 'Session QR introuvable ou expirée.');
         }
         if (session.expiresAt.getTime() <= current.getTime()) {
             throw new QrAuthError(410, 'Ce QR code a expiré.');
@@ -592,59 +484,5 @@ export class QrAuthService {
             status: session.status,
             expiresAt: session.expiresAt.toISOString()
         };
-    }
-
-    async issueQuickCode(userId: string) {
-        const current = this.now();
-        await this.store.invalidateQuickCodesForUser(userId, current);
-
-        let code = '';
-        let codeHash = '';
-        for (let attempt = 0; attempt < 10; attempt++) {
-            const candidate = generateSixDigitCode();
-            const candidateHash = sha256Hex(candidate);
-            const collision = await this.store.findActiveQuickCodeByHash(candidateHash, current);
-            if (!collision) {
-                code = candidate;
-                codeHash = candidateHash;
-                break;
-            }
-        }
-        if (!code) {
-            throw new QrAuthError(503, 'Impossible de générer un code rapide unique. Réessayez.');
-        }
-
-        const expiresAt = new Date(current.getTime() + QUICK_CODE_TTL_MS);
-        await this.store.createQuickCode({
-            userId,
-            codeHash,
-            expiresAt,
-            consumedAt: null
-        });
-
-        return {
-            code,
-            formattedCode: formatThreeThreeCode(code),
-            expiresAt: expiresAt.toISOString(),
-            expiresIn: Math.floor(QUICK_CODE_TTL_MS / 1000)
-        };
-    }
-
-    async redeemQuickCode(rawCode: string): Promise<{ userId: string } | null> {
-        const current = this.now();
-        const digits = normalizeSixDigits(rawCode);
-        if (digits.length !== 6) {
-            throw new QrAuthError(400, 'Veuillez fournir un code valide à 6 chiffres (3 - 3).');
-        }
-        const codeHash = sha256Hex(digits);
-        const consumed = await this.store.consumeQuickCodeByHash(codeHash, current);
-        if (!consumed) {
-            return null;
-        }
-        return { userId: consumed.userId };
-    }
-
-    async revokeQuickCode(userId: string): Promise<void> {
-        await this.store.invalidateQuickCodesForUser(userId, this.now());
     }
 }

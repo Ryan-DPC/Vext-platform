@@ -160,6 +160,49 @@ export async function sendVerificationCodeEmail(to: string, code: string, userna
     });
 }
 
+function escapeHtml(value: string): string {
+    return String(value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+/** "Confirm my address" e-mail with a single button (sign-up / first login). */
+export async function sendVerificationLinkEmail(to: string, url: string, username: string) {
+    const name = escapeHtml(username);
+    const href = escapeHtml(url);
+    const html = `
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Confirmez votre adresse e-mail</title>
+</head>
+<body style="margin:0;padding:30px 15px;background-color:#0c0812;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#ffffff;">
+  <div style="max-width:500px;margin:0 auto;background:#140d1f;border:1px solid rgba(255,117,143,0.25);border-radius:18px;padding:36px 28px;text-align:center;">
+    <div style="display:inline-block;font-size:26px;font-weight:800;letter-spacing:5px;color:#ff758f;margin-bottom:24px;padding:6px 18px;background:rgba(255,117,143,0.1);border-radius:12px;border:1px solid rgba(255,117,143,0.3);">VEXT</div>
+    <h1 style="font-size:22px;font-weight:700;color:#ffffff;margin:0 0 10px 0;">Confirmez votre adresse e-mail</h1>
+    <p style="color:#b3a9c4;font-size:14px;line-height:1.6;margin:0 0 28px 0;">Bonjour <strong>${name}</strong>,<br>Un clic suffit pour activer votre compte VEXT.</p>
+    <a href="${href}" style="display:inline-block;background:#ff758f;color:#0c0812;font-weight:800;font-size:16px;text-decoration:none;padding:14px 28px;border-radius:12px;">Confirmer mon adresse</a>
+    <p style="color:#8c829e;font-size:13px;line-height:1.5;margin:28px 0 8px 0;">Ce lien est valable <strong>24 heures</strong>. L'appareil sur lequel vous vous êtes inscrit se connectera tout seul.</p>
+    <p style="color:#8c829e;font-size:12px;line-height:1.5;margin:0 0 24px 0;word-break:break-all;">Si le bouton ne fonctionne pas, copiez ce lien :<br><a href="${href}" style="color:#ff758f;">${href}</a></p>
+    <p style="color:#8c829e;font-size:12px;line-height:1.5;margin:0;">Si vous n'avez pas créé de compte VEXT, ignorez cet e-mail.</p>
+  </div>
+</body>
+</html>`;
+
+    return await transporter.sendMail({
+        from: SMTP_FROM,
+        to,
+        subject: 'VEXT - Confirmez votre adresse e-mail',
+        text: `Bonjour ${username}, confirmez votre adresse e-mail VEXT en ouvrant ce lien (valable 24 heures) : ${url}`,
+        html
+    });
+}
+
 export async function issueVerificationCode(userId: any, email: string, username: string, purpose: 'email_verify' | 'password_reset' | 'email_change' = 'email_verify') {
     const cleanEmail = String(email).toLowerCase().trim();
     const code = generateSixDigitCode();

@@ -9,15 +9,15 @@ import {
   View
 } from 'react-native';
 import { BarcodeScanningResult, CameraView, useCameraPermissions } from 'expo-camera';
-import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { createThemedStyles, usePrefs } from '../context/PreferencesContext';
 import { fonts } from '../theme/typography';
 import { apiClient } from '../services/api';
-import { QrInspectedSession, QuickCodePayload } from '../types/vext';
+import { QrInspectedSession } from '../types/vext';
 import { parseQrLoginPayload } from '../utils/qrAuth';
 import { ApprovalModal } from '../components/ApprovalModal';
+import { SixDigitCodeInput } from '../components/SixDigitCodeInput';
 
 type QrScreenMode = 'scanner' | 'code';
 
@@ -40,11 +40,10 @@ export const QrAuthScreen: React.FC = () => {
   // Feedback banner
   const [banner, setBanner] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
 
-  // Mobile -> Desktop 3-3 Quick Code state
-  const [quickCode, setQuickCode] = useState<QuickCodePayload | null>(null);
-  const [quickLoading, setQuickLoading] = useState(false);
-  const [secondsLeft, setSecondsLeft] = useState(0);
-  const [copied, setCopied] = useState(false);
+  // Code shown on the computer, typed here
+  const [typedCode, setTypedCode] = useState('');
+  const [codeChecking, setCodeChecking] = useState(false);
+  const [codeError, setCodeError] = useState<string | null>(null);
 
   const showBanner = useCallback((type: 'success' | 'error' | 'info', text: string) => {
     setBanner({ type, text });
@@ -67,29 +66,30 @@ export const QrAuthScreen: React.FC = () => {
     setMode(next);
   };
 
-  // A code is only created when the user asks for one (no auto-generation on tab entry).
-  const fetchQuickCode = useCallback(async () => {
-    setQuickLoading(true);
-    try {
-      const payload = await apiClient.generateQuickCode();
-      setQuickCode(payload);
-      setSecondsLeft(payload.expiresIn || 90);
-      setCopied(false);
-    } catch (err: any) {
-      showBanner('error', err?.message || t.auth.codeError);
-    } finally {
-      setQuickLoading(false);
-    }
-  }, [showBanner, t]);
-
-  // Countdown tick for mobile 3-3 quick code
-  useEffect(() => {
-    if (!quickCode || secondsLeft <= 0) return;
-    const id = setInterval(() => {
-      setSecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
-    return () => clearInterval(id);
-  }, [quickCode, secondsLeft]);
+  // Typed codes resolve to the same session as the QR code, then go through the same approval.
+  const submitTypedCode = useCallback(
+    async (raw?: string) => {
+      const digits = (raw ?? typedCode).replace(/\D/g, '');
+      if (digits.length !== 6 || codeChecking || pendingSession) return;
+      setCodeChecking(true);
+      setCodeError(null);
+      setApprovalError(null);
+      try {
+        const session = await apiClient.inspectQrSession({ pairingCode: digits });
+        try {
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        } catch {
+          // Haptics optional
+        }
+        setPendingSession(session);
+      } catch (err: any) {
+        setCodeError(err?.status === 404 ? t.auth.codeInvalid : err?.message || t.auth.codeInvalid);
+      } finally {
+        setCodeChecking(false);
+      }
+    },
+    [typedCode, codeChecking, pendingSession, t]
+  );
 
   const handleBarcodeScanned = async (result: BarcodeScanningResult) => {
     if (scanLockRef.current || pendingSession || inspecting) return;
@@ -139,6 +139,7 @@ export const QrAuthScreen: React.FC = () => {
       }
       setPendingSession(null);
       scanLockRef.current = false;
+      setTypedCode('');
       showBanner('success', t.auth.approved);
     } catch (err: any) {
       setApprovalError(err?.message || t.auth.approveError);
@@ -158,6 +159,7 @@ export const QrAuthScreen: React.FC = () => {
       setApprovalLoading(false);
       setPendingSession(null);
       scanLockRef.current = false;
+      setTypedCode('');
       showBanner('info', t.auth.declined);
     }
   };
@@ -166,44 +168,9 @@ export const QrAuthScreen: React.FC = () => {
     setPendingSession(null);
     setApprovalError(null);
     scanLockRef.current = false;
+    setTypedCode('');
     showBanner('info', t.approval.expired);
   };
-
-  const handleCopyQuickCode = async () => {
-    if (!quickCode) return;
-    await Clipboard.setStringAsync(quickCode.formattedCode);
-    try {
-      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    } catch {
-      // Haptics optional
-    }
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-
-  const handleRevokeQuickCode = async () => {
-    setQuickLoading(true);
-    try {
-      await apiClient.revokeQuickCode();
-      setQuickCode(null);
-      setSecondsLeft(0);
-      showBanner('info', t.auth.revoked);
-    } catch (err: any) {
-      showBanner('error', err?.message || t.auth.revokeError);
-    } finally {
-      setQuickLoading(false);
-    }
-  };
-
-  const splitLeft = quickCode ? quickCode.code.slice(0, 3) : '---';
-  const splitRight = quickCode ? quickCode.code.slice(3, 6) : '---';
-  const progressPct =
-    quickCode && quickCode.expiresIn > 0
-      ? Math.max(0, Math.min(100, (secondsLeft / quickCode.expiresIn) * 100))
-      : 0;
-  const codeActive = Boolean(quickCode) && secondsLeft > 0;
-  const timerColor =
-    secondsLeft <= 5 ? colors.red : secondsLeft <= 10 ? colors.amber : colors.pink;
 
   return (
     <View style={styles.root}>
@@ -367,92 +334,40 @@ export const QrAuthScreen: React.FC = () => {
         </ScrollView>
       ) : (
         <ScrollView contentContainerStyle={styles.codeScroll} showsVerticalScrollIndicator={false}>
-          {/* Mobile -> Desktop Steam-Guard style 3-3 code */}
-          {!quickCode ? (
-            <View style={styles.idleCard}>
-              <View style={styles.permIconCircle}>
-                <Ionicons name="keypad-outline" size={30} color={colors.pink} />
-              </View>
-              <Text style={styles.permTitle}>{t.auth.connectTitle}</Text>
-              <Text style={styles.permDesc}>{t.auth.codeIdle}</Text>
-              <TouchableOpacity
-                style={[styles.btnPrimary, quickLoading && styles.btnDisabled]}
-                onPress={fetchQuickCode}
-                disabled={quickLoading}
-              >
-                {quickLoading ? (
-                  <ActivityIndicator color={colors.onAccent} />
-                ) : (
-                  <Text style={styles.btnPrimaryText}>{t.auth.generateCode}</Text>
-                )}
-              </TouchableOpacity>
+          <View style={styles.idleCard}>
+            <View style={styles.permIconCircle}>
+              <Ionicons name="desktop-outline" size={30} color={colors.pink} />
             </View>
-          ) : (
-            <View style={styles.codeSection}>
-              <TouchableOpacity
-                style={styles.codeTap}
-                onPress={handleCopyQuickCode}
-                activeOpacity={0.7}
-                disabled={!codeActive}
-              >
-                <View style={[styles.bigCodeRow, !codeActive && styles.bigCodeExpired]}>
-                  <Text style={styles.bigCodeDigits}>{splitLeft}</Text>
-                  <Text style={styles.bigCodeSep}>—</Text>
-                  <Text style={styles.bigCodeDigits}>{splitRight}</Text>
-                </View>
-                <Text style={[styles.tapCopyHint, !codeActive && { color: colors.red }]}>
-                  {!codeActive ? t.auth.expired : copied ? t.auth.copied : t.auth.tapToCopy}
-                </Text>
-              </TouchableOpacity>
-
-              <View style={styles.timerRow}>
-                <View style={styles.progressTrack}>
-                  <View
-                    style={[
-                      styles.progressFill,
-                      { width: `${progressPct}%`, backgroundColor: timerColor }
-                    ]}
-                  />
-                </View>
-                <Text
-                  style={[
-                    styles.countdownText,
-                    { color: codeActive && secondsLeft > 10 ? colors.textSecondary : timerColor }
-                  ]}
-                >
-                  {codeActive ? `${secondsLeft} s` : t.auth.expiredShort}
-                </Text>
-              </View>
-
-              <Text style={styles.codeHelp}>{t.auth.codeHelp}</Text>
-
-              <View style={styles.quickActionsRow}>
-                <TouchableOpacity
-                  style={styles.btnSecondary}
-                  onPress={fetchQuickCode}
-                  disabled={quickLoading}
-                >
-                  {quickLoading ? (
-                    <ActivityIndicator color={colors.cyan} size="small" />
-                  ) : (
-                    <Ionicons name="refresh" size={16} color={colors.cyan} />
-                  )}
-                  <Text style={styles.btnSecondaryText}>{t.auth.newCode}</Text>
-                </TouchableOpacity>
-
-                {codeActive ? (
-                  <TouchableOpacity
-                    style={styles.btnOutlineDanger}
-                    onPress={handleRevokeQuickCode}
-                    disabled={quickLoading}
-                  >
-                    <Ionicons name="close-circle-outline" size={16} color={colors.red} />
-                    <Text style={styles.btnOutlineDangerText}>{t.auth.revoke}</Text>
-                  </TouchableOpacity>
-                ) : null}
-              </View>
+            <Text style={styles.permTitle}>{t.auth.codeTitle}</Text>
+            <Text style={styles.permDesc}>{t.auth.codeIdle}</Text>
+            <View style={styles.codeInputWrap}>
+              <SixDigitCodeInput
+                value={typedCode}
+                onChange={(val) => {
+                  setTypedCode(val);
+                  setCodeError(null);
+                }}
+                onComplete={(val) => {
+                  void submitTypedCode(val);
+                }}
+                disabled={codeChecking || Boolean(pendingSession)}
+                accent="pink"
+                invalid={Boolean(codeError)}
+              />
             </View>
-          )}
+            {codeError ? <Text style={styles.codeErrorText}>{codeError}</Text> : null}
+            <TouchableOpacity
+              style={[styles.btnPrimary, (codeChecking || typedCode.length !== 6) && styles.btnDisabled]}
+              onPress={() => void submitTypedCode()}
+              disabled={codeChecking || typedCode.length !== 6}
+            >
+              {codeChecking ? (
+                <ActivityIndicator color={colors.onAccent} />
+              ) : (
+                <Text style={styles.btnPrimaryText}>{t.auth.submitCode}</Text>
+              )}
+            </TouchableOpacity>
+          </View>
         </ScrollView>
       )}
 
@@ -692,6 +607,17 @@ const useStyles = createThemedStyles((colors) =>
     lineHeight: 19,
     color: colors.textSecondary
   },
+  codeInputWrap: {
+    marginTop: 18,
+    marginBottom: 6
+  },
+  codeErrorText: {
+    color: colors.red,
+    fontFamily: fonts.regular,
+    fontSize: 13,
+    textAlign: 'center',
+    marginTop: 8
+  },
   idleCard: {
     backgroundColor: colors.bgCard,
     borderRadius: 24,
@@ -703,114 +629,9 @@ const useStyles = createThemedStyles((colors) =>
   btnDisabled: {
     opacity: 0.6
   },
-  bigCodeExpired: {
-    opacity: 0.35
-  },
   codeScroll: {
     paddingTop: 24,
     paddingBottom: 28
-  },
-  codeSection: {
-    paddingHorizontal: 4
-  },
-  codeTap: {
-    alignItems: 'center',
-    paddingVertical: 12
-  },
-  bigCodeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 16
-  },
-  bigCodeDigits: {
-    fontSize: 54,
-    fontFamily: fonts.bold,
-    letterSpacing: 1,
-    color: colors.textPrimary,
-    fontVariant: ['tabular-nums']
-  },
-  bigCodeSep: {
-    fontSize: 32,
-    fontFamily: fonts.medium,
-    color: colors.textMuted
-  },
-  tapCopyHint: {
-    marginTop: 8,
-    fontFamily: fonts.regular,
-    fontSize: 13,
-    color: colors.textSecondary
-  },
-  timerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    marginTop: 28
-  },
-  countdownText: {
-    minWidth: 36,
-    textAlign: 'right',
-    color: colors.textSecondary,
-    fontFamily: fonts.medium,
-    fontSize: 13,
-    fontVariant: ['tabular-nums']
-  },
-  codeHelp: {
-    marginTop: 14,
-    textAlign: 'center',
-    fontFamily: fonts.regular,
-    fontSize: 14,
-    color: colors.textSecondary
-  },
-  progressTrack: {
-    flex: 1,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: colors.border,
-    overflow: 'hidden'
-  },
-  progressFill: {
-    height: '100%',
-    backgroundColor: colors.pink,
-    borderRadius: 2
-  },
-  quickActionsRow: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 32
-  },
-  btnSecondary: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 11,
-    borderRadius: 12,
-    backgroundColor: colors.accentSecondarySoft,
-    borderWidth: 1,
-    borderColor: colors.borderCyan
-  },
-  btnSecondaryText: {
-    color: colors.cyan,
-    fontFamily: fonts.semiBold,
-    fontSize: 13
-  },
-  btnOutlineDanger: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingHorizontal: 16,
-    paddingVertical: 11,
-    borderRadius: 12,
-    backgroundColor: colors.redSoft,
-    borderWidth: 1,
-    borderColor: colors.redBorder
-  },
-  btnOutlineDangerText: {
-    color: colors.red,
-    fontFamily: fonts.semiBold,
-    fontSize: 13
   },
   btnPrimary: {
     width: '100%',

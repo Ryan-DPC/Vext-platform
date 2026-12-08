@@ -1,8 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
+  AppState,
   ScrollView,
   StyleSheet,
   Text,
@@ -14,29 +13,37 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { createThemedStyles, usePrefs } from '../context/PreferencesContext';
 import { fonts } from '../theme/typography';
 import { useAuth } from '../context/AuthContext';
-import { SixDigitCodeInput } from '../components/SixDigitCodeInput';
 import { BackButton } from '../components/BackButton';
+import { PendingVerification } from '../types/vext';
+
+const POLL_MS = 3000;
+
+type WaitState = 'waiting' | 'signing-in' | 'expired' | 'manual';
 
 interface VerifyEmailScreenProps {
-  email: string;
+  pending: PendingVerification;
   onBackToLogin: () => void;
 }
 
-export const VerifyEmailScreen: React.FC<VerifyEmailScreenProps> = ({
-  email,
-  onBackToLogin
-}) => {
+/**
+ * Shown after sign-up (or a login with an unconfirmed address): waits for the e-mailed link to be
+ * clicked, then signs this device in by itself.
+ */
+export const VerifyEmailScreen: React.FC<VerifyEmailScreenProps> = ({ pending, onBackToLogin }) => {
   const insets = useSafeAreaInsets();
-  const { verifyEmail, resendVerificationCode } = useAuth();
+  const { checkVerification, resendVerificationLink } = useAuth();
   const styles = useStyles();
   const { colors, t } = usePrefs();
 
-  const [code, setCode] = useState('');
-  const [loading, setLoading] = useState(false);
+  const canWait = Boolean(pending.verificationId && pending.pollSecret);
+  const [state, setState] = useState<WaitState>(canWait ? 'waiting' : 'manual');
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
+  const [resending, setResending] = useState(false);
   const [cooldown, setCooldown] = useState(60);
-  const [codeInvalid, setCodeInvalid] = useState(false);
+  const busyRef = useRef(false);
+  const stateRef = useRef(state);
+  stateRef.current = state;
 
   useEffect(() => {
     const id = setInterval(() => {
@@ -45,67 +52,89 @@ export const VerifyEmailScreen: React.FC<VerifyEmailScreenProps> = ({
     return () => clearInterval(id);
   }, []);
 
-  const handleVerify = async (submittedCode?: string) => {
-    const target = (submittedCode ?? code).replace(/\D/g, '');
-    if (target.length !== 6) {
-      setError(t.verify.needSixDigits);
-      setCodeInvalid(true);
-      return;
-    }
-
-    setError('');
-    setCodeInvalid(false);
-    setSuccessMsg('');
-    setLoading(true);
+  const check = useCallback(async () => {
+    if (!canWait || busyRef.current || stateRef.current !== 'waiting') return;
+    busyRef.current = true;
     try {
-      await verifyEmail(email, target);
-    } catch (err: any) {
-      setError(err?.message || t.verify.invalid);
-      setCodeInvalid(true);
+      const status = await checkVerification(pending);
+      if (status === 'verified') {
+        // AuthContext now holds a session: App switches to the main screens.
+        setState('signing-in');
+      } else if (status === 'expired') {
+        setState('expired');
+      } else if (status === 'claimed' || status === 'invalid') {
+        setState('manual');
+      }
+    } catch {
+      // Network blips: keep waiting.
     } finally {
-      setLoading(false);
+      busyRef.current = false;
     }
-  };
+  }, [canWait, checkVerification, pending]);
+
+  // Poll while the app is in the foreground, and check at once when the user comes back
+  // from their mail app.
+  useEffect(() => {
+    if (!canWait) return;
+    void check();
+    const id = setInterval(() => {
+      if (AppState.currentState === 'active') void check();
+    }, POLL_MS);
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next === 'active') void check();
+    });
+    return () => {
+      clearInterval(id);
+      sub.remove();
+    };
+  }, [canWait, check]);
 
   const handleResend = async () => {
-    if (cooldown > 0 || loading) return;
+    if (cooldown > 0 || resending || !pending.email) return;
     setError('');
     setSuccessMsg('');
-    setLoading(true);
+    setResending(true);
     try {
-      const msg = await resendVerificationCode(email);
-      setSuccessMsg(msg || t.verify.resent);
+      const res = await resendVerificationLink(pending.email);
+      if (res.alreadyVerified) {
+        setSuccessMsg(t.verify.alreadyVerified);
+        if (canWait) void check();
+        return;
+      }
+      setSuccessMsg(res.message || t.verify.resent);
       setCooldown(60);
-      setCode('');
     } catch (err: any) {
       setError(err?.message || t.verify.resendError);
     } finally {
-      setLoading(false);
+      setResending(false);
     }
   };
 
   return (
-    <KeyboardAvoidingView
-      style={styles.flex}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
+    <View style={styles.flex}>
       <View style={[styles.topBar, { paddingTop: Math.max(insets.top + 4, 16) }]}>
         <BackButton onPress={onBackToLogin} accessibilityLabel={t.register.backToLogin} />
       </View>
 
-      <ScrollView
-        contentContainerStyle={[styles.container, { paddingBottom: insets.bottom + 24 }]}
-        keyboardShouldPersistTaps="handled"
-      >
+      <ScrollView contentContainerStyle={[styles.container, { paddingBottom: insets.bottom + 24 }]}>
         <View style={styles.card}>
           <View style={styles.iconCircle}>
-            <Ionicons name="mail-open-outline" size={30} color={colors.pink} />
+            <Ionicons
+              name={state === 'signing-in' ? 'checkmark-circle-outline' : 'mail-unread-outline'}
+              size={30}
+              color={state === 'signing-in' ? colors.green : colors.pink}
+            />
           </View>
           <Text style={styles.title}>{t.verify.title}</Text>
-          <Text style={styles.subtitle}>
-            {t.verify.subtitle}{'\n'}
-            <Text style={styles.email}>{email}</Text>
-          </Text>
+          {pending.email ? (
+            <Text style={styles.subtitle}>
+              {t.verify.subtitle}
+              {'\n'}
+              <Text style={styles.email}>{pending.email}</Text>
+            </Text>
+          ) : (
+            <Text style={styles.subtitle}>{t.verify.subtitleNoEmail}</Text>
+          )}
 
           {error ? (
             <View style={styles.errorBox}>
@@ -121,47 +150,48 @@ export const VerifyEmailScreen: React.FC<VerifyEmailScreenProps> = ({
             </View>
           ) : null}
 
-          <View style={styles.codeWrap}>
-            <SixDigitCodeInput
-              value={code}
-              onChange={(val) => {
-                setCode(val);
-                setError('');
-                setCodeInvalid(false);
-              }}
-              onComplete={(val) => {
-                void handleVerify(val);
-              }}
-              disabled={loading}
-              accent="pink"
-              invalid={codeInvalid}
-            />
+          <View style={styles.waitBox} accessibilityLiveRegion="polite">
+            {state === 'waiting' ? (
+              <>
+                <Text style={styles.waitText}>{t.verify.waiting}</Text>
+                <View style={styles.waitHintRow}>
+                  <ActivityIndicator size="small" color={colors.pink} />
+                  <Text style={styles.waitHint}>{t.verify.waitingHint}</Text>
+                </View>
+              </>
+            ) : state === 'signing-in' ? (
+              <View style={styles.waitHintRow}>
+                <ActivityIndicator size="small" color={colors.green} />
+                <Text style={styles.waitText}>{t.verify.signingIn}</Text>
+              </View>
+            ) : (
+              <Text style={styles.waitText}>{state === 'expired' ? t.verify.expired : t.verify.manual}</Text>
+            )}
           </View>
 
-          <TouchableOpacity
-            style={[styles.btnPrimary, (loading || code.length !== 6) && styles.btnDisabled]}
-            onPress={() => handleVerify()}
-            disabled={loading || code.length !== 6}
-          >
-            {loading ? (
-              <ActivityIndicator color={colors.onAccent} />
-            ) : (
-              <Text style={styles.btnPrimaryText}>{t.verify.submit}</Text>
-            )}
-          </TouchableOpacity>
+          {state !== 'waiting' && state !== 'signing-in' ? (
+            <TouchableOpacity style={styles.btnPrimary} onPress={onBackToLogin}>
+              <Text style={styles.btnPrimaryText}>{t.register.backToLogin}</Text>
+            </TouchableOpacity>
+          ) : null}
 
-          <TouchableOpacity
-            style={styles.resendBtn}
-            onPress={handleResend}
-            disabled={cooldown > 0 || loading}
-          >
-            <Text style={[styles.resendText, cooldown > 0 && styles.resendDisabled]}>
-              {cooldown > 0 ? t.verify.resendIn(cooldown) : t.verify.resend}
-            </Text>
-          </TouchableOpacity>
+          {pending.email && state !== 'signing-in' ? (
+            <>
+              <Text style={styles.spamHint}>{t.verify.spamHint}</Text>
+              <TouchableOpacity
+                style={styles.resendBtn}
+                onPress={handleResend}
+                disabled={cooldown > 0 || resending}
+              >
+                <Text style={[styles.resendText, (cooldown > 0 || resending) && styles.resendDisabled]}>
+                  {cooldown > 0 ? t.verify.resendIn(cooldown) : t.verify.resend}
+                </Text>
+              </TouchableOpacity>
+            </>
+          ) : null}
         </View>
       </ScrollView>
-    </KeyboardAvoidingView>
+    </View>
   );
 };
 
@@ -248,8 +278,43 @@ const useStyles = createThemedStyles((colors) =>
     fontFamily: fonts.regular,
     fontSize: 13
   },
-  codeWrap: {
-    marginVertical: 14
+  waitBox: {
+    width: '100%',
+    backgroundColor: colors.bgPrimary,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: 16,
+    marginVertical: 8,
+    gap: 10
+  },
+  waitText: {
+    color: colors.textPrimary,
+    fontFamily: fonts.semiBold,
+    fontSize: 14,
+    lineHeight: 20,
+    textAlign: 'center',
+    flexShrink: 1
+  },
+  waitHintRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10
+  },
+  waitHint: {
+    flex: 1,
+    color: colors.textSecondary,
+    fontFamily: fonts.regular,
+    fontSize: 12.5,
+    lineHeight: 18
+  },
+  spamHint: {
+    marginTop: 18,
+    color: colors.textMuted,
+    fontFamily: fonts.regular,
+    fontSize: 12.5,
+    textAlign: 'center'
   },
   btnPrimary: {
     width: '100%',
@@ -269,7 +334,7 @@ const useStyles = createThemedStyles((colors) =>
     opacity: 0.5
   },
   resendBtn: {
-    marginTop: 18,
+    marginTop: 6,
     paddingVertical: 6
   },
   resendText: {

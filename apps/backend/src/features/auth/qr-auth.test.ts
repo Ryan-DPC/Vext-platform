@@ -79,11 +79,13 @@ async function callApi(
             body: method === 'GET' || method === 'DELETE' ? undefined : JSON.stringify(opts.body ?? {})
         })
     );
-    const data = await res.json();
+    const text = await res.text();
+    let data: any;
+    try { data = JSON.parse(text); } catch { data = text; }
     return { status: res.status, data };
 }
 
-describe('QR & 3-3 Quick Auth API', () => {
+describe('QR & pairing-code Auth API', () => {
     test('happy path: QR scan -> inspect -> approve -> single-use poll returns JWT without password', async () => {
         const { app } = makeHarness();
         const mobileToken = signTestToken({ id: USER_1_ID, username: 'Ryan#0001' });
@@ -217,7 +219,6 @@ describe('QR & 3-3 Quick Auth API', () => {
         expect((await callApi(app, 'POST', '/inspect', { body: { challengeId: 'abc' } })).status).toBe(401);
         expect((await callApi(app, 'POST', '/approve', { body: { challengeId: 'abc' } })).status).toBe(401);
         expect((await callApi(app, 'POST', '/reject', { body: { challengeId: 'abc' } })).status).toBe(401);
-        expect((await callApi(app, 'POST', '/quick-code')).status).toBe(401);
 
         const created = await callApi(app, 'POST', '/session');
 
@@ -272,61 +273,28 @@ describe('QR & 3-3 Quick Auth API', () => {
         expect(polled.data.status).toBe('expired');
     });
 
-    test('mobile -> desktop 3 - 3 quick code: single-use redemption returns JWT without password', async () => {
+    test('unknown typed code is rejected without locking any session', async () => {
         const { app } = makeHarness();
         const mobileToken = signTestToken({ id: USER_1_ID, username: 'Ryan#0001' });
+        const created = await callApi(app, 'POST', '/session');
+        const wrong = created.data.pairingCode === '000000' ? '000001' : '000000';
 
-        const issued = await callApi(app, 'POST', '/quick-code', { token: mobileToken });
-        expect(issued.status).toBe(200);
-        expect(issued.data.code).toMatch(/^\d{6}$/);
-        expect(issued.data.formattedCode).toMatch(/^\d{3} - \d{3}$/);
-        expect(issued.data.expiresIn).toBe(90);
-
-        const redeemed = await callApi(app, 'POST', '/quick-code/redeem', {
-            body: { code: issued.data.formattedCode }
+        const inspected = await callApi(app, 'POST', '/inspect', {
+            token: mobileToken,
+            body: { pairingCode: wrong }
         });
-        expect(redeemed.status).toBe(200);
-        expect(redeemed.data.success).toBe(true);
-        expect(redeemed.data.token).toBeString();
-        expect(redeemed.data.user.username).toBe('Ryan#0001');
-        expect(redeemed.data.user.password).toBeUndefined();
+        expect(inspected.status).toBe(404);
 
-        // Single-use: second redeem must fail
-        const replay = await callApi(app, 'POST', '/quick-code/redeem', {
-            body: { code: issued.data.code }
+        const polled = await callApi(app, 'POST', '/poll', {
+            body: { challengeId: created.data.challengeId, pollSecret: created.data.pollSecret }
         });
-        expect(replay.status).toBe(401);
+        expect(polled.data.status).toBe('pending');
     });
 
-    test('quick code revocation, expiration (90s), and replacement invalidate prior codes', async () => {
-        const harness = makeHarness();
+    test('the old phone -> desktop quick code routes are gone', async () => {
+        const { app } = makeHarness();
         const mobileToken = signTestToken({ id: USER_1_ID, username: 'Ryan#0001' });
-
-        // Replacement invalidates first code
-        const code1 = await callApi(harness.app, 'POST', '/quick-code', { token: mobileToken });
-        const code2 = await callApi(harness.app, 'POST', '/quick-code', { token: mobileToken });
-        expect(code2.status).toBe(200);
-
-        const redeemOld = await callApi(harness.app, 'POST', '/quick-code/redeem', {
-            body: { code: code1.data.code }
-        });
-        expect(redeemOld.status).toBe(401);
-
-        // Revocation invalidates active code
-        const revoked = await callApi(harness.app, 'DELETE', '/quick-code', { token: mobileToken });
-        expect(revoked.status).toBe(200);
-
-        const redeemRevoked = await callApi(harness.app, 'POST', '/quick-code/redeem', {
-            body: { code: code2.data.code }
-        });
-        expect(redeemRevoked.status).toBe(401);
-
-        // Expiration after 90s
-        const code3 = await callApi(harness.app, 'POST', '/quick-code', { token: mobileToken });
-        harness.advanceMs(91_000);
-        const redeemExpired = await callApi(harness.app, 'POST', '/quick-code/redeem', {
-            body: { code: code3.data.code }
-        });
-        expect(redeemExpired.status).toBe(401);
+        expect((await callApi(app, 'POST', '/quick-code', { token: mobileToken })).status).toBe(404);
+        expect((await callApi(app, 'POST', '/quick-code/redeem', { body: { code: '123456' } })).status).toBe(404);
     });
 });

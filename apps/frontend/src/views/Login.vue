@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useUserStore } from '../stores/userStore'
 import { useRouter } from 'vue-router'
 import axios from 'axios'
 import QRCode from 'qrcode'
-import { detectClientPlatform, normalizeSixDigits } from '../utils/qrAuth'
+import { detectClientPlatform } from '../utils/qrAuth'
+import { savePendingVerification } from '../utils/pendingVerification'
 
-type QuickTab = 'qr' | 'code'
 type QrStatus = 'loading' | 'pending' | 'scanned' | 'approved' | 'rejected' | 'expired' | 'error'
 
 const email = ref('')
@@ -17,9 +17,6 @@ const error = ref('')
 const userStore = useUserStore()
 const router = useRouter()
 
-// Quick Auth (QR + 3-3 Code)
-const activeQuickTab = ref<QuickTab>('qr')
-
 // QR State
 const qrStatus = ref<QrStatus>('loading')
 const qrDataUrl = ref('')
@@ -28,12 +25,6 @@ const qrChallengeId = ref('')
 const qrPollSecret = ref('')
 const qrSecondsLeft = ref(180)
 const qrError = ref('')
-
-// Mobile -> Desktop 3-3 Quick Code State
-const quickDigits = ref<string[]>(['', '', '', '', '', ''])
-const quickInputRefs = ref<(HTMLInputElement | null)[]>([])
-const quickCodeLoading = ref(false)
-const quickCodeError = ref('')
 
 let pollIntervalId: ReturnType<typeof setInterval> | null = null
 let countdownIntervalId: ReturnType<typeof setInterval> | null = null
@@ -55,9 +46,9 @@ const qrStatusLabel = computed(() => {
         case 'loading':
             return 'Génération du QR code...'
         case 'pending':
-            return 'Scannez avec VEXT Mobile'
+            return 'En attente de VEXT Mobile'
         case 'scanned':
-            return 'QR scanné ! Confirmez sur votre téléphone...'
+            return 'Confirmez sur votre téléphone...'
         case 'approved':
             return 'Connexion autorisée ! Redirection...'
         case 'rejected':
@@ -77,8 +68,6 @@ const qrCountdownFormatted = computed(() => {
     const rem = secs % 60
     return `${min}:${rem.toString().padStart(2, '0')}`
 })
-
-const isQuickCodeComplete = computed(() => quickDigits.value.every((d) => d.length === 1))
 
 const pollQrStatus = async () => {
     if (!qrChallengeId.value || !qrPollSecret.value || isPollingRequest) return
@@ -166,91 +155,6 @@ const initQrSession = async () => {
     }
 }
 
-const switchQuickTab = (tab: QuickTab) => {
-    activeQuickTab.value = tab
-    quickCodeError.value = ''
-    if (tab === 'code') {
-        nextTick(() => {
-            quickInputRefs.value[0]?.focus()
-        })
-    } else if (qrStatus.value === 'expired' || qrStatus.value === 'error' || qrStatus.value === 'rejected') {
-        void initQrSession()
-    }
-}
-
-const setQuickInputRef = (index: number, el: unknown) => {
-    quickInputRefs.value[index] = (el as HTMLInputElement | null) ?? null
-}
-
-const handleQuickDigitInput = (index: number, event: Event) => {
-    const target = event.target as HTMLInputElement
-    const clean = target.value.replace(/\D/g, '')
-    quickDigits.value[index] = clean.length > 0 ? clean[clean.length - 1] ?? '' : ''
-    quickCodeError.value = ''
-
-    if (quickDigits.value[index] && index < 5) {
-        quickInputRefs.value[index + 1]?.focus()
-    }
-
-    if (quickDigits.value.every((d) => d.length === 1)) {
-        void handleQuickCodeLogin()
-    }
-}
-
-const handleQuickDigitKeyDown = (index: number, event: KeyboardEvent) => {
-    if (event.key === 'Backspace' && !quickDigits.value[index] && index > 0) {
-        quickDigits.value[index - 1] = ''
-        quickInputRefs.value[index - 1]?.focus()
-    } else if (event.key === 'ArrowLeft' && index > 0) {
-        quickInputRefs.value[index - 1]?.focus()
-    } else if (event.key === 'ArrowRight' && index < 5) {
-        quickInputRefs.value[index + 1]?.focus()
-    }
-}
-
-const handleQuickCodePaste = (event: ClipboardEvent) => {
-    event.preventDefault()
-    const raw = event.clipboardData?.getData('text') || ''
-    const clean = normalizeSixDigits(raw)
-    if (!clean) return
-
-    for (let i = 0; i < 6; i++) {
-        quickDigits.value[i] = clean[i] ?? ''
-    }
-
-    const focusIdx = Math.min(clean.length, 5)
-    quickInputRefs.value[focusIdx]?.focus()
-
-    if (clean.length === 6) {
-        void handleQuickCodeLogin()
-    }
-}
-
-const handleQuickCodeLogin = async () => {
-    const code = quickDigits.value.join('')
-    if (code.length !== 6 || quickCodeLoading.value) {
-        if (code.length !== 6) {
-            quickCodeError.value = 'Veuillez saisir les 6 chiffres du code mobile.'
-        }
-        return
-    }
-
-    quickCodeError.value = ''
-    quickCodeLoading.value = true
-    try {
-        const res = await axios.post('/auth/qr/quick-code/redeem', { code })
-        if (res.data?.token) {
-            stopQrTimers()
-            await userStore.loginWithToken(res.data.token, rememberMe.value, res.data.user)
-            router.push('/home')
-        }
-    } catch (e: any) {
-        quickCodeError.value = e.response?.data?.message || 'Code 3 - 3 invalide ou expiré.'
-    } finally {
-        quickCodeLoading.value = false
-    }
-}
-
 onMounted(() => {
     void initQrSession()
 })
@@ -268,6 +172,13 @@ const handleLogin = async () => {
     } catch (e: any) {
         if (e.response?.data?.requiresVerification) {
             stopQrTimers()
+            const data = e.response.data
+            savePendingVerification({
+                email: data.email || email.value,
+                verificationId: data.verificationId,
+                pollSecret: data.pollSecret,
+                remember: rememberMe.value
+            })
             router.push({
                 path: '/verify-email',
                 query: { email: e.response.data.email || email.value }
@@ -348,7 +259,7 @@ const handleLogin = async () => {
                 </form>
             </div>
 
-            <!-- Right Panel: Quick Auth (QR + 3-3 Mobile Code) -->
+            <!-- Right Panel: Quick Auth (QR or code typed on the phone) -->
             <div class="quick-auth-panel">
                 <div class="quick-auth-header">
                     <span class="mobile-badge">
@@ -357,27 +268,10 @@ const handleLogin = async () => {
                     <h2>Connexion rapide</h2>
                 </div>
 
-                <div class="quick-tabs">
-                    <button
-                        type="button"
-                        class="quick-tab-btn"
-                        :class="{ active: activeQuickTab === 'qr' }"
-                        @click="switchQuickTab('qr')"
-                    >
-                        <i class="fas fa-qrcode"></i> Code QR
-                    </button>
-                    <button
-                        type="button"
-                        class="quick-tab-btn"
-                        :class="{ active: activeQuickTab === 'code' }"
-                        @click="switchQuickTab('code')"
-                    >
-                        <i class="fas fa-key"></i> Code 3 - 3
-                    </button>
-                </div>
-
-                <!-- QR Mode -->
-                <div v-if="activeQuickTab === 'qr'" class="qr-panel-body">
+                <div class="qr-panel-body">
+                    <p class="quick-auth-hint">
+                        Dans <strong>VEXT Mobile → Connexion</strong>, scannez le QR code ou tapez le code ci-dessous.
+                    </p>
                     <div class="qr-frame" :class="qrStatus">
                         <img
                             v-if="qrDataUrl && qrStatus !== 'expired' && qrStatus !== 'rejected' && qrStatus !== 'error'"
@@ -405,7 +299,7 @@ const handleLogin = async () => {
 
                         <div v-if="qrStatus === 'scanned'" class="qr-scanned-overlay">
                             <i class="fas fa-mobile-alt"></i>
-                            <span>Confirmation en cours...</span>
+                            <span>Confirmez sur votre téléphone...</span>
                         </div>
                     </div>
 
@@ -421,69 +315,13 @@ const handleLogin = async () => {
                     </div>
 
                     <div v-if="qrFormattedCode" class="pairing-code-box">
-                        <span class="pairing-label">Ou saisissez ce code sur mobile</span>
+                        <span class="pairing-label">Code à saisir sur le téléphone</span>
                         <div class="pairing-code-value" data-testid="desktop-pairing-code">
                             {{ qrFormattedCode }}
                         </div>
                     </div>
                 </div>
 
-                <!-- Mobile -> Desktop 3-3 Quick Code Mode -->
-                <div v-else class="three-three-panel">
-                    <p class="three-three-desc">
-                        Ouvrez <strong>VEXT Mobile → Code 3 - 3</strong> et saisissez le code à 6 chiffres affiché sur votre téléphone.
-                    </p>
-
-                    <form @submit.prevent="handleQuickCodeLogin" class="three-three-form">
-                        <div class="three-three-inputs" @paste="handleQuickCodePaste">
-                            <div class="digit-group">
-                                <input
-                                    v-for="idx in [0, 1, 2]"
-                                    :key="idx"
-                                    :ref="(el) => setQuickInputRef(idx, el)"
-                                    type="text"
-                                    inputmode="numeric"
-                                    maxlength="1"
-                                    class="digit-box"
-                                    :class="{ filled: quickDigits[idx] !== '' }"
-                                    :value="quickDigits[idx]"
-                                    :aria-label="`Chiffre ${idx + 1}`"
-                                    @input="handleQuickDigitInput(idx, $event)"
-                                    @keydown="handleQuickDigitKeyDown(idx, $event)"
-                                />
-                            </div>
-                            <span class="three-three-sep" aria-hidden="true">—</span>
-                            <div class="digit-group">
-                                <input
-                                    v-for="idx in [3, 4, 5]"
-                                    :key="idx"
-                                    :ref="(el) => setQuickInputRef(idx, el)"
-                                    type="text"
-                                    inputmode="numeric"
-                                    maxlength="1"
-                                    class="digit-box"
-                                    :class="{ filled: quickDigits[idx] !== '' }"
-                                    :value="quickDigits[idx]"
-                                    :aria-label="`Chiffre ${idx + 1}`"
-                                    @input="handleQuickDigitInput(idx, $event)"
-                                    @keydown="handleQuickDigitKeyDown(idx, $event)"
-                                />
-                            </div>
-                        </div>
-
-                        <div v-if="quickCodeError" class="error-msg">
-                            <i class="fas fa-exclamation-circle"></i> {{ quickCodeError }}
-                        </div>
-
-                        <button
-                            type="submit"
-                            class="btn-quick-submit"
-                            :disabled="quickCodeLoading || !isQuickCodeComplete"
-                        >
-                            {{ quickCodeLoading ? 'VÉRIFICATION...' : 'VALIDER LE CODE' }}
-                        </button>
-                    </form>
-                </div>
             </div>
         </div>
     </div>
@@ -796,40 +634,6 @@ input::placeholder {
     color: #ffffff;
 }
 
-.quick-tabs {
-    display: flex;
-    gap: 8px;
-    width: 100%;
-    background: rgba(255, 255, 255, 0.04);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 12px;
-    padding: 4px;
-    margin-bottom: 18px;
-}
-
-.quick-tab-btn {
-    flex: 1;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    padding: 9px 10px;
-    border-radius: 9px;
-    border: none;
-    background: transparent;
-    color: #b0b9c3;
-    font-weight: 600;
-    font-size: 0.85rem;
-    cursor: pointer;
-    transition: all 0.2s ease;
-}
-
-.quick-tab-btn.active {
-    background: linear-gradient(135deg, rgba(255, 126, 179, 0.25), rgba(122, 252, 255, 0.16));
-    color: #ffffff;
-    box-shadow: 0 0 12px rgba(255, 126, 179, 0.2);
-}
-
 .qr-panel-body {
     width: 100%;
     display: flex;
@@ -973,99 +777,19 @@ input::placeholder {
 
 .pairing-code-value {
     font-family: monospace;
-    font-size: 1.45rem;
+    font-size: 2rem;
     font-weight: 800;
-    letter-spacing: 3px;
+    letter-spacing: 4px;
     color: #ff7eb3;
     text-shadow: 0 0 12px rgba(255, 126, 179, 0.35);
 }
 
-/* 3-3 Quick Code Entry */
-.three-three-panel {
-    width: 100%;
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-}
-
-.three-three-desc {
-    margin: 0;
-    font-size: 0.85rem;
-    line-height: 1.45;
+.quick-auth-hint {
     color: #b0b9c3;
+    font-size: 0.85rem;
+    line-height: 1.5;
     text-align: center;
+    margin: 0 0 14px;
 }
 
-.three-three-form {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-}
-
-.three-three-inputs {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-}
-
-.digit-group {
-    display: flex;
-    gap: 5px;
-}
-
-.digit-box {
-    width: 40px;
-    height: 50px;
-    padding: 0;
-    text-align: center;
-    font-family: monospace;
-    font-size: 1.35rem;
-    font-weight: 800;
-    border-radius: 10px;
-    background: rgba(14, 9, 20, 0.85);
-    border: 1.5px solid rgba(255, 255, 255, 0.14);
-    color: #ffffff;
-    transition: all 0.2s ease;
-}
-
-.digit-box:focus {
-    border-color: #7afcff;
-    box-shadow: 0 0 14px rgba(122, 252, 255, 0.3);
-}
-
-.digit-box.filled {
-    border-color: rgba(255, 126, 179, 0.6);
-    color: #ff7eb3;
-}
-
-.three-three-sep {
-    color: #7afcff;
-    font-weight: 800;
-    font-size: 1.2rem;
-}
-
-.btn-quick-submit {
-    width: 100%;
-    padding: 13px;
-    border-radius: 12px;
-    border: 1px solid rgba(122, 252, 255, 0.35);
-    background: linear-gradient(135deg, rgba(122, 252, 255, 0.2), rgba(255, 126, 179, 0.25));
-    color: #ffffff;
-    font-weight: 800;
-    font-size: 0.9rem;
-    letter-spacing: 0.8px;
-    cursor: pointer;
-    transition: all 0.2s ease;
-}
-
-.btn-quick-submit:hover:not(:disabled) {
-    border-color: #ff7eb3;
-    box-shadow: 0 0 18px rgba(255, 126, 179, 0.35);
-}
-
-.btn-quick-submit:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
-}
 </style>

@@ -23,6 +23,7 @@ import { SettingsScreen } from './src/screens/SettingsScreen';
 import { BottomTabBar, MobileTab } from './src/components/BottomTabBar';
 import { AppHeader } from './src/components/AppHeader';
 import { apiClient } from './src/services/api';
+import { PendingVerification } from './src/types/vext';
 import {
   PushData,
   registerForPushNotifications,
@@ -36,7 +37,7 @@ void SplashScreen.preventAutoHideAsync().catch(() => {});
 type AuthRoute =
   | { name: 'login' }
   | { name: 'register' }
-  | { name: 'verify'; email: string };
+  | { name: 'verify'; pending: PendingVerification };
 
 const MainNavigator: React.FC = () => {
   const { isLoading, isAuthenticated } = useAuth();
@@ -138,7 +139,7 @@ const MainNavigator: React.FC = () => {
       return (
         <RegisterScreen
           onBackToLogin={() => setAuthRoute({ name: 'login' })}
-          onRegistered={(email) => setAuthRoute({ name: 'verify', email })}
+          onRegistered={(pending) => setAuthRoute({ name: 'verify', pending })}
         />
       );
     }
@@ -146,7 +147,7 @@ const MainNavigator: React.FC = () => {
     if (authRoute.name === 'verify') {
       return (
         <VerifyEmailScreen
-          email={authRoute.email}
+          pending={authRoute.pending}
           onBackToLogin={() => setAuthRoute({ name: 'login' })}
         />
       );
@@ -155,7 +156,7 @@ const MainNavigator: React.FC = () => {
     return (
       <LoginScreen
         onGoRegister={() => setAuthRoute({ name: 'register' })}
-        onRequireVerification={(email) => setAuthRoute({ name: 'verify', email })}
+        onRequireVerification={(pending) => setAuthRoute({ name: 'verify', pending })}
       />
     );
   }

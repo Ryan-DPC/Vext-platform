@@ -107,9 +107,11 @@ export interface QrInspectedSession {
   expiresAt: string;
 }
 
-export interface QuickCodePayload {
-  code: string;
-  formattedCode: string;
-  expiresAt: string;
-  expiresIn: number;
+/** What a device needs to wait for the e-mail confirmation link to be clicked. */
+export interface PendingVerification {
+  email: string;
+  verificationId?: string;
+  pollSecret?: string;
 }
+
+export type VerificationStatus = 'pending' | 'verified' | 'expired' | 'claimed' | 'invalid';

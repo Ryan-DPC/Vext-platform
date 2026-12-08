@@ -1,6 +1,6 @@
 import { Elysia, t } from 'elysia';
 import { jwt } from '@elysiajs/jwt';
-import { UserModel, sendPushToUsers } from '@vext/database';
+import { UserModel } from '@vext/database';
 import { JWT_SECRET } from '../../config/jwt';
 import { allow, clientIp } from '../../utils/rateLimit';
 import { QrAuthError, QrAuthService, sanitizeAuthUser } from './qr-auth.service';
@@ -133,6 +133,12 @@ export function createQrAuthRoutes(deps: QrAuthRoutesDeps = {}) {
                 return { success: false, message: 'Trop de scans effectués. Patientez un instant.' };
             }
 
+            // Typed codes are guessable, so they get a tighter budget than QR scans.
+            if (!body.challengeId && body.pairingCode && !allow(`qr-code-entry:${authUser.id}`, 10, 5 * 60_000)) {
+                set.status = 429;
+                return { success: false, message: 'Trop de codes saisis. Patientez quelques minutes.' };
+            }
+
             try {
                 const session = await service.inspectSession(authUser.id, {
                     challengeId: body.challengeId,
@@ -190,90 +196,6 @@ export function createQrAuthRoutes(deps: QrAuthRoutesDeps = {}) {
         }, {
             body: t.Object({
                 challengeId: t.String({ minLength: 1 })
-            })
-        })
-        .post('/quick-code', async ({ authUser, set }) => {
-            if (!authUser) {
-                set.status = 401;
-                return { success: false, message: 'Authentification requise.' };
-            }
-            if (!allow(`qr-quick-issue:${authUser.id}`, 20, 10 * 60_000)) {
-                set.status = 429;
-                return { success: false, message: 'Trop de codes générés. Patientez quelques minutes.' };
-            }
-
-            try {
-                const user = await findUserById(authUser.id);
-                if (!user) {
-                    set.status = 404;
-                    return { success: false, message: 'Utilisateur introuvable.' };
-                }
-                if (user.is_verified === false) {
-                    set.status = 403;
-                    return { success: false, message: 'Compte non vérifié.' };
-                }
-
-                const quickCode = await service.issueQuickCode(authUser.id);
-                return { success: true, ...quickCode };
-            } catch (err: any) {
-                set.status = err instanceof QrAuthError ? err.status : 500;
-                return { success: false, message: err?.message || 'Impossible de générer le code 3 - 3.' };
-            }
-        })
-        .delete('/quick-code', async ({ authUser, set }) => {
-            if (!authUser) {
-                set.status = 401;
-                return { success: false, message: 'Authentification requise.' };
-            }
-
-            await service.revokeQuickCode(authUser.id);
-            return { success: true, message: 'Code rapide révoqué.' };
-        })
-        .post('/quick-code/redeem', async ({ body, headers, jwt, set }) => {
-            const ip = clientIp(headers);
-            if (!allow(`qr-quick-redeem:${ip}`, 8, 15 * 60_000)) {
-                set.status = 429;
-                return { success: false, message: 'Trop de tentatives. Réessayez dans quelques minutes.' };
-            }
-
-            try {
-                const redeemed = await service.redeemQuickCode(body.code);
-                if (!redeemed) {
-                    set.status = 401;
-                    return { success: false, message: 'Code 3 - 3 invalide ou expiré.' };
-                }
-
-                const user = await findUserById(redeemed.userId);
-                if (!user) {
-                    set.status = 404;
-                    return { success: false, message: 'Utilisateur introuvable.' };
-                }
-                if (user.is_verified === false) {
-                    set.status = 403;
-                    return { success: false, message: 'Compte non vérifié.' };
-                }
-
-                const safeUser = sanitizeAuthUser(user)!;
-                const token = await jwt.sign({
-                    id: safeUser.id,
-                    username: safeUser.username,
-                    isAdmin: Boolean(safeUser.isAdmin)
-                });
-
-                void sendPushToUsers([String(safeUser.id)], { kind: 'new-login' });
-
-                return {
-                    success: true,
-                    token,
-                    user: safeUser
-                };
-            } catch (err: any) {
-                set.status = err instanceof QrAuthError ? err.status : 500;
-                return { success: false, message: err?.message || 'Erreur lors de la validation du code 3 - 3.' };
-            }
-        }, {
-            body: t.Object({
-                code: t.String({ minLength: 1 })
             })
         });
 }

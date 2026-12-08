@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { VextUser } from '../types/vext';
+import { PendingVerification, VerificationStatus, VextUser } from '../types/vext';
 import { apiClient } from '../services/api';
 import { mobileSocket } from '../services/socket';
 import { mobileStorage } from '../services/storage';
@@ -19,9 +19,10 @@ interface AuthContextValue {
     tag: string;
     email: string;
     password: string;
-  }) => Promise<{ requiresVerification: boolean; email: string; message: string }>;
-  verifyEmail: (email: string, code: string) => Promise<void>;
-  resendVerificationCode: (email: string) => Promise<string>;
+  }) => Promise<PendingVerification>;
+  /** Checks the e-mail link; signs this device in (once) when it was clicked. */
+  checkVerification: (pending: PendingVerification) => Promise<VerificationStatus>;
+  resendVerificationLink: (email: string) => Promise<{ message: string; alreadyVerified: boolean }>;
   refreshProfile: () => Promise<void>;
   updateServerUrl: (url: string) => Promise<string>;
   logout: () => Promise<void>;
@@ -70,14 +71,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (!storedToken || cancelled) return;
 
         apiClient.setToken(storedToken);
-        const profile = await apiClient.getMe();
-        if (cancelled) return;
+        // Retry briefly on network errors (e.g. Wi-Fi still waking up); a 401 fails at once.
+        let profile: VextUser | null = null;
+        for (let attempt = 0; attempt < 3 && !profile; attempt++) {
+          try {
+            profile = await apiClient.getMe();
+          } catch (err: any) {
+            if (err?.status === 401 || attempt === 2 || cancelled) throw err;
+            await new Promise((resolve) => setTimeout(resolve, 1500));
+          }
+        }
+        if (cancelled || !profile) return;
 
         setToken(storedToken);
         setUser(profile);
         mobileSocket.connect(DEFAULT_API_URL, storedToken);
-      } catch {
-        if (!cancelled) {
+      } catch (err: any) {
+        // Only forget the session when the server rejects it; a network error at launch
+        // (no connection, server restarting) must not log the user out.
+        if (!cancelled && err?.status === 401) {
           apiClient.setToken(null);
           await mobileStorage.clearToken();
         }
@@ -122,22 +134,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const register = useCallback(
     async (input: { username: string; tag: string; email: string; password: string }) => {
-      return await apiClient.register(input);
+      const res = await apiClient.register(input);
+      return {
+        email: res.email || input.email.trim().toLowerCase(),
+        verificationId: res.verificationId,
+        pollSecret: res.pollSecret
+      };
     },
     []
   );
 
-  const verifyEmail = useCallback(
-    async (email: string, code: string) => {
-      const res = await apiClient.verifyCode(email, code);
-      await establishSession(res.token, res.user);
+  const checkVerification = useCallback(
+    async (pending: PendingVerification): Promise<VerificationStatus> => {
+      if (!pending.verificationId || !pending.pollSecret) return 'invalid';
+      const res = await apiClient.verificationStatus(pending.verificationId, pending.pollSecret);
+      if (res.status === 'verified' && res.token && res.user) {
+        await establishSession(res.token, res.user);
+      }
+      return res.status;
     },
     [establishSession]
   );
 
-  const resendVerificationCode = useCallback(async (email: string) => {
-    const res = await apiClient.resendCode(email);
-    return res.message;
+  const resendVerificationLink = useCallback(async (email: string) => {
+    const res = await apiClient.resendVerificationLink(email);
+    return { message: res.message, alreadyVerified: Boolean(res.alreadyVerified) };
   }, []);
 
   const refreshProfile = useCallback(async () => {
@@ -170,8 +191,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         wsConnected,
         login,
         register,
-        verifyEmail,
-        resendVerificationCode,
+        checkVerification,
+        resendVerificationLink,
         refreshProfile,
         updateServerUrl,
         logout
