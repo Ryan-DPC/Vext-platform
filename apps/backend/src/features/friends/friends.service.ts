@@ -39,8 +39,21 @@ export class FriendsService {
         return doc._id.toString();
     }
 
-    static async acceptFriendRequest(requestId: string) {
-        const update = await FriendModel.updateOne({ _id: requestId }, { $set: { status: 'accepted' } });
+    /** Id of the user who sent a pending request addressed to `recipientId` (null if none). */
+    static async getPendingRequester(requestId: string, recipientId: string): Promise<string | null> {
+        if (!mongoose.isValidObjectId(requestId)) return null;
+        const row = await FriendModel.findOne(
+            { _id: requestId, friend_id: recipientId, status: 'pending' },
+            { user_id: 1 }
+        ).lean();
+        return row ? String(row.user_id) : null;
+    }
+
+    static async acceptFriendRequest(requestId: string, recipientId?: string) {
+        // When called from the API, only the recipient of the request may accept it.
+        const filter: Record<string, unknown> = { _id: requestId };
+        if (recipientId) filter.friend_id = recipientId;
+        const update = await FriendModel.updateOne(filter, { $set: { status: 'accepted' } });
         if (update.modifiedCount === 0) throw new Error('Aucune demande trouvée avec cet ID.');
 
         const row = await FriendModel.findById(requestId, { user_id: 1, friend_id: 1 }).lean();

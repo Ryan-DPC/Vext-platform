@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   FlatList,
   Modal,
   RefreshControl,
@@ -33,7 +34,7 @@ export const SocialScreen: React.FC<SocialScreenProps> = ({
   onOpenGroupChat,
   onRequestsCountChange
 }) => {
-  const { serverUrl } = useAuth();
+  const { serverUrl, wsConnected } = useAuth();
   const styles = useStyles();
   const { colors, t } = usePrefs();
 
@@ -58,7 +59,7 @@ export const SocialScreen: React.FC<SocialScreenProps> = ({
   const [newGroupDesc, setNewGroupDesc] = useState('');
   const [creatingGroup, setCreatingGroup] = useState(false);
 
-  const loadAll = useCallback(async () => {
+  const loadAll = useCallback(async (silent = false) => {
     try {
       const [friendList, reqList, groupList] = await Promise.all([
         apiClient.getFriends(),
@@ -70,7 +71,7 @@ export const SocialScreen: React.FC<SocialScreenProps> = ({
       setGroups(groupList);
       onRequestsCountChange?.(reqList.length);
     } catch (err: any) {
-      setFeedback({ type: 'error', text: err?.message || t.social.loadError });
+      if (!silent) setFeedback({ type: 'error', text: err?.message || t.social.loadError });
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -79,6 +80,24 @@ export const SocialScreen: React.FC<SocialScreenProps> = ({
 
   useEffect(() => {
     void loadAll();
+  }, [loadAll]);
+
+  // Live updates come from the WebSocket; while it is down, refresh periodically, and resync
+  // when it reconnects or when the app comes back to the foreground.
+  useEffect(() => {
+    if (wsConnected) {
+      void loadAll(true);
+      return;
+    }
+    const timer = setInterval(() => void loadAll(true), 15000);
+    return () => clearInterval(timer);
+  }, [wsConnected, loadAll]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void loadAll(true);
+    });
+    return () => sub.remove();
   }, [loadAll]);
 
   // Real-time WebSocket listeners
@@ -103,11 +122,11 @@ export const SocialScreen: React.FC<SocialScreenProps> = ({
     });
 
     const unsubReqSent = mobileSocket.on('friend:request-sent', () => {
-      void loadAll();
+      void loadAll(true);
     });
 
     const unsubReqAcc = mobileSocket.on('friend:request-accepted-notification', () => {
-      void loadAll();
+      void loadAll(true);
     });
 
     return () => {

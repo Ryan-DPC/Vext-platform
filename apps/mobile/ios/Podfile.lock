@@ -32,6 +32,8 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
+  - ExpoApplication (58.1.2):
+    - ExpoModulesCore
   - ExpoAsset (58.0.21):
     - ExpoModulesCore
   - ExpoCamera (58.0.14):
@@ -39,6 +41,8 @@ PODS:
   - ExpoCameraBarcodeScanning (58.0.14):
     - ExpoCamera
   - ExpoClipboard (58.0.4):
+    - ExpoModulesCore
+  - ExpoDevice (58.0.5):
     - ExpoModulesCore
   - ExpoDomWebView (58.0.2):
     - ExpoModulesCore
@@ -83,6 +87,8 @@ PODS:
   - ExpoModulesWorklets (58.2.1):
     - ExpoModulesCore
     - ExpoModulesJSI
+  - ExpoNotifications (58.1.11):
+    - ExpoModulesCore
   - ExpoSecureStore (58.0.3):
     - ExpoModulesCore
   - ExpoSplashScreen (58.0.15):
@@ -1911,10 +1917,12 @@ DEPENDENCIES:
   - DoubleConversion (from `build/rndeps-facades/DoubleConversion`)
   - EXConstants (from `../../../node_modules/expo-constants/ios`)
   - Expo (from `../../../node_modules/expo`)
+  - ExpoApplication (from `../../../node_modules/expo-application/ios`)
   - ExpoAsset (from `../../../node_modules/expo-asset/ios`)
   - ExpoCamera (from `../../../node_modules/expo-camera/ios/ExpoCamera.podspec`)
   - ExpoCameraBarcodeScanning (from `../../../node_modules/expo-camera/ios/ExpoCameraBarcodeScanning.podspec`)
   - ExpoClipboard (from `../../../node_modules/expo-clipboard/ios`)
+  - ExpoDevice (from `../../../node_modules/expo-device/ios`)
   - "ExpoDomWebView (from `../../../node_modules/@expo/dom-webview/ios`)"
   - ExpoFileSystem (from `../../../node_modules/expo-file-system/ios/ExpoFileSystem.podspec`)
   - ExpoFont (from `../../../node_modules/expo-font/ios/ExpoFont.podspec`)
@@ -1924,6 +1932,7 @@ DEPENDENCIES:
   - ExpoModulesCore (from `../../../node_modules/expo-modules-core/ExpoModulesCore.podspec`)
   - ExpoModulesJSI (from `../../../node_modules/expo-modules-jsi/apple`)
   - ExpoModulesWorklets (from `../../../node_modules/expo-modules-core/ExpoModulesWorklets.podspec`)
+  - ExpoNotifications (from `../../../node_modules/expo-notifications/ios`)
   - ExpoSecureStore (from `../../../node_modules/expo-secure-store/ios`)
   - ExpoSplashScreen (from `../../../node_modules/expo-splash-screen/ios`)
   - ExpoStatusBar (from `../../../node_modules/expo-status-bar/ios`)
@@ -2024,6 +2033,8 @@ EXTERNAL SOURCES:
     :path: "../../../node_modules/expo-constants/ios"
   Expo:
     :path: "../../../node_modules/expo"
+  ExpoApplication:
+    :path: "../../../node_modules/expo-application/ios"
   ExpoAsset:
     :path: "../../../node_modules/expo-asset/ios"
   ExpoCamera:
@@ -2032,6 +2043,8 @@ EXTERNAL SOURCES:
     :podspec: "../../../node_modules/expo-camera/ios/ExpoCameraBarcodeScanning.podspec"
   ExpoClipboard:
     :path: "../../../node_modules/expo-clipboard/ios"
+  ExpoDevice:
+    :path: "../../../node_modules/expo-device/ios"
   ExpoDomWebView:
     :path: "../../../node_modules/@expo/dom-webview/ios"
   ExpoFileSystem:
@@ -2050,6 +2063,8 @@ EXTERNAL SOURCES:
     :path: "../../../node_modules/expo-modules-jsi/apple"
   ExpoModulesWorklets:
     :podspec: "../../../node_modules/expo-modules-core/ExpoModulesWorklets.podspec"
+  ExpoNotifications:
+    :path: "../../../node_modules/expo-notifications/ios"
   ExpoSecureStore:
     :path: "../../../node_modules/expo-secure-store/ios"
   ExpoSplashScreen:
@@ -2235,10 +2250,12 @@ SPEC CHECKSUMS:
   DoubleConversion: 501a575c40c0b50c89685762dd3e415e6bb26fb0
   EXConstants: aeda76f4be923fc719522ae162dd0b8c6483f9cc
   Expo: 33d33ea37083184aaae88925fc3e685add007fed
+  ExpoApplication: c83355b2f69f996b5d26b64fef39228e7f1e1208
   ExpoAsset: eda9e4844b55b78d4e71a0e2de767a038f3a0806
   ExpoCamera: 5d9ae8e9c52e102d9a21b2a903478dcd79ce3ddc
   ExpoCameraBarcodeScanning: 31cb394606255ac478b9c33929e6b0a8f6c0925d
   ExpoClipboard: 244adf0a38b60ec7105e217042dd266a722f5a5e
+  ExpoDevice: 77a9816436a09a0bfc00f5ace649c6ccb219b96d
   ExpoDomWebView: b2a6d681b9d34c23b1f584321386ca8da1d36afb
   ExpoFileSystem: de2e3209736aae3ca55899e8aaf62f267b7d61b5
   ExpoFont: daea737a2e3742f9a946f2884518e70dd37011f3
@@ -2248,6 +2265,7 @@ SPEC CHECKSUMS:
   ExpoModulesCore: 7be96bfedf3a017fb4f05a2a5d0a16c82ff487d2
   ExpoModulesJSI: e773ce22fa7cc9fb677dc70a6d31833e8c7f11c6
   ExpoModulesWorklets: 7dd0ec40ea4a63a77666827d91c360413892574d
+  ExpoNotifications: e39fb39b0680894f604f03e485f42d16813be20d
   ExpoSecureStore: 76bccb307911bd866852e6161dda9b1e8e281b99
   ExpoSplashScreen: 8faa4bb34aa5deee97b024ac1060167cf2b25305
   ExpoStatusBar: 38eff05a54229c9a388cb56cef29117b8dc77eb1

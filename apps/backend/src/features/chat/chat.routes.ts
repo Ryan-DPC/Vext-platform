@@ -3,6 +3,8 @@ import { Elysia, t } from 'elysia';
 import { jwt } from '@elysiajs/jwt';
 import { JWT_SECRET } from '../../config/jwt';
 import { ChatService } from './chat.service';
+import { relayToUsers } from '../../services/wsRelay';
+import { sendPushToUsers } from '@vext/database';
 
 export const chatRoutes = new Elysia({ prefix: '/api/chat' })
     .use(jwt({
@@ -27,7 +29,21 @@ export const chatRoutes = new Elysia({ prefix: '/api/chat' })
     .post('/send', async ({ body, user, set }) => {
         const { toUserId, content } = body as any;
         try {
-            return await ChatService.sendMessage((user as any).id, toUserId, content);
+            const fromUserId = String((user as any).id);
+            const fromUsername = String((user as any).username || '');
+            const sent = await ChatService.sendMessage(fromUserId, toUserId, content);
+            // Same live event and push as a message sent through the WebSocket server.
+            void relayToUsers([String(toUserId)], 'chat:message-received', {
+                id: sent.id,
+                content: sent.content,
+                from_user_id: fromUserId,
+                to_user_id: String(toUserId),
+                created_at: new Date().toISOString(),
+                from_username: fromUsername,
+                is_from_me: false
+            });
+            void sendPushToUsers([String(toUserId)], { kind: 'chat', fromUserId, fromUsername, content: sent.content });
+            return sent;
         } catch (err: any) {
             set.status = 400;
             return { message: err.message };

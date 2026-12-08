@@ -4,6 +4,7 @@ import { jwt } from '@elysiajs/jwt';
 import { JWT_SECRET } from '../../config/jwt';
 import { UsersService } from './users.service';
 import { BadgesService } from './badges.service';
+import { registerPushToken, removePushToken } from '@vext/database';
 import fs from 'fs';
 import path from 'path';
 
@@ -67,6 +68,29 @@ export const usersRoutes = new Elysia({ prefix: '/api/users' })
             social_links: t.Optional(t.Any()), // Using Any for flexibility, could be Record
             notification_preferences: t.Optional(t.Any())
         })
+    })
+
+    // Mobile push notifications (Expo push tokens)
+    .post('/me/push-token', async ({ user, body, set }) => {
+        try {
+            await registerPushToken(user!.id as string, body.token, { platform: body.platform, locale: body.locale });
+            return { success: true };
+        } catch (error: any) {
+            set.status = 400;
+            return { message: error.message };
+        }
+    }, {
+        body: t.Object({
+            token: t.String({ minLength: 1, maxLength: 200 }),
+            platform: t.Optional(t.String({ maxLength: 20 })),
+            locale: t.Optional(t.String({ maxLength: 5 }))
+        })
+    })
+    .delete('/me/push-token', async ({ user, body }) => {
+        await removePushToken(user!.id as string, body.token);
+        return { success: true };
+    }, {
+        body: t.Object({ token: t.String({ minLength: 1, maxLength: 200 }) })
     })
 
     // Upload Avatar (simplified via JSON for now, assuming external upload service or separate multipart handler)

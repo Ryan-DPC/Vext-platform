@@ -23,6 +23,11 @@ import { SettingsScreen } from './src/screens/SettingsScreen';
 import { BottomTabBar, MobileTab } from './src/components/BottomTabBar';
 import { AppHeader } from './src/components/AppHeader';
 import { apiClient } from './src/services/api';
+import {
+  PushData,
+  registerForPushNotifications,
+  subscribeToNotificationTaps
+} from './src/services/notifications';
 
 // Keep the native splash (logo on lavender) up until fonts, preferences and the
 // session are loaded, so startup goes straight from splash to the right screen.
@@ -36,7 +41,7 @@ type AuthRoute =
 const MainNavigator: React.FC = () => {
   const { isLoading, isAuthenticated } = useAuth();
   const styles = useStyles();
-  const { colors, t } = usePrefs();
+  const { colors, t, language } = usePrefs();
   const [authRoute, setAuthRoute] = useState<AuthRoute>({ name: 'login' });
   const [activeTab, setActiveTab] = useState<MobileTab>('social');
   const [chatTarget, setChatTarget] = useState<ChatTarget | null>(null);
@@ -66,6 +71,51 @@ const MainNavigator: React.FC = () => {
       .then((reqs) => setPendingRequestsCount(reqs.length))
       .catch(() => {});
   }, [isAuthenticated]);
+
+  // Push notifications: register this phone once signed in (again if the language changes,
+  // so the server writes notifications in the right language).
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    void registerForPushNotifications(language);
+  }, [isAuthenticated, language]);
+
+  // Tapping a notification opens the matching screen. Taps that arrive before the session
+  // is restored wait in pendingPush until the user is authenticated.
+  const [pendingPush, setPendingPush] = useState<Partial<PushData> | null>(null);
+  useEffect(() => subscribeToNotificationTaps(setPendingPush), []);
+  useEffect(() => {
+    if (!isAuthenticated || !pendingPush) return;
+    const data = pendingPush;
+    setPendingPush(null);
+
+    if (data.type === 'chat' && 'userId' in data && data.userId) {
+      setChatTarget({
+        type: 'friend',
+        friend: { id: data.userId, username: data.username || '', status: 'offline' }
+      });
+      // Refresh with the full friend profile (avatar, presence) when available.
+      void apiClient
+        .getFriends()
+        .then((friends) => {
+          const friend = friends.find((f) => f.id === data.userId);
+          if (friend) setChatTarget((cur) => (cur?.type === 'friend' && cur.friend.id === friend.id ? { type: 'friend', friend } : cur));
+        })
+        .catch(() => {});
+    } else if (data.type === 'group' && 'groupId' in data && data.groupId) {
+      void apiClient
+        .getMyGroups()
+        .then((groups) => {
+          const group = groups.find((g) => g.id === data.groupId);
+          if (group) setChatTarget({ type: 'group', group });
+          else setActiveTab('social');
+        })
+        .catch(() => setActiveTab('social'));
+    } else if (data.type === 'friend-request' || data.type === 'friend-accepted') {
+      setChatTarget(null);
+      setActiveTab('social');
+      if (data.type === 'friend-request') setPendingRequestsCount((n) => Math.max(n, 1));
+    }
+  }, [isAuthenticated, pendingPush]);
 
   useEffect(() => {
     if (!isLoading) void SplashScreen.hideAsync().catch(() => {});

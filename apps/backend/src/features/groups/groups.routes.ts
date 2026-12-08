@@ -2,6 +2,8 @@ import { Elysia, t } from 'elysia';
 import { jwt } from '@elysiajs/jwt';
 import { JWT_SECRET } from '../../config/jwt';
 import { GroupsService } from './groups.service';
+import { relayToUsers } from '../../services/wsRelay';
+import { sendPushToUsers } from '@vext/database';
 
 export const groupsRoutes = new Elysia({ prefix: '/api/groups' })
     .use(jwt({
@@ -102,6 +104,46 @@ export const groupsRoutes = new Elysia({ prefix: '/api/groups' })
                 set.status = 403;
                 return { message: err.message };
             }
+        })
+
+        // Send a message over HTTP (fallback when the WebSocket is unavailable)
+        .post('/:groupId/messages', async ({ params: { groupId }, body, user, set }) => {
+            const userId = String((user as any).id);
+            const username = String((user as any).username || '');
+            const content = body.content.trim();
+            if (!content) {
+                set.status = 400;
+                return { message: 'Message vide.' };
+            }
+            try {
+                const message: any = await GroupsService.sendMessage(groupId, userId, content);
+                const group: any = await GroupsService.getGroup(groupId, userId).catch(() => null);
+                const memberIds: string[] = (group?.members || [])
+                    .map((m: any) => String(m?.id || m?._id || m))
+                    .filter(Boolean);
+                const payload = {
+                    id: String(message._id),
+                    group_id: groupId,
+                    user: { id: userId, username },
+                    content: message.content,
+                    created_at: message.created_at
+                };
+                // Members get the same live event as for a WebSocket message (sender included, to confirm it).
+                void relayToUsers(memberIds.length ? memberIds : [userId], 'group:message-received', payload);
+                void sendPushToUsers(memberIds.filter((id) => id !== userId), {
+                    kind: 'group',
+                    groupId,
+                    groupName: String(group?.name || ''),
+                    fromUsername: username,
+                    content: message.content
+                });
+                return payload;
+            } catch (err: any) {
+                set.status = 403;
+                return { message: err.message };
+            }
+        }, {
+            body: t.Object({ content: t.String({ minLength: 1, maxLength: 2000 }) })
         })
 
         // Get messages

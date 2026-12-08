@@ -19,6 +19,14 @@ export interface INotificationPreferences {
     marketing_emails: boolean;
 }
 
+/** Appareil mobile enregistré pour les notifications push (jeton Expo). */
+export interface IPushToken {
+    token: string;
+    platform?: string | null;
+    locale?: 'fr' | 'en' | null;
+    updated_at?: Date | null;
+}
+
 /** Présence « en jeu » (envoyée par l'app desktop, expire sans heartbeat). */
 export interface IPresence {
     status: 'online' | 'in-game';
@@ -64,6 +72,7 @@ export interface IUser extends Document {
     bio: string;
     social_links: ISocialLinks;
     notification_preferences: INotificationPreferences;
+    push_tokens?: IPushToken[];
     created_at: Date;
     updated_at: Date;
 }
@@ -123,6 +132,18 @@ const userSchema = new Schema<IUser>(
             email_updates: { type: Boolean, default: true },
             push_notifications: { type: Boolean, default: true },
             marketing_emails: { type: Boolean, default: false }
+        },
+        // Jamais renvoyé par défaut : lu explicitement par le service push (.select('+push_tokens')).
+        push_tokens: {
+            type: [{
+                _id: false,
+                token: { type: String, required: true },
+                platform: { type: String, default: null },
+                locale: { type: String, enum: ['fr', 'en', null], default: null },
+                updated_at: { type: Date, default: Date.now }
+            }],
+            default: [],
+            select: false
         }
     },
     { timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' } }

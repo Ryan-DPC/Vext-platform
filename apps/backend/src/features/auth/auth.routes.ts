@@ -2,7 +2,7 @@ import { allow, clientIp } from '../../utils/rateLimit';
 import { t, Elysia } from 'elysia';
 import { jwt } from '@elysiajs/jwt';
 import { JWT_SECRET } from '../../config/jwt';
-import { Users, UserModel } from '@vext/database';
+import { Users, UserModel, sendPushToUsers } from '@vext/database';
 import { issueVerificationCode, verifySubmittedCode } from '../../services/mailer.service';
 
 export const authRoutes = new Elysia({ prefix: '/api/auth' })
@@ -132,6 +132,9 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
             username: user.username,
             isAdmin: user.isAdmin
         });
+
+        // Security alert on the user's phones (the device signing in has no push token yet).
+        void sendPushToUsers([String(user.id)], { kind: 'new-login' });
 
         return {
             success: true,

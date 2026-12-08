@@ -1,5 +1,7 @@
 import { WebSocketService } from '../services/websocket.service';
 import { GroupsService } from '../services/groups.service';
+import GroupModel from '../models/group.model';
+import { sendPushToUsers } from '@vext/database';
 
 export const handleGroupMessage = async (ws: any, type: string, payload: any) => {
     const userId = ws.data.userId;
@@ -72,6 +74,20 @@ export const handleGroupMessage = async (ws: any, type: string, payload: any) =>
                 };
 
                 WebSocketService.publish(`group:${msgGroupId}`, 'group:message-received', messagePayload);
+
+                const group: any = await GroupModel.findById(msgGroupId, { name: 1, members: 1 }).lean();
+                if (group) {
+                    void sendPushToUsers(
+                        (group.members || []).map(String).filter((id: string) => id !== String(userId)),
+                        {
+                            kind: 'group',
+                            groupId: String(msgGroupId),
+                            groupName: String(group.name || ''),
+                            fromUsername: messagePayload.user.username,
+                            content: String(message.content)
+                        }
+                    );
+                }
 
             } catch (error: any) {
                 console.error('[group.handler] Send message error:', error);

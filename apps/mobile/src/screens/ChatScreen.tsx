@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AppState,
   ActivityIndicator,
   FlatList,
   Keyboard,
@@ -21,6 +22,7 @@ import { mobileSocket } from '../services/socket';
 import { Friend, Group } from '../types/vext';
 import { Avatar } from '../components/Avatar';
 import { Strings } from '../i18n/strings';
+import { setActiveConversation } from '../services/notifications';
 
 export type ChatTarget =
   | { type: 'friend'; friend: Friend }
@@ -43,13 +45,20 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
   const insets = useSafeAreaInsets();
   const styles = useStyles();
   const { colors, t } = usePrefs();
-  const { user, serverUrl } = useAuth();
+  const { user, serverUrl, wsConnected } = useAuth();
   const listRef = useRef<FlatList<UnifiedMessage> | null>(null);
 
   const [messages, setMessages] = useState<UnifiedMessage[]>([]);
   const [loading, setLoading] = useState(true);
   const [draft, setDraft] = useState('');
   const [keyboardOpen, setKeyboardOpen] = useState(false);
+
+  // No banner for messages of the conversation that is on screen.
+  const conversationKey = target.type === 'friend' ? `friend:${target.friend.id}` : `group:${target.group.id}`;
+  useEffect(() => {
+    setActiveConversation(conversationKey);
+    return () => setActiveConversation(null);
+  }, [conversationKey]);
 
   useEffect(() => {
     const showEvt = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
@@ -62,54 +71,77 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
     };
   }, []);
 
+  // Loads the history from the API. Messages still being sent (temp-*) are kept until the
+  // server returns them, so a refresh never makes a just-typed message disappear.
+  const refreshHistory = useCallback(async (): Promise<UnifiedMessage[] | null> => {
+    try {
+      let rows: UnifiedMessage[];
+      if (target.type === 'friend') {
+        const data = await apiClient.getConversation(target.friend.id);
+        rows = data.map((m) => ({
+          id: m.id,
+          content: m.content,
+          createdAt: m.created_at,
+          isFromMe: Boolean(m.is_from_me || m.from_user_id === user?.id),
+          senderName: m.from_username
+        }));
+      } else {
+        const data = await apiClient.getGroupMessages(target.group.id);
+        rows = data.map((m) => {
+          const senderId = String(m.user?.id || m.user?._id || '');
+          return {
+            id: m.id,
+            content: m.content,
+            createdAt: m.created_at,
+            isFromMe: senderId === user?.id,
+            senderName: m.user?.username
+          };
+        });
+      }
+      setMessages((prev) => {
+        const pending = prev.filter(
+          (m) => m.id.startsWith('temp-') && !rows.some((r) => r.isFromMe && r.content === m.content)
+        );
+        return [...rows, ...pending];
+      });
+      return rows;
+    } catch {
+      return null;
+    }
+  }, [target, user?.id]);
+
+  // Real time comes from the WebSocket. When it is down (network change, server restart…),
+  // poll the API instead, and resync whenever the socket comes back or the app returns to the
+  // foreground, so nothing is missed.
+  useEffect(() => {
+    if (wsConnected) {
+      if (target.type === 'group') mobileSocket.joinGroup(target.group.id);
+      void refreshHistory();
+      return;
+    }
+    const timer = setInterval(() => void refreshHistory(), 4000);
+    return () => clearInterval(timer);
+  }, [wsConnected, refreshHistory, target]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void refreshHistory();
+    });
+    return () => sub.remove();
+  }, [refreshHistory]);
+
   useEffect(() => {
     let active = true;
     setLoading(true);
-
-    const loadHistory = async () => {
-      try {
-        if (target.type === 'friend') {
-          const rows = await apiClient.getConversation(target.friend.id);
-          if (!active) return;
-          setMessages(
-            rows.map((m) => ({
-              id: m.id,
-              content: m.content,
-              createdAt: m.created_at,
-              isFromMe: Boolean(m.is_from_me || m.from_user_id === user?.id),
-              senderName: m.from_username
-            }))
-          );
-        } else {
-          mobileSocket.joinGroup(target.group.id);
-          const rows = await apiClient.getGroupMessages(target.group.id);
-          if (!active) return;
-          setMessages(
-            rows.map((m) => {
-              const senderId = String(m.user?.id || m.user?._id || '');
-              return {
-                id: m.id,
-                content: m.content,
-                createdAt: m.created_at,
-                isFromMe: senderId === user?.id,
-                senderName: m.user?.username
-              };
-            })
-          );
-        }
-      } catch {
-        if (active) setMessages([]);
-      } finally {
-        if (active) setLoading(false);
-      }
-    };
-
-    void loadHistory();
+    setMessages([]);
+    void refreshHistory().finally(() => {
+      if (active) setLoading(false);
+    });
 
     const unsubDm = mobileSocket.on('chat:message-received', (data: any) => {
       if (target.type !== 'friend') return;
       if (String(data?.from_user_id) !== target.friend.id) return;
-      setMessages((prev) => [
+      setMessages((prev) => prev.some((m) => m.id === String(data.id)) ? prev : [
         ...prev,
         {
           id: String(data.id || `ws-${Date.now()}`),
@@ -162,7 +194,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
       unsubDm();
       unsubGroup();
     };
-  }, [target, user?.id]);
+  }, [target, user?.id, refreshHistory]);
 
   const handleSend = async () => {
     const content = draft.trim();
@@ -191,7 +223,23 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
         }
       }
     } else {
-      mobileSocket.sendGroupMessage(target.group.id, content);
+      const sentViaWs = mobileSocket.sendGroupMessage(target.group.id, content);
+      if (!sentViaWs) {
+        try {
+          const saved = await apiClient.sendGroupMessage(target.group.id, content);
+          setMessages((prev) =>
+            prev.some((m) => m.id === String(saved.id))
+              ? prev.filter((m) => m.id !== optimisticId)
+              : prev.map((m) =>
+                  m.id === optimisticId
+                    ? { ...m, id: String(saved.id), createdAt: String(saved.created_at || m.createdAt) }
+                    : m
+                )
+          );
+        } catch {
+          // keep optimistic display; user can retry if offline
+        }
+      }
     }
   };
 

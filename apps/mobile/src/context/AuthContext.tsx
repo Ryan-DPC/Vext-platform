@@ -4,6 +4,7 @@ import { apiClient } from '../services/api';
 import { mobileSocket } from '../services/socket';
 import { mobileStorage } from '../services/storage';
 import { DEFAULT_API_URL } from '../utils/qrAuth';
+import { unregisterPushNotifications } from '../services/notifications';
 
 interface AuthContextValue {
   user: VextUser | null;
@@ -36,6 +37,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [wsConnected, setWsConnected] = useState<boolean>(false);
 
   const logout = useCallback(async () => {
+    // Detach this phone first, while the API still has the auth token.
+    await unregisterPushNotifications();
     mobileSocket.disconnect();
     apiClient.setToken(null);
     setToken(null);

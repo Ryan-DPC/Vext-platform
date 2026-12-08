@@ -41,6 +41,12 @@
           "resizeMode": "contain",
           "backgroundColor": "#F7F3FA"
         }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#D63A85"
+        }
       ]
     ]
   }

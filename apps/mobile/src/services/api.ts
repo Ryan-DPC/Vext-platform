@@ -180,6 +180,15 @@ class VextApiClient {
     return (data?.user || data) as VextUser;
   }
 
+  // Push notifications
+  async registerPushToken(token: string, platform: string, locale: string): Promise<void> {
+    await this.request('/users/me/push-token', { method: 'POST', body: { token, platform, locale } });
+  }
+
+  async removePushToken(token: string): Promise<void> {
+    await this.request('/users/me/push-token', { method: 'DELETE', body: { token } });
+  }
+
   async searchUsers(query: string): Promise<UserSearchResult[]> {
     const clean = query.trim();
     if (!clean) return [];
@@ -258,6 +267,13 @@ class VextApiClient {
       body: { name: name.trim(), description: description?.trim() || undefined }
     });
     return data.group;
+  }
+
+  async sendGroupMessage(groupId: string, content: string): Promise<GroupMessage> {
+    return await this.request<GroupMessage>(`/groups/${encodeURIComponent(groupId)}/messages`, {
+      method: 'POST',
+      body: { content }
+    });
   }
 
   async getGroupMessages(groupId: string): Promise<GroupMessage[]> {

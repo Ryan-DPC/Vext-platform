@@ -1,6 +1,6 @@
 import { Elysia, t } from 'elysia';
 import { jwt } from '@elysiajs/jwt';
-import { UserModel } from '@vext/database';
+import { UserModel, sendPushToUsers } from '@vext/database';
 import { JWT_SECRET } from '../../config/jwt';
 import { allow, clientIp } from '../../utils/rateLimit';
 import { QrAuthError, QrAuthService, sanitizeAuthUser } from './qr-auth.service';
@@ -259,6 +259,8 @@ export function createQrAuthRoutes(deps: QrAuthRoutesDeps = {}) {
                     username: safeUser.username,
                     isAdmin: Boolean(safeUser.isAdmin)
                 });
+
+                void sendPushToUsers([String(safeUser.id)], { kind: 'new-login' });
 
                 return {
                     success: true,
