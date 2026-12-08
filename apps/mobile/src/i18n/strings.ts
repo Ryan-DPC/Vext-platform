@@ -131,6 +131,8 @@ const fr = {
     identifierPlaceholder: 'Pseudo#1234 ou email@vext.io',
     password: 'Mot de passe',
     missingFields: 'Veuillez remplir votre identifiant et mot de passe.',
+    verifyWithEmail:
+      "Votre e-mail n'est pas encore vérifié. Connectez-vous avec votre adresse e-mail pour saisir le code reçu.",
     failed: 'Échec de connexion.',
     submit: 'Se connecter',
     newHere: 'Nouveau sur VEXT ? ',
@@ -300,6 +302,8 @@ const en: Strings = {
     identifierPlaceholder: 'Username#1234 or email@vext.io',
     password: 'Password',
     missingFields: 'Please enter your username and password.',
+    verifyWithEmail:
+      'Your e-mail is not verified yet. Sign in with your e-mail address to enter the code you received.',
     failed: 'Sign-in failed.',
     submit: 'Sign in',
     newHere: 'New to VEXT? ',

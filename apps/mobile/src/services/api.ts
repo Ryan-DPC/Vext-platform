@@ -22,6 +22,8 @@ export class ApiError extends Error {
     extra?: { requiresVerification?: boolean; email?: string }
   ) {
     super(message);
+    // Babel's class transform can break `instanceof` for subclasses of Error.
+    Object.setPrototypeOf(this, ApiError.prototype);
     this.name = 'ApiError';
     this.status = status;
     this.requiresVerification = extra?.requiresVerification;

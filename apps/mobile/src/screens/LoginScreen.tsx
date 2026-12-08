@@ -63,8 +63,17 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     try {
       await login(identifier, password);
     } catch (err: any) {
-      if (err instanceof ApiError && err.requiresVerification) {
-        onRequireVerification(err.email || identifier.trim());
+      // The login route only answers 403 for an unverified e-mail; older servers drop the
+      // requiresVerification flag, so the status alone is enough.
+      if ((err instanceof ApiError || err?.name === 'ApiError') && (err.requiresVerification || err.status === 403)) {
+        const email = err.email || (identifier.includes('@') ? identifier.trim() : '');
+        if (email) {
+          onRequireVerification(email);
+          return;
+        }
+        // Without the e-mail we can't verify the code; ask to sign in with it instead.
+        setInvalid(['identifier']);
+        setError(t.login.verifyWithEmail);
         return;
       }
       setError(err?.message || t.login.failed);
