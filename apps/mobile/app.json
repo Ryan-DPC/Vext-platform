@@ -11,6 +11,9 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "ch.vext.mobile",
+      "associatedDomains": [
+        "webcredentials:hoopslive.ch"
+      ],
       "infoPlist": {
         "NSCameraUsageDescription": "VEXT Mobile utilise la caméra pour scanner les QR codes de connexion rapide."
       }
