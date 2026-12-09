@@ -5,8 +5,15 @@ export interface UserBalances {
   gbp?: number;
 }
 
+export interface NotificationPreferences {
+  email_updates?: boolean;
+  push_notifications?: boolean;
+  marketing_emails?: boolean;
+}
+
 export interface VextUser {
   id: string;
+  notification_preferences?: NotificationPreferences;
   username: string;
   email?: string;
   profile_pic?: string | null;
@@ -100,9 +107,11 @@ export interface QrInspectedSession {
   expiresAt: string;
 }
 
-export interface QuickCodePayload {
-  code: string;
-  formattedCode: string;
-  expiresAt: string;
-  expiresIn: number;
+/** What a device needs to wait for the e-mail confirmation link to be clicked. */
+export interface PendingVerification {
+  email: string;
+  verificationId?: string;
+  pollSecret?: string;
 }
+
+export type VerificationStatus = 'pending' | 'verified' | 'expired' | 'claimed' | 'invalid';

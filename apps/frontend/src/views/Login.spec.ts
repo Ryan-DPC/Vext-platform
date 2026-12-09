@@ -64,7 +64,7 @@ describe('Login.vue (QR & 3-3 Quick Auth)', () => {
         return wrapper
     }
 
-    it('creates a QR session on mount and renders QR SVG image + 3-3 pairing code', async () => {
+    it('creates a QR session on mount and renders QR SVG image + the code to type on the phone', async () => {
         vi.mocked(axios.post).mockResolvedValueOnce({
             data: {
                 success: true,
@@ -134,51 +134,64 @@ describe('Login.vue (QR & 3-3 Quick Auth)', () => {
         expect(pushMock).toHaveBeenCalledWith('/home')
     })
 
-    it('accepts pasted 3-3 mobile code, redeems it, and redirects to /home', async () => {
-        const userStore = useUserStore()
-        const loginWithTokenSpy = vi.spyOn(userStore, 'loginWithToken').mockResolvedValue(undefined)
-
-        vi.mocked(axios.post)
-            .mockResolvedValueOnce({
-                data: {
-                    success: true,
-                    challengeId: 'chal-2',
-                    pollSecret: 'sec-2',
-                    pairingCode: '333444',
-                    formattedCode: '333 - 444',
-                    qrPayload: 'vext://qr-login?c=chal-2',
-                    expiresIn: 180
-                }
-            })
-            .mockResolvedValueOnce({
-                data: {
-                    success: true,
-                    token: 'jwt-33-token',
-                    user: { id: 'u1', username: 'Ryan#0001' }
-                }
-            })
+    it('has no phone -> desktop code entry any more', async () => {
+        vi.mocked(axios.post).mockResolvedValueOnce({
+            data: {
+                success: true,
+                challengeId: 'chal-2',
+                pollSecret: 'sec-2',
+                pairingCode: '333444',
+                formattedCode: '333 - 444',
+                qrPayload: 'vext://qr-login?c=chal-2',
+                expiresIn: 180
+            }
+        })
 
         const w = mountLogin()
         await flushPromises()
 
-        // Switch to "Code 3 - 3" tab
-        const tabButtons = w.findAll('.quick-tab-btn')
-        await tabButtons[1]!.trigger('click')
+        expect(w.findAll('.quick-tab-btn')).toHaveLength(0)
+        expect(w.find('.three-three-inputs').exists()).toBe(false)
+        expect(w.find('[data-testid="desktop-pairing-code"]').text()).toBe('333 - 444')
+    })
 
-        const inputsContainer = w.find('.three-three-inputs')
-        await inputsContainer.trigger('paste', {
-            clipboardData: {
-                getData: () => '482 - 915'
+    it('sends an unverified account to the wait-for-link screen without secrets in the URL', async () => {
+        const userStore = useUserStore()
+        vi.spyOn(userStore, 'login').mockRejectedValue({
+            response: {
+                status: 403,
+                data: {
+                    success: false,
+                    requiresVerification: true,
+                    email: 'ryan@example.com',
+                    verificationId: 'a'.repeat(24),
+                    pollSecret: 'poll-secret'
+                }
             }
         })
+        vi.mocked(axios.post).mockResolvedValueOnce({
+            data: {
+                success: true,
+                challengeId: 'chal-4',
+                pollSecret: 'sec-4',
+                pairingCode: '777888',
+                formattedCode: '777 - 888',
+                qrPayload: 'vext://qr-login?c=chal-4',
+                expiresIn: 180
+            }
+        })
+
+        const w = mountLogin()
+        await flushPromises()
+        await w.find('input[name="username"]').setValue('Ryan')
+        await w.find('input[name="password"]').setValue('secret123')
+        await w.find('form').trigger('submit.prevent')
         await flushPromises()
 
-        expect(axios.post).toHaveBeenCalledWith('/auth/qr/quick-code/redeem', { code: '482915' })
-        expect(loginWithTokenSpy).toHaveBeenCalledWith('jwt-33-token', false, {
-            id: 'u1',
-            username: 'Ryan#0001'
-        })
-        expect(pushMock).toHaveBeenCalledWith('/home')
+        expect(pushMock).toHaveBeenCalledWith({ path: '/verify-email', query: { email: 'ryan@example.com' } })
+        const stored = JSON.parse(sessionStorage.getItem('vext.pendingVerification') || '{}')
+        expect(stored.pollSecret).toBe('poll-secret')
+        expect(stored.verificationId).toBe('a'.repeat(24))
     })
 
     it('preserves classic username/password login flow', async () => {

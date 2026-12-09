@@ -1,7 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AppState,
   ActivityIndicator,
   FlatList,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   StyleSheet,
@@ -12,12 +14,15 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors } from '../theme/colors';
+import { createThemedStyles, usePrefs } from '../context/PreferencesContext';
+import { fonts } from '../theme/typography';
 import { useAuth } from '../context/AuthContext';
 import { apiClient } from '../services/api';
 import { mobileSocket } from '../services/socket';
 import { Friend, Group } from '../types/vext';
 import { Avatar } from '../components/Avatar';
+import { Strings } from '../i18n/strings';
+import { setActiveConversation } from '../services/notifications';
 
 export type ChatTarget =
   | { type: 'friend'; friend: Friend }
@@ -38,61 +43,105 @@ interface UnifiedMessage {
 
 export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
   const insets = useSafeAreaInsets();
-  const { user, serverUrl } = useAuth();
+  const styles = useStyles();
+  const { colors, t } = usePrefs();
+  const { user, serverUrl, wsConnected } = useAuth();
   const listRef = useRef<FlatList<UnifiedMessage> | null>(null);
 
   const [messages, setMessages] = useState<UnifiedMessage[]>([]);
   const [loading, setLoading] = useState(true);
   const [draft, setDraft] = useState('');
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+
+  // No banner for messages of the conversation that is on screen.
+  const conversationKey = target.type === 'friend' ? `friend:${target.friend.id}` : `group:${target.group.id}`;
+  useEffect(() => {
+    setActiveConversation(conversationKey);
+    return () => setActiveConversation(null);
+  }, [conversationKey]);
+
+  useEffect(() => {
+    const showEvt = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvt = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvt, () => setKeyboardOpen(true));
+    const hideSub = Keyboard.addListener(hideEvt, () => setKeyboardOpen(false));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
+  // Loads the history from the API. Messages still being sent (temp-*) are kept until the
+  // server returns them, so a refresh never makes a just-typed message disappear.
+  const refreshHistory = useCallback(async (): Promise<UnifiedMessage[] | null> => {
+    try {
+      let rows: UnifiedMessage[];
+      if (target.type === 'friend') {
+        const data = await apiClient.getConversation(target.friend.id);
+        rows = data.map((m) => ({
+          id: m.id,
+          content: m.content,
+          createdAt: m.created_at,
+          isFromMe: Boolean(m.is_from_me || m.from_user_id === user?.id),
+          senderName: m.from_username
+        }));
+      } else {
+        const data = await apiClient.getGroupMessages(target.group.id);
+        rows = data.map((m) => {
+          const senderId = String(m.user?.id || m.user?._id || '');
+          return {
+            id: m.id,
+            content: m.content,
+            createdAt: m.created_at,
+            isFromMe: senderId === user?.id,
+            senderName: m.user?.username
+          };
+        });
+      }
+      setMessages((prev) => {
+        const pending = prev.filter(
+          (m) => m.id.startsWith('temp-') && !rows.some((r) => r.isFromMe && r.content === m.content)
+        );
+        return [...rows, ...pending];
+      });
+      return rows;
+    } catch {
+      return null;
+    }
+  }, [target, user?.id]);
+
+  // Real time comes from the WebSocket. When it is down (network change, server restart…),
+  // poll the API instead, and resync whenever the socket comes back or the app returns to the
+  // foreground, so nothing is missed.
+  useEffect(() => {
+    if (wsConnected) {
+      if (target.type === 'group') mobileSocket.joinGroup(target.group.id);
+      void refreshHistory();
+      return;
+    }
+    const timer = setInterval(() => void refreshHistory(), 4000);
+    return () => clearInterval(timer);
+  }, [wsConnected, refreshHistory, target]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void refreshHistory();
+    });
+    return () => sub.remove();
+  }, [refreshHistory]);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
-
-    const loadHistory = async () => {
-      try {
-        if (target.type === 'friend') {
-          const rows = await apiClient.getConversation(target.friend.id);
-          if (!active) return;
-          setMessages(
-            rows.map((m) => ({
-              id: m.id,
-              content: m.content,
-              createdAt: m.created_at,
-              isFromMe: Boolean(m.is_from_me || m.from_user_id === user?.id),
-              senderName: m.from_username
-            }))
-          );
-        } else {
-          mobileSocket.joinGroup(target.group.id);
-          const rows = await apiClient.getGroupMessages(target.group.id);
-          if (!active) return;
-          setMessages(
-            rows.map((m) => {
-              const senderId = String(m.user?.id || m.user?._id || '');
-              return {
-                id: m.id,
-                content: m.content,
-                createdAt: m.created_at,
-                isFromMe: senderId === user?.id,
-                senderName: m.user?.username
-              };
-            })
-          );
-        }
-      } catch {
-        if (active) setMessages([]);
-      } finally {
-        if (active) setLoading(false);
-      }
-    };
-
-    void loadHistory();
+    setMessages([]);
+    void refreshHistory().finally(() => {
+      if (active) setLoading(false);
+    });
 
     const unsubDm = mobileSocket.on('chat:message-received', (data: any) => {
       if (target.type !== 'friend') return;
       if (String(data?.from_user_id) !== target.friend.id) return;
-      setMessages((prev) => [
+      setMessages((prev) => prev.some((m) => m.id === String(data.id)) ? prev : [
         ...prev,
         {
           id: String(data.id || `ws-${Date.now()}`),
@@ -145,7 +194,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
       unsubDm();
       unsubGroup();
     };
-  }, [target, user?.id]);
+  }, [target, user?.id, refreshHistory]);
 
   const handleSend = async () => {
     const content = draft.trim();
@@ -174,8 +223,63 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
         }
       }
     } else {
-      mobileSocket.sendGroupMessage(target.group.id, content);
+      const sentViaWs = mobileSocket.sendGroupMessage(target.group.id, content);
+      if (!sentViaWs) {
+        try {
+          const saved = await apiClient.sendGroupMessage(target.group.id, content);
+          setMessages((prev) =>
+            prev.some((m) => m.id === String(saved.id))
+              ? prev.filter((m) => m.id !== optimisticId)
+              : prev.map((m) =>
+                  m.id === optimisticId
+                    ? { ...m, id: String(saved.id), createdAt: String(saved.created_at || m.createdAt) }
+                    : m
+                )
+          );
+        } catch {
+          // keep optimistic display; user can retry if offline
+        }
+      }
     }
+  };
+
+  const hasDraft = draft.trim().length > 0;
+
+  const renderMessage = ({ item, index }: { item: UnifiedMessage; index: number }) => {
+    const prev = messages[index - 1];
+    const next = messages[index + 1];
+    const newDay = !prev || dayKey(prev.createdAt) !== dayKey(item.createdAt);
+    const joinsPrev = !newDay && isSameSeries(prev, item);
+    const joinsNext =
+      !!next && dayKey(next.createdAt) === dayKey(item.createdAt) && isSameSeries(item, next);
+    const showSender = !item.isFromMe && target.type === 'group' && !!item.senderName && !joinsPrev;
+
+    return (
+      <View>
+        {newDay ? <Text style={styles.daySeparator}>{formatDay(item.createdAt, t)}</Text> : null}
+        <View
+          style={[
+            styles.msgRow,
+            item.isFromMe ? styles.msgRowMe : styles.msgRowOther,
+            { marginTop: newDay ? 0 : joinsPrev ? 2 : 12 }
+          ]}
+        >
+          {showSender ? <Text style={styles.senderName}>{item.senderName}</Text> : null}
+          <View
+            style={[
+              styles.bubble,
+              item.isFromMe ? styles.bubbleMe : styles.bubbleOther,
+              joinsNext && (item.isFromMe ? styles.bubbleMeJoined : styles.bubbleOtherJoined)
+            ]}
+          >
+            <Text style={item.isFromMe ? styles.bubbleTextMe : styles.bubbleTextOther}>
+              {item.content}
+            </Text>
+          </View>
+          {!joinsNext ? <Text style={styles.timeText}>{formatTime(item.createdAt, t.locale)}</Text> : null}
+        </View>
+      </View>
+    );
   };
 
   return (
@@ -184,8 +288,12 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
       <View style={styles.header}>
-        <TouchableOpacity style={styles.backBtn} onPress={onBack}>
-          <Ionicons name="arrow-back" size={22} color={colors.textPrimary} />
+        <TouchableOpacity
+          style={styles.backBtn}
+          onPress={onBack}
+          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+        >
+          <Ionicons name="chevron-back" size={28} color={colors.textPrimary} />
         </TouchableOpacity>
 
         {target.type === 'friend' ? (
@@ -201,10 +309,10 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
               <Text style={styles.headerTitle}>{target.friend.username}</Text>
               <Text style={styles.headerSub}>
                 {target.friend.currentGame
-                  ? `En jeu : ${target.friend.currentGame}`
+                  ? t.presence.inGame(target.friend.currentGame)
                   : target.friend.status === 'online'
-                    ? 'En ligne'
-                    : 'Hors ligne'}
+                    ? t.presence.online
+                    : t.presence.offline}
               </Text>
             </View>
           </View>
@@ -215,7 +323,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
             </View>
             <View>
               <Text style={styles.headerTitle}>{target.group.name}</Text>
-              <Text style={styles.headerSub}>{target.group.members.length} membres</Text>
+              <Text style={styles.headerSub}>{t.social.members(target.group.members.length)}</Text>
             </View>
           </View>
         )}
@@ -231,55 +339,81 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
           data={messages}
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.messagesList}
+          keyboardDismissMode="interactive"
           onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: true })}
           ListEmptyComponent={
             <View style={styles.empty}>
               <Ionicons name="chatbubble-outline" size={34} color={colors.textMuted} />
-              <Text style={styles.emptyText}>Démarrez la conversation !</Text>
+              <Text style={styles.emptyText}>{t.chat.empty}</Text>
             </View>
           }
-          renderItem={({ item }) => (
-            <View style={[styles.msgRow, item.isFromMe ? styles.msgRowMe : styles.msgRowOther]}>
-              {!item.isFromMe && target.type === 'group' && item.senderName ? (
-                <Text style={styles.senderName}>{item.senderName}</Text>
-              ) : null}
-              <View style={[styles.bubble, item.isFromMe ? styles.bubbleMe : styles.bubbleOther]}>
-                <Text style={styles.bubbleText}>{item.content}</Text>
-              </View>
-              <Text style={styles.timeText}>
-                {new Date(item.createdAt).toLocaleTimeString([], {
-                  hour: '2-digit',
-                  minute: '2-digit'
-                })}
-              </Text>
-            </View>
-          )}
+          renderItem={renderMessage}
         />
       )}
 
-      <View style={[styles.inputBar, { paddingBottom: Math.max(insets.bottom, 12) }]}>
-        <TextInput
-          value={draft}
-          onChangeText={setDraft}
-          placeholder="Écrire un message..."
-          placeholderTextColor={colors.textMuted}
-          style={styles.textInput}
-          onSubmitEditing={handleSend}
-          returnKeyType="send"
-        />
-        <TouchableOpacity
-          style={[styles.sendBtn, !draft.trim() && { opacity: 0.45 }]}
-          disabled={!draft.trim()}
-          onPress={handleSend}
-        >
-          <Ionicons name="send" size={18} color="#ffffff" />
-        </TouchableOpacity>
+      <View
+        style={[
+          styles.inputBar,
+          { paddingBottom: keyboardOpen ? 8 : Math.max(insets.bottom, 12) }
+        ]}
+      >
+        <View style={styles.inputPill}>
+          <TextInput
+            value={draft}
+            onChangeText={setDraft}
+            placeholder={t.chat.placeholder}
+            placeholderTextColor={colors.textMuted}
+            style={styles.textInput}
+            multiline
+          />
+          <TouchableOpacity
+            style={[styles.sendBtn, hasDraft ? styles.sendBtnActive : styles.sendBtnIdle]}
+            disabled={!hasDraft}
+            onPress={handleSend}
+            accessibilityLabel={t.chat.send}
+          >
+            <Ionicons
+              name="arrow-up"
+              size={18}
+              color={hasDraft ? colors.onAccent : colors.textMuted}
+            />
+          </TouchableOpacity>
+        </View>
       </View>
     </KeyboardAvoidingView>
   );
 };
 
-const styles = StyleSheet.create({
+const SERIES_GAP_MS = 5 * 60 * 1000;
+
+const isSameSeries = (a: UnifiedMessage, b: UnifiedMessage) =>
+  a.isFromMe === b.isFromMe &&
+  a.senderName === b.senderName &&
+  Math.abs(new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()) < SERIES_GAP_MS;
+
+const dayKey = (iso: string) => new Date(iso).toDateString();
+
+const formatTime = (iso: string, locale: string) =>
+  new Date(iso).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
+
+const formatDay = (iso: string, t: Strings) => {
+  const date = new Date(iso);
+  const today = new Date();
+  const yesterday = new Date();
+  yesterday.setDate(today.getDate() - 1);
+  if (date.toDateString() === today.toDateString()) return t.chat.today;
+  if (date.toDateString() === yesterday.toDateString()) return t.chat.yesterday;
+  const label = date.toLocaleDateString(t.locale, {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    ...(date.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {})
+  });
+  return label.charAt(0).toUpperCase() + label.slice(1);
+};
+
+const useStyles = createThemedStyles((colors) =>
+  StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: colors.bgPrimary
@@ -287,19 +421,16 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 16,
-    paddingBottom: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border
+    gap: 6,
+    paddingLeft: 6,
+    paddingRight: 16,
+    paddingBottom: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.borderStrong
   },
   backBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    backgroundColor: colors.bgCard,
-    borderWidth: 1,
-    borderColor: colors.border,
+    width: 36,
+    height: 40,
     alignItems: 'center',
     justifyContent: 'center'
   },
@@ -313,17 +444,18 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 12,
-    backgroundColor: 'rgba(255, 126, 179, 0.14)',
+    backgroundColor: colors.accentSoft,
     alignItems: 'center',
     justifyContent: 'center'
   },
   headerTitle: {
     color: colors.textPrimary,
     fontSize: 16,
-    fontWeight: '800'
+    fontFamily: fonts.bold
   },
   headerSub: {
     color: colors.textSecondary,
+    fontFamily: fonts.regular,
     fontSize: 12
   },
   center: {
@@ -332,17 +464,28 @@ const styles = StyleSheet.create({
     justifyContent: 'center'
   },
   messagesList: {
+    flexGrow: 1,
     paddingHorizontal: 16,
-    paddingVertical: 14,
-    gap: 10
+    paddingVertical: 14
   },
   empty: {
+    flex: 1,
     alignItems: 'center',
-    paddingVertical: 60,
+    justifyContent: 'center',
+    paddingBottom: 48,
     gap: 8
+  },
+  daySeparator: {
+    alignSelf: 'center',
+    color: colors.textMuted,
+    fontFamily: fonts.semiBold,
+    fontSize: 11,
+    marginTop: 14,
+    marginBottom: 10
   },
   emptyText: {
     color: colors.textSecondary,
+    fontFamily: fonts.regular,
     fontSize: 14
   },
   msgRow: {
@@ -359,62 +502,89 @@ const styles = StyleSheet.create({
   senderName: {
     color: colors.pink,
     fontSize: 11,
-    fontWeight: '700',
+    fontFamily: fonts.semiBold,
     marginBottom: 3,
     marginLeft: 4
   },
   bubble: {
     paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 16
+    paddingVertical: 9,
+    borderRadius: 18
   },
   bubbleMe: {
-    backgroundColor: colors.pinkDark,
-    borderBottomRightRadius: 4
+    backgroundColor: colors.pink,
+    borderBottomRightRadius: 6
   },
   bubbleOther: {
-    backgroundColor: colors.bgCard,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderBottomLeftRadius: 4
+    backgroundColor: colors.bgSurface,
+    borderBottomLeftRadius: 6
   },
-  bubbleText: {
-    color: '#ffffff',
-    fontSize: 14,
-    lineHeight: 20
+  bubbleMeJoined: {
+    borderBottomRightRadius: 18,
+    borderTopRightRadius: 18
+  },
+  bubbleOtherJoined: {
+    borderBottomLeftRadius: 18
+  },
+  bubbleTextMe: {
+    color: colors.onAccent,
+    fontFamily: fonts.regular,
+    fontSize: 15,
+    lineHeight: 21
+  },
+  bubbleTextOther: {
+    color: colors.textPrimary,
+    fontFamily: fonts.regular,
+    fontSize: 15,
+    lineHeight: 21
   },
   timeText: {
     color: colors.textMuted,
+    fontFamily: fonts.regular,
     fontSize: 10,
-    marginTop: 3
+    marginTop: 4,
+    marginHorizontal: 4
   },
   inputBar: {
+    paddingHorizontal: 12,
+    paddingTop: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.borderStrong,
+    backgroundColor: colors.bgPrimary
+  },
+  inputPill: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 16,
-    paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    backgroundColor: colors.bgCard
+    alignItems: 'flex-end',
+    backgroundColor: colors.bgCard,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 22,
+    paddingLeft: 16,
+    paddingRight: 5,
+    paddingVertical: 5
   },
   textInput: {
     flex: 1,
-    backgroundColor: colors.bgPrimary,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 20,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
+    maxHeight: 120,
+    paddingTop: 7,
+    paddingBottom: 7,
     color: colors.textPrimary,
-    fontSize: 14
+    fontFamily: fonts.regular,
+    fontSize: 15
   },
   sendBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: colors.pink,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    marginLeft: 8,
     alignItems: 'center',
     justifyContent: 'center'
+  },
+  sendBtnActive: {
+    backgroundColor: colors.pink
+  },
+  sendBtnIdle: {
+    backgroundColor: colors.bgSurface
   }
-});
+})
+);

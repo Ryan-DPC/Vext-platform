@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { useUserStore } from '../stores/userStore'
 import { useRouter } from 'vue-router'
 import axios from 'axios'
+import { savePendingVerification } from '../utils/pendingVerification'
 
 const username = ref('')
 const userTag = ref('')
@@ -58,6 +59,12 @@ const handleRegister = async () => {
 
         if (response.data.success) {
             if (response.data.requiresVerification) {
+                savePendingVerification({
+                    email: response.data.email || email.value,
+                    verificationId: response.data.verificationId,
+                    pollSecret: response.data.pollSecret,
+                    remember: true
+                })
                 router.push({
                     path: '/verify-email',
                     query: { email: response.data.email || email.value }

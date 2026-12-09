@@ -1,5 +1,6 @@
 import { WebSocketService } from '../services/websocket.service';
 import ChatModel from '../models/chat.model.ts';
+import { sendPushToUsers } from '@vext/database';
 
 export const handleChatMessage = async (ws: any, type: string, payload: any) => {
     switch (type) {
@@ -45,6 +46,12 @@ export const handleChatMessage = async (ws: any, type: string, payload: any) => 
 
                 // Emit to recipient
                 WebSocketService.publish(`user:${toUserId}`, 'chat:message-received', messageForRecipient);
+                void sendPushToUsers([toUserId], {
+                    kind: 'chat',
+                    fromUserId: String(fromUserId),
+                    fromUsername: String(username || ''),
+                    content
+                });
 
             } catch (error) {
                 console.error('[chat.handler] Error saving message:', error);

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -6,19 +6,25 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
+  TextInputInstance,
   TouchableOpacity,
   View
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors } from '../theme/colors';
+import { createThemedStyles, usePrefs } from '../context/PreferencesContext';
+import { fonts } from '../theme/typography';
 import { useAuth } from '../context/AuthContext';
+import { PendingVerification } from '../types/vext';
+import { AuthField } from '../components/AuthField';
+import { BackButton } from '../components/BackButton';
 
 interface RegisterScreenProps {
   onBackToLogin: () => void;
-  onRegistered: (email: string) => void;
+  onRegistered: (pending: PendingVerification) => void;
 }
+
+type RegisterField = 'username' | 'tag' | 'email' | 'password';
 
 export const RegisterScreen: React.FC<RegisterScreenProps> = ({
   onBackToLogin,
@@ -26,6 +32,11 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
 }) => {
   const insets = useSafeAreaInsets();
   const { register } = useAuth();
+  const styles = useStyles();
+  const { colors, t } = usePrefs();
+  const tagRef = useRef<TextInputInstance | null>(null);
+  const emailRef = useRef<TextInputInstance | null>(null);
+  const passwordRef = useRef<TextInputInstance | null>(null);
 
   const [username, setUsername] = useState('');
   const [tag, setTag] = useState('');
@@ -34,6 +45,16 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [invalidField, setInvalidField] = useState<RegisterField | null>(null);
+
+  const fail = (field: RegisterField, message: string) => {
+    setInvalidField(field);
+    setError(message);
+  };
+
+  const clearFieldError = (field: RegisterField) => {
+    if (invalidField === field) setInvalidField(null);
+  };
 
   const handleRegister = async () => {
     const cleanUser = username.trim();
@@ -41,23 +62,24 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
     const cleanEmail = email.trim().toLowerCase();
 
     if (cleanUser.length < 2 || cleanUser.length > 32) {
-      setError('Le pseudo doit contenir entre 2 et 32 caractères.');
+      fail('username', t.register.usernameError);
       return;
     }
     if (!/^[a-zA-Z0-9]{3,4}$/.test(cleanTag)) {
-      setError('Le tag doit comporter 3 ou 4 caractères alphanumériques (ex: 1234).');
+      fail('tag', t.register.tagError);
       return;
     }
     if (!cleanEmail.includes('@')) {
-      setError('Veuillez saisir une adresse e-mail valide.');
+      fail('email', t.register.emailError);
       return;
     }
     if (password.length < 6) {
-      setError('Le mot de passe doit contenir au moins 6 caractères.');
+      fail('password', t.register.passwordError);
       return;
     }
 
     setError('');
+    setInvalidField(null);
     setLoading(true);
     try {
       const res = await register({
@@ -66,9 +88,9 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
         email: cleanEmail,
         password
       });
-      onRegistered(res.email || cleanEmail);
+      onRegistered({ ...res, email: res.email || cleanEmail });
     } catch (err: any) {
-      setError(err?.message || 'Erreur lors de la création du compte.');
+      setError(err?.message || t.register.failed);
     } finally {
       setLoading(false);
     }
@@ -79,20 +101,18 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
       style={styles.flex}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
+      <View style={[styles.topBar, { paddingTop: Math.max(insets.top + 4, 16) }]}>
+        <BackButton onPress={onBackToLogin} accessibilityLabel={t.register.backToLogin} />
+      </View>
+
       <ScrollView
-        contentContainerStyle={[
-          styles.container,
-          { paddingTop: Math.max(insets.top + 20, 40), paddingBottom: insets.bottom + 24 }
-        ]}
+        contentContainerStyle={[styles.container, { paddingBottom: insets.bottom + 24 }]}
         keyboardShouldPersistTaps="handled"
       >
-        <TouchableOpacity style={styles.backBtn} onPress={onBackToLogin}>
-          <Ionicons name="arrow-back" size={20} color={colors.textPrimary} />
-          <Text style={styles.backText}>Connexion</Text>
-        </TouchableOpacity>
-
-        <Text style={styles.title}>Créer un compte</Text>
-        <Text style={styles.subtitle}>Rejoignez la plateforme sociale VEXT.</Text>
+        <View style={styles.header}>
+          <Text style={styles.title}>{t.register.title}</Text>
+          <Text style={styles.subtitle}>{t.register.subtitle}</Text>
+        </View>
 
         <View style={styles.card}>
           {error ? (
@@ -102,68 +122,98 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
             </View>
           ) : null}
 
-          <Text style={styles.label}>Pseudo & Tag</Text>
+          <Text style={styles.label}>{t.register.usernameTag}</Text>
           <View style={styles.rowInputs}>
-            <View style={[styles.inputWrap, styles.flex2]}>
-              <Ionicons name="person-outline" size={17} color={colors.textSecondary} />
-              <TextInput
-                value={username}
-                onChangeText={setUsername}
-                placeholder="Pseudo"
-                placeholderTextColor={colors.textMuted}
-                autoCapitalize="none"
-                style={styles.input}
-              />
-            </View>
-            <View style={[styles.inputWrap, styles.tagWrap]}>
-              <Text style={styles.hash}>#</Text>
-              <TextInput
-                value={tag}
-                onChangeText={(t) => setTag(t.replace(/[^a-zA-Z0-9]/g, '').slice(0, 4))}
-                placeholder="0001"
-                placeholderTextColor={colors.textMuted}
-                maxLength={4}
-                autoCapitalize="none"
-                style={styles.input}
-              />
-            </View>
-          </View>
-
-          <Text style={styles.label}>Adresse e-mail</Text>
-          <View style={styles.inputWrap}>
-            <Ionicons name="mail-outline" size={17} color={colors.textSecondary} />
-            <TextInput
-              value={email}
-              onChangeText={setEmail}
-              placeholder="joueur@vext.io"
-              placeholderTextColor={colors.textMuted}
-              keyboardType="email-address"
+            <AuthField
+              containerStyle={styles.flex1}
+              icon="person-outline"
+              invalid={invalidField === 'username'}
+              value={username}
+              onChangeText={(t) => {
+                setUsername(t);
+                clearFieldError('username');
+              }}
+              placeholder={t.register.username}
               autoCapitalize="none"
               autoCorrect={false}
-              style={styles.input}
+              textContentType="nickname"
+              returnKeyType="next"
+              submitBehavior="submit"
+              onSubmitEditing={() => tagRef.current?.focus()}
+            />
+            <AuthField
+              ref={tagRef}
+              containerStyle={styles.tagWrap}
+              prefix={<Text style={styles.hash}>#</Text>}
+              invalid={invalidField === 'tag'}
+              value={tag}
+              onChangeText={(t) => {
+                setTag(t.replace(/[^a-zA-Z0-9]/g, '').slice(0, 4));
+                clearFieldError('tag');
+              }}
+              placeholder="0001"
+              maxLength={4}
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="next"
+              submitBehavior="submit"
+              onSubmitEditing={() => emailRef.current?.focus()}
             />
           </View>
 
-          <Text style={styles.label}>Mot de passe</Text>
-          <View style={styles.inputWrap}>
-            <Ionicons name="lock-closed-outline" size={17} color={colors.textSecondary} />
-            <TextInput
-              value={password}
-              onChangeText={setPassword}
-              placeholder="Minimum 6 caractères"
-              placeholderTextColor={colors.textMuted}
-              secureTextEntry={!showPassword}
-              autoCapitalize="none"
-              style={styles.input}
-            />
-            <TouchableOpacity onPress={() => setShowPassword((prev) => !prev)} hitSlop={8}>
-              <Ionicons
-                name={showPassword ? 'eye-off-outline' : 'eye-outline'}
-                size={20}
-                color={colors.textSecondary}
-              />
-            </TouchableOpacity>
-          </View>
+          <AuthField
+            ref={emailRef}
+            label={t.register.email}
+            icon="mail-outline"
+            invalid={invalidField === 'email'}
+            value={email}
+            onChangeText={(t) => {
+              setEmail(t);
+              clearFieldError('email');
+            }}
+            placeholder={t.register.emailPlaceholder}
+            keyboardType="email-address"
+            autoCapitalize="none"
+            autoCorrect={false}
+            textContentType="emailAddress"
+            autoComplete="email"
+            returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => passwordRef.current?.focus()}
+          />
+
+          <AuthField
+            ref={passwordRef}
+            label={t.login.password}
+            icon="lock-closed-outline"
+            invalid={invalidField === 'password'}
+            value={password}
+            onChangeText={(t) => {
+              setPassword(t);
+              clearFieldError('password');
+            }}
+            placeholder={t.register.passwordPlaceholder}
+            secureTextEntry={!showPassword}
+            autoCapitalize="none"
+            textContentType="newPassword"
+            autoComplete="new-password"
+            passwordRules="minlength: 6;"
+            returnKeyType="go"
+            onSubmitEditing={handleRegister}
+            trailing={
+              <TouchableOpacity
+                onPress={() => setShowPassword((prev) => !prev)}
+                hitSlop={8}
+                accessibilityLabel={showPassword ? t.login.hidePassword : t.login.showPassword}
+              >
+                <Ionicons
+                  name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                  size={20}
+                  color={colors.textSecondary}
+                />
+              </TouchableOpacity>
+            }
+          />
 
           <TouchableOpacity
             style={[styles.btnPrimary, loading && styles.btnDisabled]}
@@ -172,9 +222,9 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
             activeOpacity={0.85}
           >
             {loading ? (
-              <ActivityIndicator color="#ffffff" />
+              <ActivityIndicator color={colors.onAccent} />
             ) : (
-              <Text style={styles.btnPrimaryText}>CRÉER MON COMPTE</Text>
+              <Text style={styles.btnPrimaryText}>{t.register.submit}</Text>
             )}
           </TouchableOpacity>
         </View>
@@ -183,37 +233,38 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((colors) =>
+  StyleSheet.create({
   flex: {
     flex: 1,
     backgroundColor: colors.bgPrimary
   },
+  flex1: {
+    flex: 1
+  },
+  topBar: {
+    paddingHorizontal: 6
+  },
   container: {
     flexGrow: 1,
+    justifyContent: 'center',
     paddingHorizontal: 22
   },
-  backBtn: {
-    flexDirection: 'row',
+  header: {
     alignItems: 'center',
-    gap: 6,
-    alignSelf: 'flex-start',
-    marginBottom: 20
-  },
-  backText: {
-    color: colors.textSecondary,
-    fontSize: 14,
-    fontWeight: '600'
+    marginBottom: 22
   },
   title: {
     fontSize: 26,
-    fontWeight: '900',
+    fontFamily: fonts.bold,
     color: colors.textPrimary
   },
   subtitle: {
     color: colors.textSecondary,
+    fontFamily: fonts.regular,
     fontSize: 13,
-    marginTop: 4,
-    marginBottom: 22
+    marginTop: 6,
+    textAlign: 'center'
   },
   card: {
     backgroundColor: colors.bgCard,
@@ -226,9 +277,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: 'rgba(255, 71, 87, 0.14)',
+    backgroundColor: colors.redSoft,
     borderWidth: 1,
-    borderColor: 'rgba(255, 71, 87, 0.3)',
+    borderColor: colors.redBorder,
     borderRadius: 12,
     padding: 12,
     marginBottom: 14
@@ -236,11 +287,12 @@ const styles = StyleSheet.create({
   errorText: {
     flex: 1,
     color: colors.red,
+    fontFamily: fonts.regular,
     fontSize: 13
   },
   label: {
     fontSize: 12,
-    fontWeight: '700',
+    fontFamily: fonts.semiBold,
     color: colors.textSecondary,
     marginBottom: 6,
     marginTop: 6
@@ -249,33 +301,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 10
   },
-  flex2: {
-    flex: 1
-  },
   tagWrap: {
     width: 106
   },
   hash: {
     color: colors.pink,
-    fontWeight: '800',
+    fontFamily: fonts.bold,
     fontSize: 16
-  },
-  inputWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: colors.bgInput,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    height: 50,
-    marginBottom: 10
-  },
-  input: {
-    flex: 1,
-    color: colors.textPrimary,
-    fontSize: 15
   },
   btnPrimary: {
     marginTop: 12,
@@ -286,12 +318,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center'
   },
   btnPrimaryText: {
-    color: '#ffffff',
-    fontWeight: '800',
-    fontSize: 15,
-    letterSpacing: 1
+    color: colors.onAccent,
+    fontFamily: fonts.bold,
+    fontSize: 16
   },
   btnDisabled: {
     opacity: 0.65
   }
-});
+})
+);

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -7,65 +7,82 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
+  TextInputInstance,
   TouchableOpacity,
   View
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors } from '../theme/colors';
+import { createThemedStyles, usePrefs } from '../context/PreferencesContext';
+import { fonts } from '../theme/typography';
 import { useAuth } from '../context/AuthContext';
+import { PendingVerification } from '../types/vext';
 import { ApiError } from '../services/api';
-import { DEFAULT_API_URL } from '../utils/qrAuth';
+import { AuthField } from '../components/AuthField';
 
 interface LoginScreenProps {
   onGoRegister: () => void;
-  onRequireVerification: (email: string) => void;
+  onRequireVerification: (pending: PendingVerification) => void;
 }
+
+type LoginField = 'identifier' | 'password';
 
 export const LoginScreen: React.FC<LoginScreenProps> = ({
   onGoRegister,
   onRequireVerification
 }) => {
   const insets = useSafeAreaInsets();
-  const { login, serverUrl, updateServerUrl } = useAuth();
+  const { login } = useAuth();
+  const styles = useStyles();
+  const { colors, t } = usePrefs();
+  const passwordRef = useRef<TextInputInstance | null>(null);
 
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [invalid, setInvalid] = useState<LoginField[]>([]);
 
-  const [showServerConfig, setShowServerConfig] = useState(false);
-  const [serverDraft, setServerDraft] = useState(serverUrl);
-  const [serverSavedMsg, setServerSavedMsg] = useState('');
+  const clearFieldError = (field: LoginField) => {
+    if (invalid.includes(field)) setInvalid((prev) => prev.filter((f) => f !== field));
+  };
 
   const handleLogin = async () => {
-    if (!identifier.trim() || !password) {
-      setError('Veuillez remplir votre identifiant et mot de passe.');
+    const missing: LoginField[] = [];
+    if (!identifier.trim()) missing.push('identifier');
+    if (!password) missing.push('password');
+    if (missing.length) {
+      setInvalid(missing);
+      setError(t.login.missingFields);
       return;
     }
 
     setError('');
+    setInvalid([]);
     setLoading(true);
     try {
       await login(identifier, password);
     } catch (err: any) {
-      if (err instanceof ApiError && err.requiresVerification) {
-        onRequireVerification(err.email || identifier.trim());
+      // The login route only answers 403 for an unverified e-mail; older servers drop the
+      // requiresVerification flag, so the status alone is enough.
+      if ((err instanceof ApiError || err?.name === 'ApiError') && (err.requiresVerification || err.status === 403)) {
+        const email = err.email || (identifier.includes('@') ? identifier.trim() : '');
+        // Newer servers hand this device a secret to wait for the e-mail link; older ones only
+        // return the address.
+        if (email || (err.verificationId && err.pollSecret)) {
+          onRequireVerification({ email, verificationId: err.verificationId, pollSecret: err.pollSecret });
+          return;
+        }
+        // Nothing to wait on: ask to confirm from the e-mail, then sign in again.
+        setInvalid(['identifier']);
+        setError(t.login.verifyWithEmail);
         return;
       }
-      setError(err?.message || 'Échec de connexion.');
+      setError(err?.message || t.login.failed);
     } finally {
       setLoading(false);
     }
-  };
-
-  const handleSaveServer = async (targetUrl?: string) => {
-    const saved = await updateServerUrl(targetUrl ?? serverDraft);
-    setServerDraft(saved);
-    setServerSavedMsg(`Serveur actif : ${saved}`);
-    setTimeout(() => setServerSavedMsg(''), 2500);
   };
 
   return (
@@ -82,9 +99,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       >
         <View style={styles.header}>
           <Image source={require('../../assets/logo.png')} style={styles.logo} />
-          <Text style={styles.title}>VEXT MOBILE</Text>
+          <Text style={styles.title}>VEXT</Text>
           <Text style={styles.subtitle}>
-            Connectez-vous pour gérer vos accès QR, votre code 3 - 3 et vos amis.
+            {t.login.subtitle}
           </Text>
         </View>
 
@@ -96,41 +113,56 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             </View>
           ) : null}
 
-          <Text style={styles.label}>Identifiant ou E-mail</Text>
-          <View style={styles.inputWrap}>
-            <Ionicons name="person-outline" size={18} color={colors.textSecondary} />
-            <TextInput
-              value={identifier}
-              onChangeText={setIdentifier}
-              placeholder="Pseudo#1234 ou email@vext.io"
-              placeholderTextColor={colors.textMuted}
-              autoCapitalize="none"
-              autoCorrect={false}
-              style={styles.input}
-            />
-          </View>
+          <AuthField
+            label={t.login.identifier}
+            icon="person-outline"
+            invalid={invalid.includes('identifier')}
+            value={identifier}
+            onChangeText={(t) => {
+              setIdentifier(t);
+              clearFieldError('identifier');
+            }}
+            placeholder={t.login.identifierPlaceholder}
+            autoCapitalize="none"
+            autoCorrect={false}
+            textContentType="username"
+            autoComplete="username"
+            returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => passwordRef.current?.focus()}
+          />
 
-          <Text style={styles.label}>Mot de passe</Text>
-          <View style={styles.inputWrap}>
-            <Ionicons name="lock-closed-outline" size={18} color={colors.textSecondary} />
-            <TextInput
-              value={password}
-              onChangeText={setPassword}
-              placeholder="••••••••"
-              placeholderTextColor={colors.textMuted}
-              secureTextEntry={!showPassword}
-              autoCapitalize="none"
-              style={styles.input}
-              onSubmitEditing={handleLogin}
-            />
-            <TouchableOpacity onPress={() => setShowPassword((prev) => !prev)} hitSlop={8}>
-              <Ionicons
-                name={showPassword ? 'eye-off-outline' : 'eye-outline'}
-                size={20}
-                color={colors.textSecondary}
-              />
-            </TouchableOpacity>
-          </View>
+          <AuthField
+            ref={passwordRef}
+            label={t.login.password}
+            icon="lock-closed-outline"
+            invalid={invalid.includes('password')}
+            value={password}
+            onChangeText={(t) => {
+              setPassword(t);
+              clearFieldError('password');
+            }}
+            placeholder="••••••••"
+            secureTextEntry={!showPassword}
+            autoCapitalize="none"
+            textContentType="password"
+            autoComplete="current-password"
+            returnKeyType="go"
+            onSubmitEditing={handleLogin}
+            trailing={
+              <TouchableOpacity
+                onPress={() => setShowPassword((prev) => !prev)}
+                hitSlop={8}
+                accessibilityLabel={showPassword ? t.login.hidePassword : t.login.showPassword}
+              >
+                <Ionicons
+                  name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                  size={20}
+                  color={colors.textSecondary}
+                />
+              </TouchableOpacity>
+            }
+          />
 
           <TouchableOpacity
             style={[styles.btnPrimary, loading && styles.btnDisabled]}
@@ -139,59 +171,26 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             activeOpacity={0.85}
           >
             {loading ? (
-              <ActivityIndicator color="#ffffff" />
+              <ActivityIndicator color={colors.onAccent} />
             ) : (
-              <Text style={styles.btnPrimaryText}>SE CONNECTER</Text>
+              <Text style={styles.btnPrimaryText}>{t.login.submit}</Text>
             )}
           </TouchableOpacity>
 
           <View style={styles.footerRow}>
-            <Text style={styles.footerText}>Nouveau sur VEXT ? </Text>
+            <Text style={styles.footerText}>{t.login.newHere}</Text>
             <TouchableOpacity onPress={onGoRegister}>
-              <Text style={styles.footerLink}>Créer un compte</Text>
+              <Text style={styles.footerLink}>{t.login.createAccount}</Text>
             </TouchableOpacity>
           </View>
         </View>
-
-        <TouchableOpacity
-          style={styles.serverToggle}
-          onPress={() => setShowServerConfig((prev) => !prev)}
-        >
-          <Ionicons name="server-outline" size={16} color={colors.cyan} />
-          <Text style={styles.serverToggleText}>
-            {showServerConfig ? 'Masquer la config serveur' : 'Configurer le serveur API'}
-          </Text>
-        </TouchableOpacity>
-
-        {showServerConfig ? (
-          <View style={styles.serverCard}>
-            <Text style={styles.serverHint}>URL du backend VEXT (sans /api)</Text>
-            <TextInput
-              value={serverDraft}
-              onChangeText={setServerDraft}
-              placeholder={DEFAULT_API_URL}
-              placeholderTextColor={colors.textMuted}
-              autoCapitalize="none"
-              autoCorrect={false}
-              style={styles.serverInput}
-            />
-            <View style={styles.serverActions}>
-              <TouchableOpacity style={styles.btnServerSecondary} onPress={() => handleSaveServer(DEFAULT_API_URL)}>
-                <Text style={styles.btnServerSecondaryText}>VPS Défaut</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.btnServerPrimary} onPress={() => handleSaveServer()}>
-                <Text style={styles.btnServerPrimaryText}>Appliquer</Text>
-              </TouchableOpacity>
-            </View>
-            {serverSavedMsg ? <Text style={styles.savedMsg}>{serverSavedMsg}</Text> : null}
-          </View>
-        ) : null}
       </ScrollView>
     </KeyboardAvoidingView>
   );
 };
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((colors) =>
+  StyleSheet.create({
   flex: {
     flex: 1,
     backgroundColor: colors.bgPrimary
@@ -213,12 +212,13 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: 26,
-    fontWeight: '900',
+    fontFamily: fonts.bold,
     color: colors.textPrimary,
-    letterSpacing: 1.5
+    letterSpacing: 0.2
   },
   subtitle: {
     marginTop: 6,
+    fontFamily: fonts.regular,
     fontSize: 13,
     color: colors.textSecondary,
     textAlign: 'center',
@@ -235,9 +235,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: 'rgba(255, 71, 87, 0.14)',
+    backgroundColor: colors.redSoft,
     borderWidth: 1,
-    borderColor: 'rgba(255, 71, 87, 0.3)',
+    borderColor: colors.redBorder,
     borderRadius: 12,
     padding: 12,
     marginBottom: 14
@@ -245,31 +245,8 @@ const styles = StyleSheet.create({
   errorText: {
     flex: 1,
     color: colors.red,
+    fontFamily: fonts.regular,
     fontSize: 13
-  },
-  label: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: colors.textSecondary,
-    marginBottom: 6,
-    marginTop: 6
-  },
-  inputWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: colors.bgInput,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    height: 50,
-    marginBottom: 10
-  },
-  input: {
-    flex: 1,
-    color: colors.textPrimary,
-    fontSize: 15
   },
   btnPrimary: {
     marginTop: 10,
@@ -280,10 +257,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center'
   },
   btnPrimaryText: {
-    color: '#ffffff',
-    fontWeight: '800',
-    fontSize: 15,
-    letterSpacing: 1
+    color: colors.onAccent,
+    fontFamily: fonts.bold,
+    fontSize: 16
   },
   btnDisabled: {
     opacity: 0.65
@@ -295,85 +271,13 @@ const styles = StyleSheet.create({
   },
   footerText: {
     color: colors.textSecondary,
+    fontFamily: fonts.regular,
     fontSize: 13
   },
   footerLink: {
     color: colors.cyan,
-    fontWeight: '700',
+    fontFamily: fonts.semiBold,
     fontSize: 13
-  },
-  serverToggle: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    marginTop: 18,
-    paddingVertical: 8
-  },
-  serverToggleText: {
-    color: colors.cyan,
-    fontSize: 13,
-    fontWeight: '600'
-  },
-  serverCard: {
-    marginTop: 8,
-    backgroundColor: colors.bgCard,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: colors.borderCyan,
-    padding: 14
-  },
-  serverHint: {
-    color: colors.textSecondary,
-    fontSize: 12,
-    marginBottom: 8
-  },
-  serverInput: {
-    backgroundColor: colors.bgPrimary,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    color: colors.textPrimary,
-    fontSize: 13,
-    marginBottom: 10
-  },
-  serverActions: {
-    flexDirection: 'row',
-    gap: 10
-  },
-  btnServerSecondary: {
-    flex: 1,
-    paddingVertical: 10,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: 'center'
-  },
-  btnServerSecondaryText: {
-    color: colors.textSecondary,
-    fontWeight: '700',
-    fontSize: 12
-  },
-  btnServerPrimary: {
-    flex: 1,
-    paddingVertical: 10,
-    borderRadius: 10,
-    backgroundColor: 'rgba(122, 252, 255, 0.16)',
-    borderWidth: 1,
-    borderColor: colors.borderCyan,
-    alignItems: 'center'
-  },
-  btnServerPrimaryText: {
-    color: colors.cyan,
-    fontWeight: '700',
-    fontSize: 12
-  },
-  savedMsg: {
-    marginTop: 8,
-    color: colors.green,
-    fontSize: 12,
-    textAlign: 'center'
   }
-});
+})
+);

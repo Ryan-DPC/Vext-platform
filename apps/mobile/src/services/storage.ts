@@ -4,6 +4,8 @@ import { DEFAULT_API_URL, normalizeServerUrl } from '../utils/qrAuth';
 
 const TOKEN_KEY = 'vext_mobile_auth_token';
 const SERVER_URL_KEY = 'vext_mobile_server_url';
+const THEME_KEY = 'vext_mobile_theme';
+const LANGUAGE_KEY = 'vext_mobile_language';
 
 async function getItem(key: string): Promise<string | null> {
   if (Platform.OS === 'web') {
@@ -52,6 +54,11 @@ export const mobileStorage = {
   getToken: () => getItem(TOKEN_KEY),
   setToken: (token: string) => setItem(TOKEN_KEY, token),
   clearToken: () => removeItem(TOKEN_KEY),
+
+  getTheme: () => getItem(THEME_KEY),
+  setTheme: (theme: string) => setItem(THEME_KEY, theme),
+  getLanguage: () => getItem(LANGUAGE_KEY),
+  setLanguage: (language: string) => setItem(LANGUAGE_KEY, language),
 
   async getServerUrl(): Promise<string> {
     const stored = await getItem(SERVER_URL_KEY);

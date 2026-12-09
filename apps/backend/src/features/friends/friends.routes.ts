@@ -3,6 +3,8 @@ import { Elysia, t } from 'elysia';
 import { jwt } from '@elysiajs/jwt';
 import { JWT_SECRET } from '../../config/jwt';
 import { FriendsService } from './friends.service';
+import { sendPushToUsers } from '@vext/database';
+import { relayToUsers } from '../../services/wsRelay';
 
 export const friendsRoutes = new Elysia({ prefix: '/api/friends' })
     .use(jwt({
@@ -34,6 +36,17 @@ export const friendsRoutes = new Elysia({ prefix: '/api/friends' })
         const { friendId } = body;
         try {
             const result = await FriendsService.sendFriendRequest((user as any).id, friendId);
+            // result === 1 means a reverse request existed and was auto-accepted.
+            void sendPushToUsers([friendId], {
+                kind: result === 1 ? 'friend-accepted' : 'friend-request',
+                fromUsername: String((user as any).username || '')
+            });
+            // Live refresh of the Social screens (names used by the web and mobile clients).
+            void relayToUsers(
+                result === 1 ? [friendId, String((user as any).id)] : [friendId],
+                result === 1 ? 'friend:request-accepted-notification' : 'friend:request-sent',
+                { fromUserId: String((user as any).id), fromUsername: String((user as any).username || '') }
+            );
             return { success: true, id: result };
         } catch (err: any) {
             set.status = 400;
@@ -42,10 +55,22 @@ export const friendsRoutes = new Elysia({ prefix: '/api/friends' })
     }, {
         body: t.Object({ friendId: t.String({ minLength: 1 }) })
     })
-    .post('/accept', async ({ body, set }) => {
+    .post('/accept', async ({ body, user, set }) => {
         const { requestId } = body;
+        const accepterId = String((user as any).id);
         try {
-            await FriendsService.acceptFriendRequest(requestId);
+            const requesterId = await FriendsService.getPendingRequester(requestId, accepterId);
+            await FriendsService.acceptFriendRequest(requestId, accepterId);
+            if (requesterId) {
+                void sendPushToUsers([requesterId], {
+                    kind: 'friend-accepted',
+                    fromUsername: String((user as any).username || '')
+                });
+                void relayToUsers([requesterId, accepterId], 'friend:request-accepted-notification', {
+                    fromUserId: accepterId,
+                    fromUsername: String((user as any).username || '')
+                });
+            }
             return { success: true };
         } catch (err: any) {
             set.status = 400;

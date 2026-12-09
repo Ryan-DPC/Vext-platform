@@ -1,138 +1,128 @@
 <script setup lang="ts">
-import { ref, onMounted, nextTick } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '../stores/userStore'
 import axios from 'axios'
+import {
+    clearPendingVerification,
+    loadPendingVerification,
+    type PendingVerification
+} from '../utils/pendingVerification'
+
+type WaitState = 'waiting' | 'signing-in' | 'expired' | 'manual'
 
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
 
 const email = ref(String(route.query.email || ''))
-const digits = ref(['', '', '', '', '', ''])
-const inputRefs = ref<HTMLInputElement[]>([])
+const pending = ref<PendingVerification | null>(null)
+const state = ref<WaitState>('waiting')
 const error = ref('')
 const successMessage = ref('')
-const isLoading = ref(false)
+const isResending = ref(false)
 const resendCooldown = ref(0)
-let timer: any = null
+
+let pollTimer: ReturnType<typeof setInterval> | null = null
+let cooldownTimer: ReturnType<typeof setInterval> | null = null
+let polling = false
+
+const canWait = computed(() => Boolean(pending.value?.verificationId && pending.value?.pollSecret))
+
+const stopPolling = () => {
+    if (pollTimer !== null) {
+        clearInterval(pollTimer)
+        pollTimer = null
+    }
+}
+
+const startResendTimer = (seconds: number) => {
+    resendCooldown.value = seconds
+    if (cooldownTimer !== null) clearInterval(cooldownTimer)
+    cooldownTimer = setInterval(() => {
+        if (resendCooldown.value > 0) {
+            resendCooldown.value--
+        } else if (cooldownTimer !== null) {
+            clearInterval(cooldownTimer)
+            cooldownTimer = null
+        }
+    }, 1000)
+}
+
+const checkStatus = async () => {
+    if (polling || !pending.value?.verificationId || !pending.value?.pollSecret) return
+    polling = true
+    try {
+        const res = await axios.post('/auth/verification-status', {
+            verificationId: pending.value.verificationId,
+            pollSecret: pending.value.pollSecret
+        })
+        const status = res.data?.status
+        if (status === 'verified' && res.data?.token) {
+            stopPolling()
+            state.value = 'signing-in'
+            clearPendingVerification()
+            await userStore.loginWithToken(res.data.token, pending.value.remember ?? true, res.data.user)
+            router.push('/home')
+        } else if (status === 'expired') {
+            stopPolling()
+            state.value = 'expired'
+        } else if (status === 'claimed') {
+            // Already used to sign in somewhere: the account is verified, a normal login works.
+            stopPolling()
+            clearPendingVerification()
+            router.push('/login')
+        }
+    } catch (e: any) {
+        if (e.response?.status === 404) {
+            stopPolling()
+            state.value = 'manual'
+        }
+        // Network blips: keep waiting.
+    } finally {
+        polling = false
+    }
+}
 
 onMounted(() => {
     if (!email.value) {
         router.push('/login')
         return
     }
-    // Auto-focus first input
-    nextTick(() => {
-        if (inputRefs.value[0]) {
-            inputRefs.value[0].focus()
-        }
-    })
+    pending.value = loadPendingVerification(email.value)
+    if (canWait.value) {
+        pollTimer = setInterval(() => void checkStatus(), 3000)
+        void checkStatus()
+    } else {
+        state.value = 'manual'
+    }
     startResendTimer(60)
 })
 
-const startResendTimer = (seconds: number) => {
-    resendCooldown.value = seconds
-    if (timer) clearInterval(timer)
-    timer = setInterval(() => {
-        if (resendCooldown.value > 0) {
-            resendCooldown.value--
-        } else {
-            clearInterval(timer)
-        }
-    }, 1000)
-}
-
-const onInput = (index: number, event: Event) => {
-    const input = event.target as HTMLInputElement
-    const val = input.value.replace(/\D/g, '') // only digits
-    digits.value[index] = val && val.length > 0 ? (val[val.length - 1] ?? '') : ''
-
-    error.value = ''
-
-    if (digits.value[index] && index < 5) {
-        inputRefs.value[index + 1]?.focus()
-    }
-
-    // Auto-submit if all 6 digits are entered
-    if (digits.value.every(d => d !== '')) {
-        handleVerify()
-    }
-}
-
-const onKeyDown = (index: number, event: KeyboardEvent) => {
-    if (event.key === 'Backspace' && !digits.value[index] && index > 0) {
-        digits.value[index - 1] = ''
-        inputRefs.value[index - 1]?.focus()
-    } else if (event.key === 'ArrowLeft' && index > 0) {
-        inputRefs.value[index - 1]?.focus()
-    } else if (event.key === 'ArrowRight' && index < 5) {
-        inputRefs.value[index + 1]?.focus()
-    }
-}
-
-const onPaste = (event: ClipboardEvent) => {
-    event.preventDefault()
-    const pasted = event.clipboardData?.getData('text') || ''
-    const clean = pasted.replace(/\D/g, '').slice(0, 6)
-    if (!clean) return
-
-    for (let i = 0; i < 6; i++) {
-        digits.value[i] = clean[i] || ''
-    }
-
-    const nextIndex = Math.min(clean.length, 5)
-    inputRefs.value[nextIndex]?.focus()
-
-    if (clean.length === 6) {
-        handleVerify()
-    }
-}
-
-const handleVerify = async () => {
-    error.value = ''
-    successMessage.value = ''
-    const code = digits.value.join('')
-
-    if (code.length !== 6) {
-        error.value = 'Veuillez renseigner les 6 chiffres du code.'
-        return
-    }
-
-    isLoading.value = true
-    try {
-        await userStore.verifyCode(email.value, code, true)
-        successMessage.value = 'Compte vérifié ! Redirection...'
-        setTimeout(() => {
-            router.push('/home')
-        }, 1000)
-    } catch (e: any) {
-        error.value = e.response?.data?.message || 'Code de vérification invalide ou expiré.'
-    } finally {
-        isLoading.value = false
-    }
-}
+onUnmounted(() => {
+    stopPolling()
+    if (cooldownTimer !== null) clearInterval(cooldownTimer)
+})
 
 const handleResend = async () => {
-    if (resendCooldown.value > 0) return
+    if (resendCooldown.value > 0 || isResending.value) return
 
     error.value = ''
     successMessage.value = ''
-    isLoading.value = true
-
+    isResending.value = true
     try {
-        const res = await axios.post('/auth/resend-code', {
-            email: email.value,
-            purpose: 'email_verify'
-        })
-        successMessage.value = res.data?.message || 'Un nouveau code vous a été envoyé.'
+        const res = await axios.post('/auth/resend-code', { email: email.value, purpose: 'email_verify' })
+        if (res.data?.alreadyVerified) {
+            successMessage.value = 'Votre adresse est déjà confirmée.'
+            if (!canWait.value) router.push('/login')
+            return
+        }
+        successMessage.value = res.data?.message || 'Un nouveau lien vous a été envoyé.'
         startResendTimer(60)
-        digits.value = ['', '', '', '', '', '']
-        inputRefs.value[0]?.focus()
     } catch (e: any) {
-        error.value = e.response?.data?.message || 'Impossible d\'envoyer un nouveau code.'
+        error.value = e.response?.data?.message || 'Impossible d\'envoyer un nouveau lien.'
     } finally {
-        isLoading.value = false
+        isResending.value = false
     }
 }
 </script>
@@ -145,9 +135,9 @@ const handleResend = async () => {
         <div class="verify-card">
             <div class="logo-header">
                 <img src="@/assets/images/logo.png" alt="VEXT" class="verify-logo" />
-                <h1>Vérification de sécurité</h1>
+                <h1>Confirmez votre adresse e-mail</h1>
                 <p class="subtitle">
-                    Nous avons envoyé un code à 6 chiffres à :<br>
+                    Nous avons envoyé un lien de confirmation à :<br>
                     <span class="user-email">{{ email }}</span>
                 </p>
             </div>
@@ -162,39 +152,36 @@ const handleResend = async () => {
                 <span>{{ successMessage }}</span>
             </div>
 
-            <form @submit.prevent="handleVerify" class="verify-form">
-                <div class="code-inputs" @paste="onPaste">
-                    <input
-                        v-for="(_, index) in digits"
-                        :key="index"
-                        :ref="el => inputRefs[index] = (el as HTMLInputElement)"
-                        type="text"
-                        inputmode="numeric"
-                        maxlength="1"
-                        class="code-input"
-                        :class="{ filled: digits[index] !== '' }"
-                        :value="digits[index]"
-                        @input="onInput(index, $event)"
-                        @keydown="onKeyDown(index, $event)"
-                    />
-                </div>
-
-                <button type="submit" class="btn-verify" :disabled="isLoading || digits.some(d => d === '')">
-                    <span v-if="isLoading"><i class="fas fa-spinner fa-spin"></i> Vérification...</span>
-                    <span v-else>Valider et Continuer</span>
-                </button>
-            </form>
+            <div class="wait-box" data-testid="verify-wait-state" :class="state">
+                <template v-if="state === 'waiting'">
+                    <i class="fas fa-envelope-open-text wait-icon"></i>
+                    <p>Ouvrez l'e-mail et appuyez sur <strong>« Confirmer mon adresse »</strong>.</p>
+                    <p class="wait-hint"><i class="fas fa-spinner fa-spin"></i> Cette page se connecte toute seule dès que c'est fait, même si vous ouvrez l'e-mail sur un autre appareil.</p>
+                </template>
+                <template v-else-if="state === 'signing-in'">
+                    <i class="fas fa-check-circle wait-icon ok"></i>
+                    <p>Adresse confirmée ! Connexion...</p>
+                </template>
+                <template v-else-if="state === 'expired'">
+                    <i class="fas fa-clock wait-icon"></i>
+                    <p>Le lien a expiré. Reconnectez-vous pour en recevoir un nouveau.</p>
+                </template>
+                <template v-else>
+                    <i class="fas fa-envelope wait-icon"></i>
+                    <p>Après avoir confirmé votre adresse depuis l'e-mail, reconnectez-vous avec votre mot de passe.</p>
+                </template>
+            </div>
 
             <div class="resend-section">
-                <p>Vous n'avez pas reçu le code ?</p>
+                <p>Vous n'avez pas reçu l'e-mail ? Pensez à vérifier vos spams.</p>
                 <button
                     type="button"
                     class="btn-resend"
-                    :disabled="resendCooldown > 0 || isLoading"
+                    :disabled="resendCooldown > 0 || isResending"
                     @click="handleResend"
                 >
-                    <span v-if="resendCooldown > 0">Renvoyer un code ({{ resendCooldown }}s)</span>
-                    <span v-else><i class="fas fa-redo"></i> Renvoyer un nouveau code</span>
+                    <span v-if="resendCooldown > 0">Renvoyer le lien ({{ resendCooldown }}s)</span>
+                    <span v-else><i class="fas fa-redo"></i> Renvoyer le lien</span>
                 </button>
             </div>
 
@@ -308,67 +295,6 @@ h1 {
     color: #2ed573;
 }
 
-.verify-form {
-    margin-bottom: 24px;
-}
-
-.code-inputs {
-    display: flex;
-    justify-content: space-between;
-    gap: 10px;
-    margin: 28px 0;
-}
-
-.code-input {
-    width: 52px;
-    height: 64px;
-    border-radius: 14px;
-    background: rgba(14, 9, 20, 0.8);
-    border: 1.5px solid rgba(255, 255, 255, 0.12);
-    color: #ffffff;
-    font-size: 28px;
-    font-weight: 800;
-    text-align: center;
-    font-family: monospace;
-    transition: all 0.2s ease;
-}
-
-.code-input:focus {
-    outline: none;
-    border-color: #ff758f;
-    box-shadow: 0 0 16px rgba(255, 117, 143, 0.35);
-    background: rgba(255, 117, 143, 0.05);
-}
-
-.code-input.filled {
-    border-color: rgba(255, 117, 143, 0.5);
-    color: #ff758f;
-}
-
-.btn-verify {
-    width: 100%;
-    padding: 14px;
-    border-radius: 12px;
-    background: linear-gradient(135deg, #ff758f, #ff4d6d);
-    color: #ffffff;
-    font-size: 15px;
-    font-weight: 700;
-    border: none;
-    cursor: pointer;
-    box-shadow: 0 8px 24px rgba(255, 77, 109, 0.35);
-    transition: all 0.2s ease;
-}
-
-.btn-verify:hover:not(:disabled) {
-    transform: translateY(-2px);
-    box-shadow: 0 12px 30px rgba(255, 77, 109, 0.5);
-}
-
-.btn-verify:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-}
-
 .resend-section {
     border-top: 1px solid rgba(255, 255, 255, 0.06);
     padding-top: 20px;
@@ -418,5 +344,34 @@ h1 {
 
 .back-link:hover {
     color: #ffffff;
+}
+.wait-box {
+    background: rgba(14, 9, 20, 0.6);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 16px;
+    padding: 24px 20px;
+    margin: 8px 0 24px;
+    color: #d9d2e6;
+    font-size: 14px;
+    line-height: 1.55;
+}
+
+.wait-box p {
+    margin: 0 0 8px;
+}
+
+.wait-icon {
+    font-size: 34px;
+    color: #ff758f;
+    margin-bottom: 12px;
+}
+
+.wait-icon.ok {
+    color: #2ed573;
+}
+
+.wait-hint {
+    color: #8c829e;
+    font-size: 12.5px;
 }
 </style>

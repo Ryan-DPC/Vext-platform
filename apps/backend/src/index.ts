@@ -95,7 +95,8 @@ app
                 const msg = typeof payload.message === 'string'
                     ? payload.message
                     : (typeof payload.error === 'string' ? payload.error : 'Request failed');
-                return errorResponse(statusToErrorCode(statusCode), msg);
+                // Keep extra fields (e.g. requiresVerification, email) so clients can react to them.
+                return { ...payload, ...errorResponse(statusToErrorCode(statusCode), msg) };
             }
         }
     })

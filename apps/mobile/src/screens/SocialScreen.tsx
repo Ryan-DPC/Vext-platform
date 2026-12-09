@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   FlatList,
   Modal,
   RefreshControl,
@@ -11,8 +12,8 @@ import {
   View
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors } from '../theme/colors';
+import { createThemedStyles, usePrefs } from '../context/PreferencesContext';
+import { fonts } from '../theme/typography';
 import { useAuth } from '../context/AuthContext';
 import { apiClient } from '../services/api';
 import { mobileSocket } from '../services/socket';
@@ -20,23 +21,35 @@ import { Friend, FriendRequest, Group, UserSearchResult } from '../types/vext';
 import { sortFriendsByPresence } from '../utils/qrAuth';
 import { Avatar } from '../components/Avatar';
 
-type SocialTab = 'friends' | 'requests' | 'groups' | 'add';
+export type SocialTab = 'friends' | 'requests' | 'groups' | 'add';
 
 interface SocialScreenProps {
   onOpenFriendChat: (friend: Friend) => void;
   onOpenGroupChat: (group: Group) => void;
   onRequestsCountChange?: (count: number) => void;
+  /** Sub-tab to show once (e.g. after tapping a friend-request notification). */
+  focusTab?: SocialTab | null;
+  onFocusHandled?: () => void;
 }
 
 export const SocialScreen: React.FC<SocialScreenProps> = ({
   onOpenFriendChat,
   onOpenGroupChat,
-  onRequestsCountChange
+  onRequestsCountChange,
+  focusTab,
+  onFocusHandled
 }) => {
-  const insets = useSafeAreaInsets();
   const { serverUrl, wsConnected } = useAuth();
+  const styles = useStyles();
+  const { colors, t } = usePrefs();
 
-  const [tab, setTab] = useState<SocialTab>('friends');
+  const [tab, setTab] = useState<SocialTab>(focusTab || 'friends');
+
+  useEffect(() => {
+    if (!focusTab) return;
+    setTab(focusTab);
+    onFocusHandled?.();
+  }, [focusTab, onFocusHandled]);
   const [friends, setFriends] = useState<Friend[]>([]);
   const [requests, setRequests] = useState<FriendRequest[]>([]);
   const [groups, setGroups] = useState<Group[]>([]);
@@ -57,7 +70,7 @@ export const SocialScreen: React.FC<SocialScreenProps> = ({
   const [newGroupDesc, setNewGroupDesc] = useState('');
   const [creatingGroup, setCreatingGroup] = useState(false);
 
-  const loadAll = useCallback(async () => {
+  const loadAll = useCallback(async (silent = false) => {
     try {
       const [friendList, reqList, groupList] = await Promise.all([
         apiClient.getFriends(),
@@ -69,15 +82,33 @@ export const SocialScreen: React.FC<SocialScreenProps> = ({
       setGroups(groupList);
       onRequestsCountChange?.(reqList.length);
     } catch (err: any) {
-      setFeedback({ type: 'error', text: err?.message || 'Impossible de charger le social.' });
+      if (!silent) setFeedback({ type: 'error', text: err?.message || t.social.loadError });
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [onRequestsCountChange]);
+  }, [onRequestsCountChange, t]);
 
   useEffect(() => {
     void loadAll();
+  }, [loadAll]);
+
+  // Live updates come from the WebSocket; while it is down, refresh periodically, and resync
+  // when it reconnects or when the app comes back to the foreground.
+  useEffect(() => {
+    if (wsConnected) {
+      void loadAll(true);
+      return;
+    }
+    const timer = setInterval(() => void loadAll(true), 15000);
+    return () => clearInterval(timer);
+  }, [wsConnected, loadAll]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void loadAll(true);
+    });
+    return () => sub.remove();
   }, [loadAll]);
 
   // Real-time WebSocket listeners
@@ -102,11 +133,11 @@ export const SocialScreen: React.FC<SocialScreenProps> = ({
     });
 
     const unsubReqSent = mobileSocket.on('friend:request-sent', () => {
-      void loadAll();
+      void loadAll(true);
     });
 
     const unsubReqAcc = mobileSocket.on('friend:request-accepted-notification', () => {
-      void loadAll();
+      void loadAll(true);
     });
 
     return () => {
@@ -151,20 +182,20 @@ export const SocialScreen: React.FC<SocialScreenProps> = ({
   const handleAccept = async (requestId: string) => {
     try {
       await apiClient.acceptFriendRequest(requestId);
-      setFeedback({ type: 'success', text: 'Demande d\'ami acceptée !' });
+      setFeedback({ type: 'success', text: t.social.requestAccepted });
       await loadAll();
     } catch (err: any) {
-      setFeedback({ type: 'error', text: err?.message || 'Erreur lors de l\'acceptation.' });
+      setFeedback({ type: 'error', text: err?.message || t.social.acceptError });
     }
   };
 
   const handleReject = async (requestId: string) => {
     try {
       await apiClient.rejectFriendRequest(requestId);
-      setFeedback({ type: 'success', text: 'Demande refusée.' });
+      setFeedback({ type: 'success', text: t.social.requestDeclined });
       await loadAll();
     } catch (err: any) {
-      setFeedback({ type: 'error', text: err?.message || 'Erreur lors du refus.' });
+      setFeedback({ type: 'error', text: err?.message || t.social.declineError });
     }
   };
 
@@ -172,9 +203,9 @@ export const SocialScreen: React.FC<SocialScreenProps> = ({
     try {
       await apiClient.sendFriendRequest(target.id);
       setSentIds((prev) => ({ ...prev, [target.id]: true }));
-      setFeedback({ type: 'success', text: `Demande envoyée à ${target.username}` });
+      setFeedback({ type: 'success', text: t.social.requestSentTo(target.username) });
     } catch (err: any) {
-      setFeedback({ type: 'error', text: err?.message || 'Impossible d\'envoyer la demande.' });
+      setFeedback({ type: 'error', text: err?.message || t.social.sendError });
     }
   };
 
@@ -186,19 +217,15 @@ export const SocialScreen: React.FC<SocialScreenProps> = ({
       setNewGroupName('');
       setNewGroupDesc('');
       setShowGroupModal(false);
-      setFeedback({ type: 'success', text: 'Groupe créé avec succès.' });
+      setFeedback({ type: 'success', text: t.social.groupCreated });
       await loadAll();
     } catch (err: any) {
-      setFeedback({ type: 'error', text: err?.message || 'Erreur création de groupe.' });
+      setFeedback({ type: 'error', text: err?.message || t.social.groupCreateError });
     } finally {
       setCreatingGroup(false);
     }
   };
 
-  const onlineCount = useMemo(
-    () => friends.filter((f) => f.status !== 'offline').length,
-    [friends]
-  );
 
   const filteredFriends = useMemo(() => {
     const q = filterText.trim().toLowerCase();
@@ -213,45 +240,40 @@ export const SocialScreen: React.FC<SocialScreenProps> = ({
   }, [groups, filterText]);
 
   const subTabs: { key: SocialTab; label: string; count?: number }[] = [
-    { key: 'friends', label: 'Amis', count: friends.length },
-    { key: 'requests', label: 'Demandes', count: requests.length },
-    { key: 'groups', label: 'Groupes', count: groups.length },
-    { key: 'add', label: 'Ajouter' }
+    { key: 'friends', label: t.social.friends, count: friends.length },
+    { key: 'requests', label: t.social.requests, count: requests.length },
+    { key: 'groups', label: t.social.groups, count: groups.length }
   ];
 
+  const selectTab = (next: SocialTab) => {
+    setTab(next);
+    setFeedback(null);
+  };
+
+  // iOS-style grouped list: one card, rows separated by hairlines
+  const groupedRow = (index: number, total: number) => [
+    styles.row,
+    index === 0 && styles.rowFirst,
+    index === total - 1 && styles.rowLast
+  ];
+
+  const RowDivider = ({ index, total }: { index: number; total: number }) =>
+    index < total - 1 ? <View style={styles.rowDivider} /> : null;
+
   return (
-    <View style={[styles.root, { paddingTop: Math.max(insets.top + 10, 20) }]}>
-      <View style={styles.header}>
-        <View>
-          <Text style={styles.title}>Social Hub</Text>
-          <Text style={styles.subtitle}>
-            {onlineCount} en ligne · {friends.length} ami{friends.length > 1 ? 's' : ''}
-          </Text>
-        </View>
-
-        <View style={[styles.wsPill, wsConnected ? styles.wsOnline : styles.wsOffline]}>
-          <View
-            style={[
-              styles.wsDot,
-              { backgroundColor: wsConnected ? colors.green : colors.textMuted }
-            ]}
-          />
-          <Text style={styles.wsText}>{wsConnected ? 'Temps réel' : 'Hors WS'}</Text>
-        </View>
-      </View>
-
+    <View style={styles.root}>
       {/* Sub-navigation Tabs */}
-      <View style={styles.tabsRow}>
+      <View style={styles.tabsRow} accessibilityRole="tablist">
         {subTabs.map((item) => {
           const active = tab === item.key;
           return (
             <TouchableOpacity
               key={item.key}
               style={[styles.tabBtn, active && styles.tabBtnActive]}
-              onPress={() => {
-                setTab(item.key);
-                setFeedback(null);
-              }}
+              onPress={() => selectTab(item.key)}
+              activeOpacity={0.7}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
             >
               <Text style={[styles.tabText, active && styles.tabTextActive]}>{item.label}</Text>
               {item.count !== undefined && item.count > 0 ? (
@@ -261,7 +283,14 @@ export const SocialScreen: React.FC<SocialScreenProps> = ({
                     item.key === 'requests' && styles.tabBadgeAlert
                   ]}
                 >
-                  <Text style={styles.tabBadgeText}>{item.count}</Text>
+                  <Text
+                    style={[
+                      styles.tabBadgeText,
+                      item.key === 'requests' && styles.tabBadgeTextAlert
+                    ]}
+                  >
+                    {item.count}
+                  </Text>
                 </View>
               ) : null}
             </TouchableOpacity>
@@ -283,17 +312,31 @@ export const SocialScreen: React.FC<SocialScreenProps> = ({
         </View>
       ) : null}
 
-      {/* Filter box for friends/groups */}
+      {/* Filter box for friends/groups, with a contextual "+" action */}
       {tab === 'friends' || tab === 'groups' ? (
-        <View style={styles.searchWrap}>
-          <Ionicons name="search" size={16} color={colors.textMuted} />
-          <TextInput
-            value={filterText}
-            onChangeText={setFilterText}
-            placeholder={tab === 'friends' ? 'Filtrer mes amis...' : 'Filtrer mes groupes...'}
-            placeholderTextColor={colors.textMuted}
-            style={styles.searchInput}
-          />
+        <View style={styles.searchRow}>
+          <View style={styles.searchWrap}>
+            <Ionicons name="search" size={16} color={colors.textMuted} />
+            <TextInput
+              value={filterText}
+              onChangeText={setFilterText}
+              placeholder={tab === 'friends' ? t.social.filterFriends : t.social.filterGroups}
+              placeholderTextColor={colors.textMuted}
+              style={styles.searchInput}
+            />
+          </View>
+          <TouchableOpacity
+            style={styles.plusBtn}
+            onPress={() => (tab === 'friends' ? selectTab('add') : setShowGroupModal(true))}
+            accessibilityLabel={tab === 'friends' ? t.social.addFriend : t.social.newGroup}
+            activeOpacity={0.7}
+          >
+            <Ionicons
+              name={tab === 'friends' ? 'person-add-outline' : 'add'}
+              size={tab === 'friends' ? 18 : 22}
+              color={colors.textPrimary}
+            />
+          </TouchableOpacity>
         </View>
       ) : null}
 
@@ -316,17 +359,15 @@ export const SocialScreen: React.FC<SocialScreenProps> = ({
           ListEmptyComponent={
             <View style={styles.emptyBox}>
               <Ionicons name="people-outline" size={40} color={colors.textMuted} />
-              <Text style={styles.emptyTitle}>Aucun ami trouvé</Text>
-              <Text style={styles.emptySub}>
-                Utilisez l'onglet « Ajouter » pour rechercher des joueurs VEXT.
-              </Text>
+              <Text style={styles.emptyTitle}>{t.social.noFriends}</Text>
+              <Text style={styles.emptySub}>{t.social.noFriendsHint}</Text>
             </View>
           }
-          renderItem={({ item }) => (
+          renderItem={({ item, index }) => (
             <TouchableOpacity
-              style={styles.listCard}
+              style={groupedRow(index, filteredFriends.length)}
               onPress={() => onOpenFriendChat(item)}
-              activeOpacity={0.8}
+              activeOpacity={0.6}
             >
               <Avatar
                 uri={item.profile_pic}
@@ -342,18 +383,17 @@ export const SocialScreen: React.FC<SocialScreenProps> = ({
                   <View style={styles.gamePill}>
                     <Ionicons name="game-controller" size={11} color={colors.pink} />
                     <Text style={styles.gamePillText} numberOfLines={1}>
-                      En jeu : {item.currentGame}
+                      {t.presence.inGame(item.currentGame)}
                     </Text>
                   </View>
                 ) : (
                   <Text style={styles.cardStatus}>
-                    {item.status === 'online' ? 'En ligne' : 'Hors ligne'}
+                    {item.status === 'online' ? t.presence.online : t.presence.offline}
                   </Text>
                 )}
               </View>
-              <View style={styles.chatIconBtn}>
-                <Ionicons name="chatbubble-ellipses-outline" size={18} color={colors.cyan} />
-              </View>
+              <Ionicons name="chatbubble-ellipses-outline" size={20} color={colors.cyan} />
+              <RowDivider index={index} total={filteredFriends.length} />
             </TouchableOpacity>
           )}
         />
@@ -372,15 +412,16 @@ export const SocialScreen: React.FC<SocialScreenProps> = ({
           ListEmptyComponent={
             <View style={styles.emptyBox}>
               <Ionicons name="mail-outline" size={40} color={colors.textMuted} />
-              <Text style={styles.emptyTitle}>Aucune demande en attente</Text>
+              <Text style={styles.emptyTitle}>{t.social.noRequests}</Text>
             </View>
           }
-          renderItem={({ item }) => (
-            <View style={styles.listCard}>
+          renderItem={({ item, index }) => (
+            <View style={groupedRow(index, requests.length)}>
+              <RowDivider index={index} total={requests.length} />
               <Avatar uri={item.profile_pic} username={item.username} serverUrl={serverUrl} />
               <View style={styles.cardBody}>
                 <Text style={styles.cardName}>{item.username}</Text>
-                <Text style={styles.cardStatus}>Souhaite vous ajouter</Text>
+                <Text style={styles.cardStatus}>{t.social.wantsToAdd}</Text>
               </View>
               <View style={styles.reqActions}>
                 <TouchableOpacity
@@ -401,14 +442,6 @@ export const SocialScreen: React.FC<SocialScreenProps> = ({
         />
       ) : tab === 'groups' ? (
         <View style={styles.flex}>
-          <TouchableOpacity
-            style={styles.createGroupBtn}
-            onPress={() => setShowGroupModal(true)}
-          >
-            <Ionicons name="add-circle" size={18} color="#ffffff" />
-            <Text style={styles.createGroupText}>Nouveau groupe</Text>
-          </TouchableOpacity>
-
           <FlatList
             data={filteredGroups}
             keyExtractor={(item) => item.id}
@@ -423,15 +456,15 @@ export const SocialScreen: React.FC<SocialScreenProps> = ({
             ListEmptyComponent={
               <View style={styles.emptyBox}>
                 <Ionicons name="chatbubbles-outline" size={40} color={colors.textMuted} />
-                <Text style={styles.emptyTitle}>Aucun groupe</Text>
-                <Text style={styles.emptySub}>Créez un groupe pour discuter avec vos amis.</Text>
+                <Text style={styles.emptyTitle}>{t.social.noGroups}</Text>
+                <Text style={styles.emptySub}>{t.social.noGroupsHint}</Text>
               </View>
             }
-            renderItem={({ item }) => (
+            renderItem={({ item, index }) => (
               <TouchableOpacity
-                style={styles.listCard}
+                style={groupedRow(index, filteredGroups.length)}
                 onPress={() => onOpenGroupChat(item)}
-                activeOpacity={0.8}
+                activeOpacity={0.6}
               >
                 <View style={styles.groupIcon}>
                   <Ionicons name="people" size={20} color={colors.pink} />
@@ -439,28 +472,34 @@ export const SocialScreen: React.FC<SocialScreenProps> = ({
                 <View style={styles.cardBody}>
                   <Text style={styles.cardName}>{item.name}</Text>
                   <Text style={styles.cardStatus}>
-                    {item.members.length} membre{item.members.length > 1 ? 's' : ''}
+                    {t.social.members(item.members.length)}
                   </Text>
                 </View>
                 <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+                <RowDivider index={index} total={filteredGroups.length} />
               </TouchableOpacity>
             )}
           />
         </View>
       ) : (
         <View style={styles.flex}>
-          <View style={styles.searchWrap}>
-            <Ionicons name="person-add-outline" size={16} color={colors.cyan} />
-            <TextInput
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-              placeholder="Rechercher Pseudo#1234..."
-              placeholderTextColor={colors.textMuted}
-              autoCapitalize="none"
-              autoCorrect={false}
-              style={styles.searchInput}
-            />
-            {searching ? <ActivityIndicator size="small" color={colors.pink} /> : null}
+          <View style={styles.searchRow}>
+            <View style={styles.searchWrap}>
+              <Ionicons name="person-add-outline" size={16} color={colors.cyan} />
+              <TextInput
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                placeholder={t.social.searchPlaceholder}
+                placeholderTextColor={colors.textMuted}
+                autoCapitalize="none"
+                autoCorrect={false}
+                style={styles.searchInput}
+              />
+              {searching ? <ActivityIndicator size="small" color={colors.pink} /> : null}
+            </View>
+            <TouchableOpacity onPress={() => selectTab('friends')} hitSlop={8}>
+              <Text style={styles.cancelText}>{t.common.cancel}</Text>
+            </TouchableOpacity>
           </View>
 
           <FlatList
@@ -471,17 +510,16 @@ export const SocialScreen: React.FC<SocialScreenProps> = ({
               <View style={styles.emptyBox}>
                 <Ionicons name="search-outline" size={38} color={colors.textMuted} />
                 <Text style={styles.emptyTitle}>
-                  {searchQuery.trim() ? 'Aucun joueur trouvé' : 'Rechercher un joueur'}
+                  {searchQuery.trim() ? t.social.noPlayers : t.social.findPlayer}
                 </Text>
-                <Text style={styles.emptySub}>
-                  Tapez un pseudo VEXT pour lui envoyer une demande d'ami.
-                </Text>
+                <Text style={styles.emptySub}>{t.social.findPlayerHint}</Text>
               </View>
             }
-            renderItem={({ item }) => {
+            renderItem={({ item, index }) => {
               const sent = Boolean(sentIds[item.id]);
               return (
-                <View style={styles.listCard}>
+                <View style={groupedRow(index, searchResults.length)}>
+                  <RowDivider index={index} total={searchResults.length} />
                   <Avatar uri={item.profile_pic} username={item.username} serverUrl={serverUrl} />
                   <View style={styles.cardBody}>
                     <Text style={styles.cardName}>{item.username}</Text>
@@ -492,7 +530,7 @@ export const SocialScreen: React.FC<SocialScreenProps> = ({
                     disabled={sent}
                     onPress={() => handleSendFriendRequest(item)}
                   >
-                    <Text style={styles.addBtnText}>{sent ? 'Envoyée' : 'Ajouter'}</Text>
+                    <Text style={styles.addBtnText}>{sent ? t.social.sent : t.social.add}</Text>
                   </TouchableOpacity>
                 </View>
               );
@@ -510,18 +548,18 @@ export const SocialScreen: React.FC<SocialScreenProps> = ({
       >
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Créer un groupe</Text>
+            <Text style={styles.modalTitle}>{t.social.createGroupTitle}</Text>
             <TextInput
               value={newGroupName}
               onChangeText={setNewGroupName}
-              placeholder="Nom du groupe"
+              placeholder={t.social.groupName}
               placeholderTextColor={colors.textMuted}
               style={styles.modalInput}
             />
             <TextInput
               value={newGroupDesc}
               onChangeText={setNewGroupDesc}
-              placeholder="Description (optionnel)"
+              placeholder={t.social.groupDescription}
               placeholderTextColor={colors.textMuted}
               style={[styles.modalInput, styles.modalTextarea]}
               multiline
@@ -531,7 +569,7 @@ export const SocialScreen: React.FC<SocialScreenProps> = ({
                 style={styles.modalCancel}
                 onPress={() => setShowGroupModal(false)}
               >
-                <Text style={styles.modalCancelText}>Annuler</Text>
+                <Text style={styles.modalCancelText}>{t.common.cancel}</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.modalSubmit, (!newGroupName.trim() || creatingGroup) && { opacity: 0.5 }]}
@@ -539,9 +577,9 @@ export const SocialScreen: React.FC<SocialScreenProps> = ({
                 onPress={handleCreateGroup}
               >
                 {creatingGroup ? (
-                  <ActivityIndicator color="#ffffff" size="small" />
+                  <ActivityIndicator color={colors.onAccent} size="small" />
                 ) : (
-                  <Text style={styles.modalSubmitText}>Créer</Text>
+                  <Text style={styles.modalSubmitText}>{t.social.create}</Text>
                 )}
               </TouchableOpacity>
             </View>
@@ -552,7 +590,8 @@ export const SocialScreen: React.FC<SocialScreenProps> = ({
   );
 };
 
-const styles = StyleSheet.create({
+const useStyles = createThemedStyles((colors) =>
+  StyleSheet.create({
   flex: {
     flex: 1
   },
@@ -561,80 +600,39 @@ const styles = StyleSheet.create({
     backgroundColor: colors.bgPrimary,
     paddingHorizontal: 18
   },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 14
-  },
-  title: {
-    fontSize: 22,
-    fontWeight: '900',
-    color: colors.textPrimary
-  },
-  subtitle: {
-    fontSize: 12,
-    color: colors.textSecondary,
-    marginTop: 2
-  },
-  wsPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999,
-    borderWidth: 1
-  },
-  wsOnline: {
-    backgroundColor: 'rgba(46, 204, 113, 0.1)',
-    borderColor: 'rgba(46, 204, 113, 0.35)'
-  },
-  wsOffline: {
-    backgroundColor: colors.bgCard,
-    borderColor: colors.border
-  },
-  wsDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4
-  },
-  wsText: {
-    color: colors.textPrimary,
-    fontSize: 11,
-    fontWeight: '700'
-  },
   tabsRow: {
     flexDirection: 'row',
-    gap: 6,
-    marginBottom: 12
+    backgroundColor: colors.bgSurface,
+    borderRadius: 14,
+    padding: 3,
+    gap: 4,
+    marginBottom: 14
   },
   tabBtn: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 5,
+    gap: 6,
     paddingVertical: 9,
-    borderRadius: 12,
-    backgroundColor: colors.bgCard,
-    borderWidth: 1,
-    borderColor: colors.border
+    borderRadius: 11,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'transparent'
   },
   tabBtnActive: {
-    backgroundColor: 'rgba(255, 126, 179, 0.18)',
-    borderColor: colors.borderPink
+    backgroundColor: colors.bgCard,
+    borderColor: colors.borderStrong
   },
   tabText: {
     color: colors.textSecondary,
-    fontSize: 12,
-    fontWeight: '700'
+    fontSize: 13,
+    fontFamily: fonts.semiBold
   },
   tabTextActive: {
     color: colors.textPrimary
   },
   tabBadge: {
-    backgroundColor: 'rgba(255,255,255,0.12)',
+    backgroundColor: colors.borderStrong,
     borderRadius: 8,
     paddingHorizontal: 5,
     paddingVertical: 1
@@ -643,9 +641,12 @@ const styles = StyleSheet.create({
     backgroundColor: colors.pink
   },
   tabBadgeText: {
-    color: '#ffffff',
+    color: colors.textPrimary,
     fontSize: 10,
-    fontWeight: '800'
+    fontFamily: fonts.bold
+  },
+  tabBadgeTextAlert: {
+    color: colors.onAccent
   },
   feedbackBanner: {
     flexDirection: 'row',
@@ -657,20 +658,28 @@ const styles = StyleSheet.create({
     borderWidth: 1
   },
   fbSuccess: {
-    backgroundColor: 'rgba(46, 204, 113, 0.12)',
-    borderColor: 'rgba(46, 204, 113, 0.3)'
+    backgroundColor: colors.greenSoft,
+    borderColor: colors.greenBorder
   },
   fbError: {
-    backgroundColor: 'rgba(255, 71, 87, 0.14)',
-    borderColor: 'rgba(255, 71, 87, 0.35)'
+    backgroundColor: colors.redSoft,
+    borderColor: colors.redBorder
   },
   fbText: {
     flex: 1,
     color: colors.textPrimary,
+    fontFamily: fonts.regular,
     fontSize: 12,
     marginRight: 8
   },
+  searchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 14
+  },
   searchWrap: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -679,12 +688,27 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     borderRadius: 14,
     paddingHorizontal: 14,
+    height: 44
+  },
+  plusBtn: {
+    width: 44,
     height: 44,
-    marginBottom: 12
+    borderRadius: 14,
+    backgroundColor: colors.bgCard,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  cancelText: {
+    color: colors.cyan,
+    fontFamily: fonts.medium,
+    fontSize: 14
   },
   searchInput: {
     flex: 1,
     color: colors.textPrimary,
+    fontFamily: fonts.regular,
     fontSize: 14
   },
   centerState: {
@@ -693,18 +717,37 @@ const styles = StyleSheet.create({
     justifyContent: 'center'
   },
   listContent: {
-    gap: 10,
+    flexGrow: 1,
     paddingBottom: 24
   },
-  listCard: {
+  row: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
     backgroundColor: colors.bgCard,
-    borderRadius: 16,
-    borderWidth: 1,
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
     borderColor: colors.border,
-    padding: 12
+    paddingHorizontal: 14,
+    paddingVertical: 10
+  },
+  rowFirst: {
+    borderTopWidth: 1,
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16
+  },
+  rowLast: {
+    borderBottomWidth: 1,
+    borderBottomLeftRadius: 16,
+    borderBottomRightRadius: 16
+  },
+  rowDivider: {
+    position: 'absolute',
+    left: 70,
+    right: 0,
+    bottom: 0,
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: colors.borderStrong
   },
   cardBody: {
     flex: 1
@@ -712,10 +755,11 @@ const styles = StyleSheet.create({
   cardName: {
     color: colors.textPrimary,
     fontSize: 15,
-    fontWeight: '700'
+    fontFamily: fonts.semiBold
   },
   cardStatus: {
     color: colors.textSecondary,
+    fontFamily: fonts.regular,
     fontSize: 12,
     marginTop: 2
   },
@@ -728,15 +772,7 @@ const styles = StyleSheet.create({
   gamePillText: {
     color: colors.pink,
     fontSize: 12,
-    fontWeight: '700'
-  },
-  chatIconBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    backgroundColor: 'rgba(122, 252, 255, 0.1)',
-    alignItems: 'center',
-    justifyContent: 'center'
+    fontFamily: fonts.semiBold
   },
   reqActions: {
     flexDirection: 'row',
@@ -746,7 +782,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: 'rgba(46, 204, 113, 0.18)',
+    backgroundColor: colors.greenSoft,
     alignItems: 'center',
     justifyContent: 'center'
   },
@@ -754,37 +790,22 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: 'rgba(255, 71, 87, 0.18)',
+    backgroundColor: colors.redSoft,
     alignItems: 'center',
     justifyContent: 'center'
-  },
-  createGroupBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: colors.pink,
-    borderRadius: 14,
-    paddingVertical: 11,
-    marginBottom: 12
-  },
-  createGroupText: {
-    color: '#ffffff',
-    fontWeight: '800',
-    fontSize: 13
   },
   groupIcon: {
     width: 44,
     height: 44,
     borderRadius: 14,
-    backgroundColor: 'rgba(255, 126, 179, 0.12)',
+    backgroundColor: colors.accentSoft,
     borderWidth: 1,
     borderColor: colors.borderPink,
     alignItems: 'center',
     justifyContent: 'center'
   },
   addBtn: {
-    backgroundColor: 'rgba(122, 252, 255, 0.14)',
+    backgroundColor: colors.accentSecondarySoft,
     borderWidth: 1,
     borderColor: colors.borderCyan,
     borderRadius: 10,
@@ -796,29 +817,32 @@ const styles = StyleSheet.create({
   },
   addBtnText: {
     color: colors.cyan,
-    fontWeight: '700',
+    fontFamily: fonts.semiBold,
     fontSize: 12
   },
   emptyBox: {
+    flex: 1,
     alignItems: 'center',
-    paddingVertical: 48,
+    justifyContent: 'center',
     paddingHorizontal: 20,
+    paddingBottom: 48,
     gap: 8
   },
   emptyTitle: {
     color: colors.textPrimary,
     fontSize: 16,
-    fontWeight: '700'
+    fontFamily: fonts.semiBold
   },
   emptySub: {
     color: colors.textSecondary,
+    fontFamily: fonts.regular,
     fontSize: 13,
     textAlign: 'center',
     lineHeight: 19
   },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(5, 3, 10, 0.78)',
+    backgroundColor: colors.overlayDark,
     justifyContent: 'center',
     padding: 22
   },
@@ -832,7 +856,7 @@ const styles = StyleSheet.create({
   modalTitle: {
     color: colors.textPrimary,
     fontSize: 18,
-    fontWeight: '800',
+    fontFamily: fonts.bold,
     marginBottom: 14
   },
   modalInput: {
@@ -842,6 +866,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     padding: 12,
     color: colors.textPrimary,
+    fontFamily: fonts.regular,
     fontSize: 14,
     marginBottom: 12
   },
@@ -864,7 +889,7 @@ const styles = StyleSheet.create({
   },
   modalCancelText: {
     color: colors.textSecondary,
-    fontWeight: '700'
+    fontFamily: fonts.semiBold
   },
   modalSubmit: {
     flex: 1,
@@ -874,7 +899,8 @@ const styles = StyleSheet.create({
     alignItems: 'center'
   },
   modalSubmitText: {
-    color: '#ffffff',
-    fontWeight: '800'
+    color: colors.onAccent,
+    fontFamily: fonts.bold
   }
-});
+})
+);
