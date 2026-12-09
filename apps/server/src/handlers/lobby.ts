@@ -1,6 +1,7 @@
 import LobbyService from '../services/lobby.service';
 import { WebSocketService } from '../services/websocket.service';
 import { getWebSocketServer } from '../services/websocket.service';
+import { isValidPayload, sendInvalidPayload, WsSchemas } from '../utils/wsValidation';
 
 
 export const handleLobbyMessage = async (ws: any, type: string, payload: any) => {
@@ -25,6 +26,10 @@ export const handleLobbyMessage = async (ws: any, type: string, payload: any) =>
             break;
 
         case 'joinGame':
+            if (!isValidPayload(WsSchemas.lobbyCode, payload)) {
+                sendInvalidPayload(ws, type);
+                return;
+            }
             const joinCode = payload;
             const joinName = ws.data.name || ws.data.username;
             if (!joinName) {
@@ -54,7 +59,6 @@ export const handleLobbyMessage = async (ws: any, type: string, payload: any) =>
             break;
 
         case 'leaveGame':
-            const leaveCode = payload;
             const lobby = LobbyService.leaveLobby(ws.id);
             if (lobby) {
                 ws.unsubscribe(lobby);
@@ -69,7 +73,12 @@ export const handleLobbyMessage = async (ws: any, type: string, payload: any) =>
             break;
 
         case 'lobby:invite':
-            const { userId, lobbyId } = payload;
+            if (!isValidPayload(WsSchemas.lobbyInvite, payload) || !(payload.friendId || payload.userId)) {
+                sendInvalidPayload(ws, type);
+                return;
+            }
+            const { lobbyId } = payload;
+            const userId = payload.friendId || payload.userId;
             const fromUser = {
                 id: ws.data.userId,
                 username: ws.data.name || ws.data.username || 'Unknown'

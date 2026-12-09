@@ -7,7 +7,8 @@ import Games from '../games/game.model';
 
 // In-memory lobby store
 class LobbyStore {
-    private lobbies: { [key: string]: any } = {};
+    // Prototype-less map: a lobby id such as "constructor" or "__proto__" must not resolve to an inherited property.
+    private lobbies: { [key: string]: any } = Object.create(null);
 
     createLobby(socketId: string) {
         const lobbyId = Math.random().toString(36).substring(2, 8);

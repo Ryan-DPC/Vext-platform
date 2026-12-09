@@ -5,6 +5,7 @@ import { JWT_SECRET } from '../../config/jwt';
 import { ChatService } from './chat.service';
 import { relayToUsers } from '../../services/wsRelay';
 import { sendPushToUsers } from '@vext/database';
+import { BoundedString, LIMITS, ObjectIdString } from '../../utils/validation';
 
 export const chatRoutes = new Elysia({ prefix: '/api/chat' })
     .use(jwt({
@@ -27,7 +28,7 @@ export const chatRoutes = new Elysia({ prefix: '/api/chat' })
         }
     })
     .post('/send', async ({ body, user, set }) => {
-        const { toUserId, content } = body as any;
+        const { toUserId, content } = body;
         try {
             const fromUserId = String((user as any).id);
             const fromUsername = String((user as any).username || '');
@@ -48,12 +49,19 @@ export const chatRoutes = new Elysia({ prefix: '/api/chat' })
             set.status = 400;
             return { message: err.message };
         }
+    }, {
+        body: t.Object({
+            toUserId: ObjectIdString(),
+            content: BoundedString(LIMITS.chatContent)
+        })
     })
     .get('/inbox', async ({ user }) => {
         return await ChatService.getInbox((user as any).id);
     })
     .get('/conversation/:otherUserId', async ({ params: { otherUserId }, user }) => {
         return await ChatService.getConversation((user as any).id, otherUserId);
+    }, {
+        params: t.Object({ otherUserId: ObjectIdString() })
     })
     .post('/mark-read/:messageId', async ({ params: { messageId }, user, set }) => {
         try {
@@ -63,6 +71,8 @@ export const chatRoutes = new Elysia({ prefix: '/api/chat' })
             set.status = 400;
             return { message: err.message };
         }
+    }, {
+        params: t.Object({ messageId: ObjectIdString() })
     })
     .get('/unread-count', async ({ user }) => {
         return { count: await ChatService.getUnreadCount((user as any).id) };
