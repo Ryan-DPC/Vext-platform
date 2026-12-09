@@ -20,6 +20,8 @@ describe('Wallet.vue (Stripe v1 & v2)', () => {
     setActivePinia(createPinia())
     mockRoute.query = {}
     vi.restoreAllMocks()
+    // Wallet.vue locks the currency from the runtime locale: pin a Swiss locale so CI (UTC/en-US) matches.
+    vi.stubGlobal('navigator', { ...window.navigator, language: 'fr-CH' })
     const userStore = useUserStore()
     userStore.user = {
       id: 'user-1',
