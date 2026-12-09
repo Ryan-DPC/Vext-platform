@@ -113,6 +113,16 @@ export const SocialScreen: React.FC<SocialScreenProps> = ({
 
   // Real-time WebSocket listeners
   useEffect(() => {
+    const forgetSentRequests = (userIds: unknown[]) => {
+      setSentIds((prev) => {
+        const next = { ...prev };
+        userIds.forEach((id) => {
+          if (typeof id === 'string') delete next[id];
+        });
+        return next;
+      });
+    };
+
     const unsubStatus = mobileSocket.on('friend:status-changed', (data: any) => {
       if (!data?.userId) return;
       setFriends((prev) =>
@@ -140,10 +150,28 @@ export const SocialScreen: React.FC<SocialScreenProps> = ({
       void loadAll(true);
     });
 
+    const unsubReqRejected = mobileSocket.on('friend:request-rejected', (data: any) => {
+      if (data?.requestId) {
+        setRequests((prev) => prev.filter((r) => r.request_id !== data.requestId));
+      }
+      // The requester may send a new request to that user from the Add tab.
+      forgetSentRequests([data?.fromUserId]);
+      void loadAll(true);
+    });
+
+    const unsubRemoved = mobileSocket.on('friend:removed', (data: any) => {
+      const ids = new Set([data?.fromUserId, data?.friendId].filter(Boolean));
+      setFriends((prev) => prev.filter((f) => !ids.has(f.id)));
+      forgetSentRequests([...ids]);
+      void loadAll(true);
+    });
+
     return () => {
       unsubStatus();
       unsubReqSent();
       unsubReqAcc();
+      unsubReqRejected();
+      unsubRemoved();
     };
   }, [loadAll]);
 

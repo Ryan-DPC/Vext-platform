@@ -80,8 +80,16 @@ export const friendsRoutes = new Elysia({ prefix: '/api/friends' })
         body: t.Object({ requestId: t.String({ minLength: 1 }) })
     })
     .post('/reject/:id', async ({ params: { id }, user, set }) => {
+        const rejecterId = String((user as any).id);
         try {
-            await FriendsService.rejectFriendRequest(id, (user as any).id);
+            const requesterId = await FriendsService.getPendingRequester(id, rejecterId);
+            await FriendsService.rejectFriendRequest(id, rejecterId);
+            // The requester's pending list and the rejecter's other clients refresh live.
+            void relayToUsers(
+                requesterId ? [requesterId, rejecterId] : [rejecterId],
+                'friend:request-rejected',
+                { requestId: id, fromUserId: rejecterId, toUserId: requesterId }
+            );
             return { success: true };
         } catch (err: any) {
             set.status = 400;
@@ -89,8 +97,16 @@ export const friendsRoutes = new Elysia({ prefix: '/api/friends' })
         }
     })
     .delete('/:friendId', async ({ params: { friendId }, user, set }) => {
+        const removerId = String((user as any).id);
         try {
-            await FriendsService.removeFriend((user as any).id, friendId);
+            const removed = await FriendsService.removeFriend(removerId, friendId);
+            if (removed > 0) {
+                // Both users drop each other from their friend lists, on every client.
+                void relayToUsers([friendId, removerId], 'friend:removed', {
+                    fromUserId: removerId,
+                    friendId
+                });
+            }
             return { success: true };
         } catch (err: any) {
             set.status = 500;

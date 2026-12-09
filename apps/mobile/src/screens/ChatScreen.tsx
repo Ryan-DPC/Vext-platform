@@ -24,6 +24,9 @@ import { Avatar } from '../components/Avatar';
 import { Strings } from '../i18n/strings';
 import { setActiveConversation } from '../services/notifications';
 
+/** Fallback refresh of the history while the WebSocket is down (real time comes from the socket). */
+const HISTORY_POLL_INTERVAL_MS = 30000;
+
 export type ChatTarget =
   | { type: 'friend'; friend: Friend }
   | { type: 'group'; group: Group };
@@ -119,7 +122,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
       void refreshHistory();
       return;
     }
-    const timer = setInterval(() => void refreshHistory(), 4000);
+    const timer = setInterval(() => void refreshHistory(), HISTORY_POLL_INTERVAL_MS);
     return () => clearInterval(timer);
   }, [wsConnected, refreshHistory, target]);
 

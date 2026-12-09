@@ -4,6 +4,7 @@ import { cors } from '@elysiajs/cors';
 import { jwt } from '@elysiajs/jwt';
 import { UsersService } from './services/users.service';
 import { handleWsMessage, handleWsDisconnect } from './socket.handlers';
+import { ConnectionRegistry } from './services/connectionRegistry';
 
 export interface WsAppOptions {
     jwtSecret: string;
@@ -28,6 +29,19 @@ export function createWsApp(options: WsAppOptions) {
 
     let currentServer: any = null;
     const getServer = () => app.server ?? currentServer;
+    const registry = new ConnectionRegistry();
+
+    /** Tells every friend of `userId` about a presence change. */
+    async function notifyFriendsOfStatus(userId: string, status: 'online' | 'offline') {
+        const friends = await usersService.getFriends(userId);
+        const message = JSON.stringify({
+            type: 'friend:status-changed',
+            data: { userId, status }
+        });
+        friends.forEach((friend: any) => {
+            getServer()?.publish(`user:${friend.id}`, message);
+        });
+    }
 
     const wsHandlers = {
         async open(ws: any) {
@@ -62,6 +76,9 @@ export function createWsApp(options: WsAppOptions) {
                     return;
                 }
 
+                // The client may have gone away while the token was being verified.
+                if (ws.data.closed) return;
+
                 const userId = String(payload.userId || payload.id);
                 const username = payload.username;
 
@@ -71,22 +88,19 @@ export function createWsApp(options: WsAppOptions) {
 
                 console.log(`🔌 Client connected: ${userId} (${username})`);
 
-                // Abonner immédiatement aux topics personnels/globaux avant tout accès DB
+                // Subscribe to personal/global topics right away, before any DB access
                 ws.subscribe(`user:${userId}`);
                 ws.subscribe('global');
 
+                const isFirstConnection = registry.add(userId, ws.id);
+
                 try {
                     await usersService.saveSocketId(userId, ws.id);
-                    const friends = await usersService.getFriends(userId);
-                    friends.forEach((friend: any) => {
-                        getServer()?.publish(`user:${friend.id}`, JSON.stringify({
-                            type: 'friend:status-changed',
-                            data: {
-                                userId,
-                                status: 'online'
-                            }
-                        }));
-                    });
+                    // A second client (launcher + mobile) does not change the user's presence,
+                    // and must not override an "in-game" status shown to friends.
+                    if (isFirstConnection) {
+                        await notifyFriendsOfStatus(userId, 'online');
+                    }
                 } catch (err) {
                     console.error('Error notifying friends:', err);
                 }
@@ -101,6 +115,8 @@ export function createWsApp(options: WsAppOptions) {
         },
 
         async close(ws: any) {
+            if (ws?.data) ws.data.closed = true;
+
             await onDisconnect(ws);
 
             const userId = ws?.data?.userId;
@@ -108,18 +124,16 @@ export function createWsApp(options: WsAppOptions) {
 
             if (userId) {
                 console.log(`❌ Client disconnected: ${userId} (${username})`);
+                const remaining = registry.remove(userId, ws.id);
                 try {
+                    if (remaining.length > 0) {
+                        // Another client of the same user is still connected: keep the user
+                        // online and point the stored socket id to a connection that is alive.
+                        await usersService.saveSocketId(userId, remaining[remaining.length - 1]);
+                        return;
+                    }
                     await usersService.removeSocketId(ws.id);
-                    const friends = await usersService.getFriends(userId);
-                    friends.forEach((friend: any) => {
-                        getServer()?.publish(`user:${friend.id}`, JSON.stringify({
-                            type: 'friend:status-changed',
-                            data: {
-                                userId,
-                                status: 'offline'
-                            }
-                        }));
-                    });
+                    await notifyFriendsOfStatus(userId, 'offline');
                 } catch (err) {
                     console.error('Error notifying friends offline:', err);
                 }

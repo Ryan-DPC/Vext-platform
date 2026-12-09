@@ -126,6 +126,24 @@ export const useFriendsStore = defineStore('friends', {
             }
         },
 
+        /** A friendship was ended (by either user, from any client): drop it right away, then resync. */
+        handleFriendRemoved(userIds: string[]) {
+            const ids = new Set(userIds.filter(Boolean))
+            this.friends = this.friends.filter(f => !ids.has(f.id))
+            if (this.selectedFriend && ids.has(this.selectedFriend.id)) {
+                this.selectedFriend = null
+            }
+            void this.fetchFriends()
+        },
+
+        /** A friend request was rejected (here or on another client): drop it right away, then resync. */
+        handleFriendRequestRejected(requestId?: string) {
+            if (requestId) {
+                this.friendRequests = this.friendRequests.filter(r => r.request_id !== requestId)
+            }
+            void this.fetchFriendRequests()
+        },
+
         /** Rafraîchit la liste régulièrement (filet de sécurité si un événement WS est perdu). */
         startPolling(intervalMs = 30000) {
             const self = this as any
