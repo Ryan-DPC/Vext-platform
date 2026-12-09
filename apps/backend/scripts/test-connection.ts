@@ -8,16 +8,34 @@ import mongoose from 'mongoose';
 import { createClient } from 'redis';
 import { UserModel } from '@vext/database';
 
+/**
+ * Reads a required environment variable and fails fast when it is missing,
+ * so that no credential ever needs to be hardcoded as a fallback.
+ */
+function requireEnv(name: string): string {
+    const value = process.env[name];
+    if (!value || value.trim() === '') {
+        throw new Error(`Missing required environment variable: ${name}`);
+    }
+    return value;
+}
+
+/**
+ * Masks the password part of a connection string before logging it.
+ */
+function maskCredentials(uri: string): string {
+    return uri.replace(/:[^:@/]+@/, ':****@');
+}
+
 async function main() {
     console.log('====================================================');
     console.log('  Testing VPS Connection (MongoDB 7.0 & Redis 7)');
-    console.log('  Target VPS Host: 62.238.52.129');
     console.log('====================================================');
     
     // 1. Test Redis
     console.log('\n[1/3] Testing Redis connection...');
-    const redisUrl = process.env.REDIS_URL || 'redis://:4b3126019668be9eb1acfd1f1d4ad3fa@62.238.52.129:6379';
-    console.log(`Connecting to Redis: ${redisUrl.replace(/:[^:@]+@/, ':****@')}`);
+    const redisUrl = requireEnv('REDIS_URL');
+    console.log(`Connecting to Redis: ${maskCredentials(redisUrl)}`);
     
     const redisClient = createClient({ url: redisUrl });
     redisClient.on('error', (err) => console.error('Redis Client Error:', err));
@@ -37,8 +55,8 @@ async function main() {
 
     // 2. Test MongoDB
     console.log('\n[2/3] Testing MongoDB connection...');
-    const mongoUri = process.env.MONGODB_URI || 'mongodb://admin:33cfc90fdc61d136e7806ccaab279fee@62.238.52.129:27017/vext_db?authSource=admin';
-    console.log(`Connecting to MongoDB: ${mongoUri.replace(/:[^:@]+@/, ':****@')}`);
+    const mongoUri = requireEnv('MONGODB_URI');
+    console.log(`Connecting to MongoDB: ${maskCredentials(mongoUri)}`);
     
     mongoose.set('strictQuery', true);
     await mongoose.connect(mongoUri, {
@@ -64,13 +82,15 @@ async function main() {
     console.log('\n[3/3] Initializing vext_db...');
     
     // Check if test admin user exists
-    const adminUser = await UserModel.findOne({ email: 'admin@vext.io' });
+    const adminEmail = process.env.SEED_ADMIN_EMAIL || 'admin@vext.io';
+    const adminUser = await UserModel.findOne({ email: adminEmail });
     if (!adminUser) {
-        console.log('Creating initial test admin user (admin@vext.io)...');
-        const hashedPassword = await Bun.password.hash('AdminVext2026!', { algorithm: 'bcrypt', cost: 10 });
+        console.log(`Creating initial test admin user (${adminEmail})...`);
+        const adminPassword = requireEnv('SEED_ADMIN_PASSWORD');
+        const hashedPassword = await Bun.password.hash(adminPassword, { algorithm: 'bcrypt', cost: 10 });
         const newAdmin = await UserModel.create({
             username: 'admin#0001',
-            email: 'admin@vext.io',
+            email: adminEmail,
             password: hashedPassword,
             isAdmin: true,
             tokens: 10000,
