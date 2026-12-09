@@ -25,7 +25,6 @@ Ce document centralise les tâches, bugs et améliorations pour le projet **Vext
 | Priorité | Titre | Description Technique | Fichiers Affectés |
 | :---: | --- | --- | --- |
 | 🔴 | **Rotation des Secrets Externes** | `.env.example` a été nettoyé ; effectuer la rotation des anciens identifiants exposés dans l'historique Git (Cloudinary, Mongo, Redis, Postgres, JWT). | `.env.example` |
-| 🟡 | **Validation des Inputs (Elysia)** | Compléter la validation `t.Object` sur les routes secondaires restantes (`chat`, `lobby`, `game-categories`, `game-ownership`, `stick-arena`). | `apps/backend/src/features/*` |
 
 ### ⚡ Performance & DevOps
 
@@ -53,6 +52,8 @@ Ce document centralise les tâches, bugs et améliorations pour le projet **Vext
 - [x] **Recherche Avancée Marketplace** : Indexation `genre`/`price` dans `packages/database/src/models/Game.ts`, filtrage/tri (`q`, `genre`, `minPrice`, `maxPrice`, `minRating`, `sort`) dans `games.service.ts` / `games.routes.ts` et filtres recherche/prix dans `Store.vue`.
 
 - [x] **Cache Redis (Invalidation Items)** : Invalidation de `items:all:*` activée lors de l'achat et de l'archivage d'un item (`apps/backend/src/features/items/items.service.ts`).
+
+- [x] **Validation des Inputs (routes secondaires & WebSocket)** : Schémas `t.Object` sur `chat`, `lobby`, `game-categories`, `game-ownership` et `stick-arena` (`apps/backend/src/utils/validation.ts`), et validation TypeBox des événements WS chat, lobby et stick-arena (`apps/server/src/utils/wsValidation.ts`).
 
 - [x] **Validation & Durcissement API** : Swagger restreint hors production (`apps/backend/src/index.ts`) et schémas `t.Object` ajoutés sur `items`, `friends`, `groups` et `library`.
 

@@ -3,6 +3,11 @@ import { Elysia, t } from 'elysia';
 import { jwt } from '@elysiajs/jwt';
 import { JWT_SECRET } from '../../config/jwt';
 import { GameOwnershipService } from './game-ownership.service';
+import { BoundedString, LIMITS } from '../../utils/validation';
+
+const GameKey = () => BoundedString(LIMITS.gameKey);
+const OwnershipToken = () => BoundedString(LIMITS.token);
+const Price = () => t.Numeric({ minimum: 0, maximum: LIMITS.askingPrice });
 
 export const gameOwnershipRoutes = new Elysia({ prefix: '/api/game-ownership' })
     .use(jwt({
@@ -27,9 +32,18 @@ export const gameOwnershipRoutes = new Elysia({ prefix: '/api/game-ownership' })
             sort: query.sort
         };
         return await GameOwnershipService.getMarketplace(filters, userId);
+    }, {
+        query: t.Object({
+            minPrice: t.Optional(Price()),
+            maxPrice: t.Optional(Price()),
+            genre: t.Optional(BoundedString(64, 0)),
+            sort: t.Optional(BoundedString(32, 0))
+        })
     })
     .get('/stats/:gameKey', async ({ params: { gameKey } }) => {
         return await GameOwnershipService.getGameStats(gameKey);
+    }, {
+        params: t.Object({ gameKey: GameKey() })
     })
     .guard({
         beforeHandle: ({ user, set }: any) => {
@@ -43,34 +57,34 @@ export const gameOwnershipRoutes = new Elysia({ prefix: '/api/game-ownership' })
             return await GameOwnershipService.getUserGames((user as any).id);
         })
         .post('/redeem-key', async ({ body, user, set }) => {
-            const { key, gameName } = body as any;
-            if (!key) {
-                set.status = 400;
-                return { message: 'Game key is required' };
-            }
+            const { key, gameName } = body;
             try {
                 return await GameOwnershipService.redeemKey((user as any).id, key, gameName);
             } catch (err: any) {
                 set.status = 400;
                 return { message: err.message };
             }
+        }, {
+            body: t.Object({
+                key: GameKey(),
+                // The desktop client sends an empty name when the user leaves the field blank.
+                gameName: t.Optional(BoundedString(LIMITS.gameName, 0))
+            })
         })
         .post('/install', async ({ body, user, set }) => {
-            const { gameKey } = body as any;
-            if (!gameKey) {
-                set.status = 400;
-                return { message: 'gameKey is required' };
-            }
+            const { gameKey } = body;
             try {
                 return await GameOwnershipService.installGame((user as any).id, gameKey);
             } catch (err: any) {
                 set.status = 404;
                 return { message: err.message };
             }
+        }, {
+            body: t.Object({ gameKey: GameKey() })
         })
         .post('/sell', async ({ body, user, set }) => {
-            const { gameKey, askingPrice } = body as any;
-            if (!gameKey || !askingPrice) {
+            const { gameKey, askingPrice } = body;
+            if (!askingPrice) {
                 set.status = 400;
                 return { message: 'gameKey and askingPrice are required' };
             }
@@ -80,19 +94,22 @@ export const gameOwnershipRoutes = new Elysia({ prefix: '/api/game-ownership' })
                 set.status = 400;
                 return { message: err.message };
             }
+        }, {
+            body: t.Object({
+                gameKey: GameKey(),
+                askingPrice: Price()
+            })
         })
         .post('/cancel-sale', async ({ body, user, set }) => {
-            const { ownershipToken } = body as any;
-            if (!ownershipToken) {
-                set.status = 400;
-                return { message: 'ownershipToken is required' };
-            }
+            const { ownershipToken } = body;
             try {
                 return await GameOwnershipService.cancelSale((user as any).id, ownershipToken);
             } catch (err: any) {
                 set.status = 404;
                 return { message: err.message };
             }
+        }, {
+            body: t.Object({ ownershipToken: OwnershipToken() })
         })
         .get('/my-sales', async ({ user }) => {
             return await GameOwnershipService.getActiveSales((user as any).id);
@@ -107,5 +124,7 @@ export const gameOwnershipRoutes = new Elysia({ prefix: '/api/game-ownership' })
                 set.status = 403;
                 return { message: err.message };
             }
+        }, {
+            params: t.Object({ id: OwnershipToken() })
         })
     );

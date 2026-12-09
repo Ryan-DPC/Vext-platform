@@ -1,19 +1,19 @@
 import { WebSocketService } from '../services/websocket.service';
 import ChatModel from '../models/chat.model.ts';
 import { sendPushToUsers } from '@vext/database';
+import { isValidPayload, sendInvalidPayload, WsSchemas } from '../utils/wsValidation';
 
 export const handleChatMessage = async (ws: any, type: string, payload: any) => {
     switch (type) {
         case 'chat:send-message':
         case 'chat:send':
-            const { toUserId, content } = payload || {};
-            const fromUserId = ws.data.userId;
-            // Validation : destinataire = ObjectId, contenu = texte non vide de 2000 caractères max
-            if (typeof toUserId !== 'string' || !/^[a-f0-9]{24}$/i.test(toUserId) ||
-                typeof content !== 'string' || !content.trim() || content.length > 2000) {
+            // Recipient must be an ObjectId and content a non-blank string of bounded length.
+            if (!isValidPayload(WsSchemas.chatSend, payload) || !payload.content.trim()) {
                 ws.send(JSON.stringify({ type: 'error', data: { message: 'Message invalide' } }));
                 break;
             }
+            const { toUserId, content } = payload;
+            const fromUserId = ws.data.userId;
             const username = ws.data.username;
 
             console.log(`[chat.handler] Message from ${fromUserId} to ${toUserId}:`, content);
@@ -66,9 +66,13 @@ export const handleChatMessage = async (ws: any, type: string, payload: any) => 
                 ws.send(JSON.stringify({ type: 'error', data: { message: 'Action réservée aux administrateurs' } }));
                 break;
             }
+            if (!isValidPayload(WsSchemas.globalChat, payload)) {
+                sendInvalidPayload(ws, type);
+                break;
+            }
             const fromUser = ws.data.userId;
             const sender = ws.data.username;
-            const globalContent = payload.content || payload;
+            const globalContent = typeof payload === 'string' ? payload : payload.content;
 
             console.log(`[chat.handler] Global message from ${sender}:`, globalContent);
 

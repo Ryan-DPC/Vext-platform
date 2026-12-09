@@ -1,10 +1,57 @@
+import type { TSchema } from 'elysia';
 import { WebSocketService } from '../../services/websocket.service';
+import { isValidPayload, isWithinRelayLimit, sendInvalidPayload, WsSchemas } from '../../utils/wsValidation';
 
 // Basic logger shim
 const logger = {
     info: (msg: string) => console.log(msg),
     debug: (msg: string) => console.log(msg),
     error: (msg: string) => console.error(msg)
+};
+
+interface RelayEvent {
+    schema: TSchema;
+    outType: string;
+    toData: (ws: any, payload: any) => unknown;
+}
+
+// Events forwarded to the opponent, with the schema each payload must match.
+const RELAY_EVENTS: Record<string, RelayEvent> = {
+    'stick-arena:playerUpdate': {
+        schema: WsSchemas.arenaPlayerUpdate,
+        outType: 'stick-arena:opponentMoved',
+        toData: (_ws, payload) => ({ ...payload.state, playerId: payload.playerId })
+    },
+    'stick-arena:shoot': {
+        schema: WsSchemas.arenaShoot,
+        outType: 'stick-arena:projectileCreated',
+        toData: (_ws, payload) => payload.projectile
+    },
+    'stick-arena:melee': {
+        schema: WsSchemas.arenaEvent,
+        outType: 'stick-arena:playerMelee',
+        toData: (_ws, payload) => payload
+    },
+    'stick-arena:playerDamaged': {
+        schema: WsSchemas.arenaEvent,
+        outType: 'stick-arena:playerDamaged',
+        toData: (_ws, payload) => payload
+    },
+    'stick-arena:powerupSpawned': {
+        schema: WsSchemas.arenaPowerupSpawned,
+        outType: 'stick-arena:powerupSpawned',
+        toData: (_ws, payload) => payload.powerup
+    },
+    'stick-arena:powerupCollected': {
+        schema: WsSchemas.arenaEvent,
+        outType: 'stick-arena:powerupCollected',
+        toData: (_ws, payload) => payload
+    },
+    'stick-arena:chat': {
+        schema: WsSchemas.arenaChat,
+        outType: 'stick-arena:chat',
+        toData: (ws, payload) => ({ senderId: ws.data.userId || 'Anonymous', message: payload.message })
+    }
 };
 
 class GameRoom {
@@ -39,17 +86,6 @@ class StickArenaManager {
     private waitingPlayers: Map<string, any> = new Map();
 
     handleMessage(ws: any, type: string, payload: any) {
-        // Relay mapping for simple events
-        const relayEvents = [
-            'stick-arena:playerUpdate',
-            'stick-arena:shoot',
-            'stick-arena:melee',
-            'stick-arena:playerDamaged',
-            'stick-arena:powerupSpawned',
-            'stick-arena:powerupCollected',
-            'stick-arena:chat'
-        ];
-
         // Specific handlers
         if (type === 'stick-arena:join') {
             const userId = ws.data?.userId || ws.id;
@@ -70,74 +106,28 @@ class StickArenaManager {
         }
 
         if (type === 'stick-arena:roundEnd') {
+            if (!isValidPayload(WsSchemas.arenaRoundEnd, payload)) {
+                sendInvalidPayload(ws, type);
+                return;
+            }
             this.handleRoundEnd(ws, payload);
             return;
         }
 
-        // Relays
-        if (type === 'stick-arena:playerUpdate') {
-            const room = this.findRoomBySocket(ws);
-            if (room) {
-                ws.publish(room.id, JSON.stringify({
-                    type: 'stick-arena:opponentMoved',
-                    data: { ...payload.state, playerId: payload.playerId }
-                }));
-            }
+        const relay = RELAY_EVENTS[type];
+        if (!relay) {
             return;
         }
 
-        if (type === 'stick-arena:shoot') {
-            const room = this.findRoomBySocket(ws);
-            if (room) {
-                ws.publish(room.id, JSON.stringify({ type: 'stick-arena:projectileCreated', data: payload.projectile }));
-            }
+        // Relayed payloads go to the opponent as-is, so their shape and size are bounded first.
+        if (!isValidPayload(relay.schema, payload) || !isWithinRelayLimit(payload)) {
+            sendInvalidPayload(ws, type);
             return;
         }
 
-        if (type === 'stick-arena:melee') {
-            const room = this.findRoomBySocket(ws);
-            if (room) {
-                ws.publish(room.id, JSON.stringify({ type: 'stick-arena:playerMelee', data: payload }));
-            }
-            return;
-        }
-
-        if (type === 'stick-arena:playerDamaged') {
-            const room = this.findRoomBySocket(ws);
-            if (room) {
-                ws.publish(room.id, JSON.stringify({ type: 'stick-arena:playerDamaged', data: payload }));
-            }
-            return;
-        }
-
-        if (type === 'stick-arena:powerupSpawned') {
-            const room = this.findRoomBySocket(ws);
-            if (room) {
-                ws.publish(room.id, JSON.stringify({ type: 'stick-arena:powerupSpawned', data: payload.powerup }));
-            }
-            return;
-        }
-
-        if (type === 'stick-arena:powerupCollected') {
-            const room = this.findRoomBySocket(ws);
-            if (room) {
-                ws.publish(room.id, JSON.stringify({ type: 'stick-arena:powerupCollected', data: payload }));
-            }
-            return;
-        }
-
-        if (type === 'stick-arena:chat') {
-            const room = this.findRoomBySocket(ws);
-            if (room) {
-                ws.publish(room.id, JSON.stringify({
-                    type: 'stick-arena:chat',
-                    data: {
-                        senderId: ws.data.userId || 'Anonymous',
-                        message: payload.message
-                    }
-                }));
-            }
-            return;
+        const room = this.findRoomBySocket(ws);
+        if (room) {
+            ws.publish(room.id, JSON.stringify({ type: relay.outType, data: relay.toData(ws, payload) }));
         }
     }
 
@@ -189,7 +179,7 @@ class StickArenaManager {
         }
     }
 
-    handleRoundEnd(ws: any, data: any) {
+    handleRoundEnd(ws: any, data: { winnerId: number | null }) {
         const room = this.findRoomBySocket(ws);
         if (room) {
             if (data.winnerId === 1) room.player1.score++;
