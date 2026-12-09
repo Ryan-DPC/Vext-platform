@@ -1,9 +1,7 @@
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
-  KeyboardAvoidingView,
-  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -27,7 +25,10 @@ interface LoginScreenProps {
 
 type LoginField = 'identifier' | 'password';
 
-export const LoginScreen: React.FC<LoginScreenProps> = ({
+// Decoded once at module load instead of on every render.
+const LOGO_SOURCE = require('../../assets/logo.png');
+
+export const LoginScreen: React.FC<LoginScreenProps> = React.memo(({
   onGoRegister,
   onRequireVerification
 }) => {
@@ -44,11 +45,33 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const [error, setError] = useState('');
   const [invalid, setInvalid] = useState<LoginField[]>([]);
 
-  const clearFieldError = (field: LoginField) => {
-    if (invalid.includes(field)) setInvalid((prev) => prev.filter((f) => f !== field));
-  };
+  // Returning the same array when nothing changes lets React bail out of the update,
+  // so typing never schedules an extra render for the error state.
+  const clearFieldError = useCallback((field: LoginField) => {
+    setInvalid((prev) => (prev.includes(field) ? prev.filter((f) => f !== field) : prev));
+  }, []);
 
-  const handleLogin = async () => {
+  const handleIdentifierChange = useCallback(
+    (value: string) => {
+      setIdentifier(value);
+      clearFieldError('identifier');
+    },
+    [clearFieldError]
+  );
+
+  const handlePasswordChange = useCallback(
+    (value: string) => {
+      setPassword(value);
+      clearFieldError('password');
+    },
+    [clearFieldError]
+  );
+
+  const focusPassword = useCallback(() => passwordRef.current?.focus(), []);
+
+  const togglePasswordVisibility = useCallback(() => setShowPassword((prev) => !prev), []);
+
+  const handleLogin = useCallback(async () => {
     const missing: LoginField[] = [];
     if (!identifier.trim()) missing.push('identifier');
     if (!password) missing.push('password');
@@ -83,111 +106,121 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     } finally {
       setLoading(false);
     }
-  };
+  }, [identifier, password, login, onRequireVerification, t]);
 
-  return (
-    <KeyboardAvoidingView
-      style={styles.flex}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
-      <ScrollView
-        contentContainerStyle={[
-          styles.container,
-          { paddingTop: Math.max(insets.top + 24, 44), paddingBottom: insets.bottom + 24 }
-        ]}
-        keyboardShouldPersistTaps="handled"
+  const passwordToggle = useMemo(
+    () => (
+      <TouchableOpacity
+        onPress={togglePasswordVisibility}
+        hitSlop={8}
+        accessibilityLabel={showPassword ? t.login.hidePassword : t.login.showPassword}
       >
-        <View style={styles.header}>
-          <Image source={require('../../assets/logo.png')} style={styles.logo} />
-          <Text style={styles.title}>VEXT</Text>
-          <Text style={styles.subtitle}>
-            {t.login.subtitle}
-          </Text>
-        </View>
-
-        <View style={styles.card}>
-          {error ? (
-            <View style={styles.errorBox}>
-              <Ionicons name="alert-circle" size={18} color={colors.red} />
-              <Text style={styles.errorText}>{error}</Text>
-            </View>
-          ) : null}
-
-          <AuthField
-            label={t.login.identifier}
-            icon="person-outline"
-            invalid={invalid.includes('identifier')}
-            value={identifier}
-            onChangeText={(t) => {
-              setIdentifier(t);
-              clearFieldError('identifier');
-            }}
-            placeholder={t.login.identifierPlaceholder}
-            autoCapitalize="none"
-            autoCorrect={false}
-            textContentType="username"
-            autoComplete="username"
-            returnKeyType="next"
-            submitBehavior="submit"
-            onSubmitEditing={() => passwordRef.current?.focus()}
-          />
-
-          <AuthField
-            ref={passwordRef}
-            label={t.login.password}
-            icon="lock-closed-outline"
-            invalid={invalid.includes('password')}
-            value={password}
-            onChangeText={(t) => {
-              setPassword(t);
-              clearFieldError('password');
-            }}
-            placeholder="••••••••"
-            secureTextEntry={!showPassword}
-            autoCapitalize="none"
-            textContentType="password"
-            autoComplete="current-password"
-            returnKeyType="go"
-            onSubmitEditing={handleLogin}
-            trailing={
-              <TouchableOpacity
-                onPress={() => setShowPassword((prev) => !prev)}
-                hitSlop={8}
-                accessibilityLabel={showPassword ? t.login.hidePassword : t.login.showPassword}
-              >
-                <Ionicons
-                  name={showPassword ? 'eye-off-outline' : 'eye-outline'}
-                  size={20}
-                  color={colors.textSecondary}
-                />
-              </TouchableOpacity>
-            }
-          />
-
-          <TouchableOpacity
-            style={[styles.btnPrimary, loading && styles.btnDisabled]}
-            onPress={handleLogin}
-            disabled={loading}
-            activeOpacity={0.85}
-          >
-            {loading ? (
-              <ActivityIndicator color={colors.onAccent} />
-            ) : (
-              <Text style={styles.btnPrimaryText}>{t.login.submit}</Text>
-            )}
-          </TouchableOpacity>
-
-          <View style={styles.footerRow}>
-            <Text style={styles.footerText}>{t.login.newHere}</Text>
-            <TouchableOpacity onPress={onGoRegister}>
-              <Text style={styles.footerLink}>{t.login.createAccount}</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </ScrollView>
-    </KeyboardAvoidingView>
+        <Ionicons
+          name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+          size={20}
+          color={colors.textSecondary}
+        />
+      </TouchableOpacity>
+    ),
+    [togglePasswordVisibility, showPassword, t, colors.textSecondary]
   );
-};
+
+  const contentContainerStyle = useMemo(
+    () => [
+      styles.container,
+      { paddingTop: Math.max(insets.top + 24, 44), paddingBottom: insets.bottom + 24 }
+    ],
+    [styles.container, insets.top, insets.bottom]
+  );
+
+  const identifierInvalid = invalid.includes('identifier');
+  const passwordInvalid = invalid.includes('password');
+
+  // iOS insets the scroll view natively when the keyboard shows (same animation curve as
+  // the keyboard, no JS layout pass); Android resizes the window itself.
+  return (
+    <ScrollView
+      style={styles.flex}
+      contentContainerStyle={contentContainerStyle}
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="interactive"
+      automaticallyAdjustKeyboardInsets
+      showsVerticalScrollIndicator={false}
+    >
+      <View style={styles.header}>
+        <Image source={LOGO_SOURCE} style={styles.logo} fadeDuration={0} />
+        <Text style={styles.title}>VEXT</Text>
+        <Text style={styles.subtitle}>
+          {t.login.subtitle}
+        </Text>
+      </View>
+
+      <View style={styles.card}>
+        {error ? (
+          <View style={styles.errorBox}>
+            <Ionicons name="alert-circle" size={18} color={colors.red} />
+            <Text style={styles.errorText}>{error}</Text>
+          </View>
+        ) : null}
+
+        <AuthField
+          label={t.login.identifier}
+          icon="person-outline"
+          invalid={identifierInvalid}
+          value={identifier}
+          onChangeText={handleIdentifierChange}
+          placeholder={t.login.identifierPlaceholder}
+          autoCapitalize="none"
+          autoCorrect={false}
+          textContentType="username"
+          autoComplete="username"
+          returnKeyType="next"
+          submitBehavior="submit"
+          onSubmitEditing={focusPassword}
+        />
+
+        <AuthField
+          ref={passwordRef}
+          label={t.login.password}
+          icon="lock-closed-outline"
+          invalid={passwordInvalid}
+          value={password}
+          onChangeText={handlePasswordChange}
+          placeholder="••••••••"
+          secureTextEntry={!showPassword}
+          autoCapitalize="none"
+          textContentType="password"
+          autoComplete="current-password"
+          returnKeyType="go"
+          onSubmitEditing={handleLogin}
+          trailing={passwordToggle}
+        />
+
+        <TouchableOpacity
+          style={[styles.btnPrimary, loading && styles.btnDisabled]}
+          onPress={handleLogin}
+          disabled={loading}
+          activeOpacity={0.85}
+        >
+          {loading ? (
+            <ActivityIndicator color={colors.onAccent} />
+          ) : (
+            <Text style={styles.btnPrimaryText}>{t.login.submit}</Text>
+          )}
+        </TouchableOpacity>
+
+        <View style={styles.footerRow}>
+          <Text style={styles.footerText}>{t.login.newHere}</Text>
+          <TouchableOpacity onPress={onGoRegister}>
+            <Text style={styles.footerLink}>{t.login.createAccount}</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    </ScrollView>
+  );
+});
+
+LoginScreen.displayName = 'LoginScreen';
 
 const useStyles = createThemedStyles((colors) =>
   StyleSheet.create({

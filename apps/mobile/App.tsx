@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Image, StyleSheet, Text, View } from 'react-native';
-import { Camera } from 'expo-camera';
 import { StatusBar } from 'expo-status-bar';
 import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
@@ -50,18 +49,13 @@ const MainNavigator: React.FC = () => {
   const [socialFocus, setSocialFocus] = useState<SocialTab | null>(null);
   const clearSocialFocus = useCallback(() => setSocialFocus(null), []);
 
-  useEffect(() => {
-    void (async () => {
-      try {
-        const current = await Camera.getCameraPermissionsAsync();
-        if (current.status === 'undetermined') {
-          await Camera.requestCameraPermissionsAsync();
-        }
-      } catch {
-        // Ignore on unsupported platforms (e.g. web)
-      }
-    })();
-  }, []);
+  // Stable navigation callbacks so memoized auth screens skip parent re-renders.
+  const goToLogin = useCallback(() => setAuthRoute({ name: 'login' }), []);
+  const goToRegister = useCallback(() => setAuthRoute({ name: 'register' }), []);
+  const goToVerify = useCallback(
+    (pending: PendingVerification) => setAuthRoute({ name: 'verify', pending }),
+    []
+  );
 
   useEffect(() => {
     if (!isAuthenticated) {
@@ -137,27 +131,18 @@ const MainNavigator: React.FC = () => {
   if (!isAuthenticated) {
     if (authRoute.name === 'register') {
       return (
-        <RegisterScreen
-          onBackToLogin={() => setAuthRoute({ name: 'login' })}
-          onRegistered={(pending) => setAuthRoute({ name: 'verify', pending })}
-        />
+        <RegisterScreen onBackToLogin={goToLogin} onRegistered={goToVerify} />
       );
     }
 
     if (authRoute.name === 'verify') {
       return (
-        <VerifyEmailScreen
-          pending={authRoute.pending}
-          onBackToLogin={() => setAuthRoute({ name: 'login' })}
-        />
+        <VerifyEmailScreen pending={authRoute.pending} onBackToLogin={goToLogin} />
       );
     }
 
     return (
-      <LoginScreen
-        onGoRegister={() => setAuthRoute({ name: 'register' })}
-        onRequireVerification={(pending) => setAuthRoute({ name: 'verify', pending })}
-      />
+      <LoginScreen onGoRegister={goToRegister} onRequireVerification={goToVerify} />
     );
   }
 
