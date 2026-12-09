@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Pressable,
   StyleSheet,
@@ -34,6 +34,10 @@ export const AuthField = React.memo(
   React.forwardRef<TextInputInstance, AuthFieldProps>(
     ({ label, icon, prefix, trailing, invalid, containerStyle, onFocus, onBlur, ...inputProps }, ref) => {
       const [focused, setFocused] = useState(false);
+      // Lit as soon as a finger touches the field. On iOS a username/password field can take
+      // up to ~3 s to focus while AutoFill loads, and without feedback the tap looks lost.
+      const [touched, setTouched] = useState(false);
+      const touchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
       const styles = useStyles();
       const { colors } = usePrefs();
       const inputRef = useRef<TextInputInstance | null>(null);
@@ -51,31 +55,59 @@ export const AuthField = React.memo(
       // The whole 50pt box looks tappable, so any tap in it (icon, padding) focuses the input.
       const focusInput = useCallback(() => inputRef.current?.focus(), []);
 
+      const clearTouched = useCallback(() => {
+        if (touchTimerRef.current) clearTimeout(touchTimerRef.current);
+        touchTimerRef.current = null;
+        setTouched(false);
+      }, []);
+
+      // Clears itself if no focus follows (the touch was a scroll), so the field never stays lit.
+      const markTouched = useCallback(() => {
+        setTouched(true);
+        if (touchTimerRef.current) clearTimeout(touchTimerRef.current);
+        touchTimerRef.current = setTimeout(() => {
+          touchTimerRef.current = null;
+          setTouched(false);
+        }, 5000);
+      }, []);
+
+      useEffect(
+        () => () => {
+          if (touchTimerRef.current) clearTimeout(touchTimerRef.current);
+        },
+        []
+      );
+
       const handleFocus = useCallback(
         (e: FocusEvent) => {
+          clearTouched();
           setFocused(true);
           onFocus?.(e);
         },
-        [onFocus]
+        [onFocus, clearTouched]
       );
 
       const handleBlur = useCallback(
         (e: FocusEvent) => {
+          clearTouched();
           setFocused(false);
           onBlur?.(e);
         },
-        [onBlur]
+        [onBlur, clearTouched]
       );
+
+      const active = focused || touched;
 
       return (
         <View style={containerStyle}>
           {label ? <Text style={styles.label}>{label}</Text> : null}
           <Pressable
+            onPressIn={markTouched}
             onPress={focusInput}
             accessible={false}
             style={[
               styles.inputWrap,
-              focused && styles.inputWrapFocused,
+              active && styles.inputWrapFocused,
               invalid && styles.inputWrapInvalid
             ]}
           >
@@ -84,7 +116,7 @@ export const AuthField = React.memo(
                 <Ionicons
                   name={icon}
                   size={18}
-                  color={invalid ? colors.red : focused ? colors.pink : colors.textSecondary}
+                  color={invalid ? colors.red : active ? colors.pink : colors.textSecondary}
                 />
               ) : null)}
             <TextInput
@@ -93,6 +125,7 @@ export const AuthField = React.memo(
               style={styles.input}
               onFocus={handleFocus}
               onBlur={handleBlur}
+              onPressIn={markTouched}
               {...inputProps}
             />
             {trailing}
