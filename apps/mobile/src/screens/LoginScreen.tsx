@@ -1,7 +1,8 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -28,6 +29,9 @@ type LoginField = 'identifier' | 'password';
 // Decoded once at module load instead of on every render.
 const LOGO_SOURCE = require('../../assets/logo.png');
 
+// Delay before signing in after an AutoFill, so iOS can finish filling both fields.
+const AUTOFILL_SUBMIT_DELAY_MS = 150;
+
 export const LoginScreen: React.FC<LoginScreenProps> = React.memo(({
   onGoRegister,
   onRequireVerification
@@ -45,52 +49,56 @@ export const LoginScreen: React.FC<LoginScreenProps> = React.memo(({
   const [error, setError] = useState('');
   const [invalid, setInvalid] = useState<LoginField[]>([]);
 
+  // Latest values mirrored in refs so the submit handler stays stable and an AutoFill
+  // submit scheduled from a change event never reads a stale render's state.
+  const identifierValueRef = useRef('');
+  const passwordValueRef = useRef('');
+  const submittingRef = useRef(false);
+  const autoSubmitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (autoSubmitTimerRef.current) clearTimeout(autoSubmitTimerRef.current);
+    },
+    []
+  );
+
   // Returning the same array when nothing changes lets React bail out of the update,
   // so typing never schedules an extra render for the error state.
   const clearFieldError = useCallback((field: LoginField) => {
     setInvalid((prev) => (prev.includes(field) ? prev.filter((f) => f !== field) : prev));
   }, []);
 
-  const handleIdentifierChange = useCallback(
-    (value: string) => {
-      setIdentifier(value);
-      clearFieldError('identifier');
-    },
-    [clearFieldError]
-  );
-
-  const handlePasswordChange = useCallback(
-    (value: string) => {
-      setPassword(value);
-      clearFieldError('password');
-    },
-    [clearFieldError]
-  );
-
-  const focusPassword = useCallback(() => passwordRef.current?.focus(), []);
-
-  const togglePasswordVisibility = useCallback(() => setShowPassword((prev) => !prev), []);
-
   const handleLogin = useCallback(async () => {
+    if (submittingRef.current) return;
+    if (autoSubmitTimerRef.current) {
+      clearTimeout(autoSubmitTimerRef.current);
+      autoSubmitTimerRef.current = null;
+    }
+
+    const currentIdentifier = identifierValueRef.current;
+    const currentPassword = passwordValueRef.current;
+
     const missing: LoginField[] = [];
-    if (!identifier.trim()) missing.push('identifier');
-    if (!password) missing.push('password');
+    if (!currentIdentifier.trim()) missing.push('identifier');
+    if (!currentPassword) missing.push('password');
     if (missing.length) {
       setInvalid(missing);
       setError(t.login.missingFields);
       return;
     }
 
+    submittingRef.current = true;
     setError('');
     setInvalid([]);
     setLoading(true);
     try {
-      await login(identifier, password);
+      await login(currentIdentifier, currentPassword);
     } catch (err: any) {
       // The login route only answers 403 for an unverified e-mail; older servers drop the
       // requiresVerification flag, so the status alone is enough.
       if ((err instanceof ApiError || err?.name === 'ApiError') && (err.requiresVerification || err.status === 403)) {
-        const email = err.email || (identifier.includes('@') ? identifier.trim() : '');
+        const email = err.email || (currentIdentifier.includes('@') ? currentIdentifier.trim() : '');
         // Newer servers hand this device a secret to wait for the e-mail link; older ones only
         // return the address.
         if (email || (err.verificationId && err.pollSecret)) {
@@ -104,9 +112,47 @@ export const LoginScreen: React.FC<LoginScreenProps> = React.memo(({
       }
       setError(err?.message || t.login.failed);
     } finally {
+      submittingRef.current = false;
       setLoading(false);
     }
-  }, [identifier, password, login, onRequireVerification, t]);
+  }, [login, onRequireVerification, t]);
+
+  const handleIdentifierChange = useCallback(
+    (value: string) => {
+      identifierValueRef.current = value;
+      setIdentifier(value);
+      clearFieldError('identifier');
+    },
+    [clearFieldError]
+  );
+
+  const handlePasswordChange = useCallback(
+    (value: string) => {
+      const previous = passwordValueRef.current;
+      passwordValueRef.current = value;
+      setPassword(value);
+      clearFieldError('password');
+
+      // iOS Password AutoFill inserts the whole password in a single change, while typing
+      // adds one character at a time. Sign in right away in that case, like native apps do.
+      // The short delay lets the username AutoFill event land first.
+      const insertedAtOnce = value.length - previous.length > 1;
+      if (Platform.OS === 'ios' && insertedAtOnce) {
+        if (autoSubmitTimerRef.current) clearTimeout(autoSubmitTimerRef.current);
+        autoSubmitTimerRef.current = setTimeout(() => {
+          autoSubmitTimerRef.current = null;
+          if (identifierValueRef.current.trim() && passwordValueRef.current) {
+            void handleLogin();
+          }
+        }, AUTOFILL_SUBMIT_DELAY_MS);
+      }
+    },
+    [clearFieldError, handleLogin]
+  );
+
+  const focusPassword = useCallback(() => passwordRef.current?.focus(), []);
+
+  const togglePasswordVisibility = useCallback(() => setShowPassword((prev) => !prev), []);
 
   const passwordToggle = useMemo(
     () => (
