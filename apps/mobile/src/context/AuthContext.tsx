@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { PendingVerification, VerificationStatus, VextUser } from '../types/vext';
 import { apiClient } from '../services/api';
 import { mobileSocket } from '../services/socket';
@@ -180,27 +180,41 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [token]
   );
 
-  return (
-    <AuthContext.Provider
-      value={{
-        user,
-        token,
-        serverUrl,
-        isLoading,
-        isAuthenticated: Boolean(token && user),
-        wsConnected,
-        login,
-        register,
-        checkVerification,
-        resendVerificationLink,
-        refreshProfile,
-        updateServerUrl,
-        logout
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
+  // Memoized so consumers (including the login screen) only re-render when auth state
+  // actually changes, not on every provider render.
+  const value = useMemo<AuthContextValue>(
+    () => ({
+      user,
+      token,
+      serverUrl,
+      isLoading,
+      isAuthenticated: Boolean(token && user),
+      wsConnected,
+      login,
+      register,
+      checkVerification,
+      resendVerificationLink,
+      refreshProfile,
+      updateServerUrl,
+      logout
+    }),
+    [
+      user,
+      token,
+      serverUrl,
+      isLoading,
+      wsConnected,
+      login,
+      register,
+      checkVerification,
+      resendVerificationLink,
+      refreshProfile,
+      updateServerUrl,
+      logout
+    ]
   );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };
 
 export function useAuth(): AuthContextValue {

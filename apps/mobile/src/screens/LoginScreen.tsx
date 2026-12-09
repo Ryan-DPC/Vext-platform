@@ -1,7 +1,8 @@
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -27,7 +28,13 @@ interface LoginScreenProps {
 
 type LoginField = 'identifier' | 'password';
 
-export const LoginScreen: React.FC<LoginScreenProps> = ({
+// Decoded once at module load instead of on every render.
+const LOGO_SOURCE = require('../../assets/logo.png');
+
+// Delay before signing in after an AutoFill, so iOS can finish filling both fields.
+const AUTOFILL_SUBMIT_DELAY_MS = 150;
+
+export const LoginScreen: React.FC<LoginScreenProps> = React.memo(({
   onGoRegister,
   onRequireVerification
 }) => {
@@ -44,30 +51,59 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const [error, setError] = useState('');
   const [invalid, setInvalid] = useState<LoginField[]>([]);
 
-  const clearFieldError = (field: LoginField) => {
-    if (invalid.includes(field)) setInvalid((prev) => prev.filter((f) => f !== field));
-  };
+  // Latest values mirrored in refs so the submit handler stays stable and an AutoFill
+  // submit scheduled from a change event never reads a stale render's state.
+  const identifierValueRef = useRef('');
+  const passwordValueRef = useRef('');
+  const submittingRef = useRef(false);
+  const autoSubmitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const handleLogin = async () => {
+  useEffect(
+    () => () => {
+      if (autoSubmitTimerRef.current) clearTimeout(autoSubmitTimerRef.current);
+    },
+    []
+  );
+
+  // Returning the same array when nothing changes lets React bail out of the update,
+  // so typing never schedules an extra render for the error state.
+  const clearFieldError = useCallback((field: LoginField) => {
+    setInvalid((prev) => (prev.includes(field) ? prev.filter((f) => f !== field) : prev));
+  }, []);
+
+  const handleLogin = useCallback(async () => {
+    if (submittingRef.current) return;
+    if (autoSubmitTimerRef.current) {
+      clearTimeout(autoSubmitTimerRef.current);
+      autoSubmitTimerRef.current = null;
+    }
+
+    const currentIdentifier = identifierValueRef.current;
+    const currentPassword = passwordValueRef.current;
+
     const missing: LoginField[] = [];
-    if (!identifier.trim()) missing.push('identifier');
-    if (!password) missing.push('password');
+    if (!currentIdentifier.trim()) missing.push('identifier');
+    if (!currentPassword) missing.push('password');
     if (missing.length) {
       setInvalid(missing);
       setError(t.login.missingFields);
       return;
     }
 
+    submittingRef.current = true;
+    // Close the keyboard before the screen can unmount on success, so no keyboard
+    // transition is still running when the signed-in screens mount.
+    Keyboard.dismiss();
     setError('');
     setInvalid([]);
     setLoading(true);
     try {
-      await login(identifier, password);
+      await login(currentIdentifier, currentPassword);
     } catch (err: any) {
       // The login route only answers 403 for an unverified e-mail; older servers drop the
       // requiresVerification flag, so the status alone is enough.
       if ((err instanceof ApiError || err?.name === 'ApiError') && (err.requiresVerification || err.status === 403)) {
-        const email = err.email || (identifier.includes('@') ? identifier.trim() : '');
+        const email = err.email || (currentIdentifier.includes('@') ? currentIdentifier.trim() : '');
         // Newer servers hand this device a secret to wait for the e-mail link; older ones only
         // return the address.
         if (email || (err.verificationId && err.pollSecret)) {
@@ -81,24 +117,91 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       }
       setError(err?.message || t.login.failed);
     } finally {
+      submittingRef.current = false;
       setLoading(false);
     }
-  };
+  }, [login, onRequireVerification, t]);
 
+  const handleIdentifierChange = useCallback(
+    (value: string) => {
+      identifierValueRef.current = value;
+      setIdentifier(value);
+      clearFieldError('identifier');
+    },
+    [clearFieldError]
+  );
+
+  const handlePasswordChange = useCallback(
+    (value: string) => {
+      const previous = passwordValueRef.current;
+      passwordValueRef.current = value;
+      setPassword(value);
+      clearFieldError('password');
+
+      // iOS Password AutoFill inserts the whole password in a single change, while typing
+      // adds one character at a time. Sign in right away in that case, like native apps do.
+      // The short delay lets the username AutoFill event land first.
+      const insertedAtOnce = value.length - previous.length > 1;
+      if (Platform.OS === 'ios' && insertedAtOnce) {
+        if (autoSubmitTimerRef.current) clearTimeout(autoSubmitTimerRef.current);
+        autoSubmitTimerRef.current = setTimeout(() => {
+          autoSubmitTimerRef.current = null;
+          if (identifierValueRef.current.trim() && passwordValueRef.current) {
+            void handleLogin();
+          }
+        }, AUTOFILL_SUBMIT_DELAY_MS);
+      }
+    },
+    [clearFieldError, handleLogin]
+  );
+
+  const focusPassword = useCallback(() => passwordRef.current?.focus(), []);
+
+  const togglePasswordVisibility = useCallback(() => setShowPassword((prev) => !prev), []);
+
+  const passwordToggle = useMemo(
+    () => (
+      <TouchableOpacity
+        onPress={togglePasswordVisibility}
+        hitSlop={8}
+        accessibilityLabel={showPassword ? t.login.hidePassword : t.login.showPassword}
+      >
+        <Ionicons
+          name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+          size={20}
+          color={colors.textSecondary}
+        />
+      </TouchableOpacity>
+    ),
+    [togglePasswordVisibility, showPassword, t, colors.textSecondary]
+  );
+
+  const contentContainerStyle = useMemo(
+    () => [
+      styles.container,
+      { paddingTop: Math.max(insets.top + 24, 44), paddingBottom: insets.bottom + 24 }
+    ],
+    [styles.container, insets.top, insets.bottom]
+  );
+
+  const identifierInvalid = invalid.includes('identifier');
+  const passwordInvalid = invalid.includes('password');
+
+  // KeyboardAvoidingView is used instead of ScrollView.automaticallyAdjustKeyboardInsets:
+  // on Fabric that prop desyncs touch targets from the visible layout and leaks keyboard
+  // insets into recycled scroll views when the screen unmounts with the keyboard open.
   return (
     <KeyboardAvoidingView
       style={styles.flex}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       <ScrollView
-        contentContainerStyle={[
-          styles.container,
-          { paddingTop: Math.max(insets.top + 24, 44), paddingBottom: insets.bottom + 24 }
-        ]}
+        contentContainerStyle={contentContainerStyle}
         keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
       >
         <View style={styles.header}>
-          <Image source={require('../../assets/logo.png')} style={styles.logo} />
+          <Image source={LOGO_SOURCE} style={styles.logo} fadeDuration={0} />
           <Text style={styles.title}>VEXT</Text>
           <Text style={styles.subtitle}>
             {t.login.subtitle}
@@ -116,12 +219,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           <AuthField
             label={t.login.identifier}
             icon="person-outline"
-            invalid={invalid.includes('identifier')}
+            invalid={identifierInvalid}
             value={identifier}
-            onChangeText={(t) => {
-              setIdentifier(t);
-              clearFieldError('identifier');
-            }}
+            onChangeText={handleIdentifierChange}
             placeholder={t.login.identifierPlaceholder}
             autoCapitalize="none"
             autoCorrect={false}
@@ -129,19 +229,16 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             autoComplete="username"
             returnKeyType="next"
             submitBehavior="submit"
-            onSubmitEditing={() => passwordRef.current?.focus()}
+            onSubmitEditing={focusPassword}
           />
 
           <AuthField
             ref={passwordRef}
             label={t.login.password}
             icon="lock-closed-outline"
-            invalid={invalid.includes('password')}
+            invalid={passwordInvalid}
             value={password}
-            onChangeText={(t) => {
-              setPassword(t);
-              clearFieldError('password');
-            }}
+            onChangeText={handlePasswordChange}
             placeholder="••••••••"
             secureTextEntry={!showPassword}
             autoCapitalize="none"
@@ -149,19 +246,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             autoComplete="current-password"
             returnKeyType="go"
             onSubmitEditing={handleLogin}
-            trailing={
-              <TouchableOpacity
-                onPress={() => setShowPassword((prev) => !prev)}
-                hitSlop={8}
-                accessibilityLabel={showPassword ? t.login.hidePassword : t.login.showPassword}
-              >
-                <Ionicons
-                  name={showPassword ? 'eye-off-outline' : 'eye-outline'}
-                  size={20}
-                  color={colors.textSecondary}
-                />
-              </TouchableOpacity>
-            }
+            trailing={passwordToggle}
           />
 
           <TouchableOpacity
@@ -179,7 +264,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
           <View style={styles.footerRow}>
             <Text style={styles.footerText}>{t.login.newHere}</Text>
-            <TouchableOpacity onPress={onGoRegister}>
+            <TouchableOpacity onPress={onGoRegister} hitSlop={10}>
               <Text style={styles.footerLink}>{t.login.createAccount}</Text>
             </TouchableOpacity>
           </View>
@@ -187,7 +272,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       </ScrollView>
     </KeyboardAvoidingView>
   );
-};
+});
+
+LoginScreen.displayName = 'LoginScreen';
 
 const useStyles = createThemedStyles((colors) =>
   StyleSheet.create({
