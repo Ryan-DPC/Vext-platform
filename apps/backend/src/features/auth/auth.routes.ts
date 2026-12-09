@@ -12,6 +12,11 @@ import {
 } from '../../services/emailVerification.service';
 import { sanitizeAuthUser } from './qr-auth.service';
 import { renderVerifyConfirmPage, renderVerifyResultPage } from './verifyEmailPages';
+import {
+    changeUserPassword,
+    PASSWORD_MAX_LENGTH,
+    type ChangePasswordErrorCode
+} from './change-password.service';
 
 /** Sends a confirmation link; returns what the requesting device needs to wait for the click. */
 async function sendLinkFor(user: { id: any; email: string; username: string }): Promise<IssuedVerification | null> {
@@ -22,6 +27,24 @@ async function sendLinkFor(user: { id: any; email: string; username: string }): 
         return null;
     }
 }
+
+const CHANGE_PASSWORD_ERRORS: Record<ChangePasswordErrorCode, { status: number; message: string }> = {
+    no_password: { status: 400, message: 'Ce compte n\'a pas de mot de passe défini.' },
+    wrong_current_password: { status: 400, message: 'Le mot de passe actuel est incorrect.' },
+    too_short: { status: 400, message: 'Le nouveau mot de passe doit comporter au moins 8 caractères.' },
+    too_long: { status: 400, message: 'Le nouveau mot de passe est trop long.' },
+    same_as_current: { status: 400, message: 'Le nouveau mot de passe doit être différent de l\'actuel.' }
+};
+
+const passwordStore = {
+    findPasswordHash: async (userId: string): Promise<string | null> => {
+        const doc = await UserModel.findById(userId, { password: 1 }).lean();
+        return (doc as any)?.password || null;
+    },
+    savePasswordHash: async (userId: string, hash: string): Promise<void> => {
+        await UserModel.updateOne({ _id: userId }, { $set: { password: hash } });
+    }
+};
 
 const HTML_HEADERS = {
     'Content-Type': 'text/html; charset=utf-8',
@@ -289,6 +312,33 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
         body: t.Object({
             verificationId: t.String({ minLength: 1, maxLength: 64 }),
             pollSecret: t.String({ minLength: 1, maxLength: 128 })
+        })
+    })
+    .post('/change-password', async ({ body, jwt, set, headers }) => {
+        const auth = headers['authorization'];
+        const payload = auth?.startsWith('Bearer ') ? await jwt.verify(auth.slice(7)) : false;
+        if (!payload || !payload.id) {
+            set.status = 401;
+            return { success: false, message: 'Unauthorized' };
+        }
+        const userId = String(payload.id);
+
+        if (!allow(`change-password:${userId}`, 5, 15 * 60_000)) {
+            set.status = 429;
+            return { success: false, message: 'Trop de tentatives. Réessayez dans quelques minutes.' };
+        }
+
+        const result = await changeUserPassword(userId, body.currentPassword, body.newPassword, passwordStore);
+        if (!result.ok) {
+            const error = CHANGE_PASSWORD_ERRORS[result.code];
+            set.status = error.status;
+            return { success: false, code: result.code, message: error.message };
+        }
+        return { success: true, message: 'Mot de passe modifié.' };
+    }, {
+        body: t.Object({
+            currentPassword: t.String({ minLength: 1, maxLength: PASSWORD_MAX_LENGTH }),
+            newPassword: t.String({ minLength: 1, maxLength: PASSWORD_MAX_LENGTH })
         })
     })
     // Page opened from the e-mail. GET only shows a button, so mail scanners that prefetch

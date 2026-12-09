@@ -206,15 +206,41 @@ const saveChanges = async () => {
   }
 }
 
+const PASSWORD_MIN_LENGTH = 8
+const changingPassword = ref(false)
+
+const showPasswordStatus = (key: string, type: 'success' | 'error') => {
+    statusMessage.value = t(`settings.security.${key}`)
+    statusType.value = type
+    setTimeout(() => { statusMessage.value = '' }, 4000)
+}
+
 const changePassword = async () => {
-    if (passwordForm.newPassword !== passwordForm.confirmPassword) {
-        statusMessage.value = 'Passwords do not match.'
-        statusType.value = 'error'
-        return
+    if (changingPassword.value) return
+    const { currentPassword, newPassword, confirmPassword } = passwordForm
+    if (!currentPassword || !newPassword || !confirmPassword) return showPasswordStatus('missing_fields', 'error')
+    if (newPassword.length < PASSWORD_MIN_LENGTH) return showPasswordStatus('too_short', 'error')
+    if (newPassword !== confirmPassword) return showPasswordStatus('mismatch', 'error')
+    if (newPassword === currentPassword) return showPasswordStatus('same_as_current', 'error')
+
+    changingPassword.value = true
+    try {
+        await axios.post('/auth/change-password', { currentPassword, newPassword })
+        passwordForm.currentPassword = ''
+        passwordForm.newPassword = ''
+        passwordForm.confirmPassword = ''
+        showPasswordStatus('success', 'success')
+    } catch (error: any) {
+        const status = error.response?.status
+        const code = error.response?.data?.code
+        if (status === 429) showPasswordStatus('too_many_attempts', 'error')
+        else if (code === 'wrong_current_password') showPasswordStatus('wrong_current', 'error')
+        else if (code === 'too_short') showPasswordStatus('too_short', 'error')
+        else if (code === 'same_as_current') showPasswordStatus('same_as_current', 'error')
+        else showPasswordStatus('failed', 'error')
+    } finally {
+        changingPassword.value = false
     }
-    // TODO: Implement password change endpoint
-    statusMessage.value = 'Password change not yet implemented.'
-    statusType.value = 'info'
 }
 
 // === Theme & Plugins Logic ===
@@ -639,23 +665,23 @@ const unlinkEaAccount = async () => {
           <section class="settings-card">
             <div class="card-header">
               <h2 class="card-title">{{ t('settings.tabs.Security') }}</h2>
-              <p class="card-desc">Mettez à jour votre mot de passe pour sécuriser votre compte.</p>
+              <p class="card-desc">{{ t('settings.security.description') }}</p>
             </div>
             <div class="card-body">
               <div class="form-group">
                 <label>{{ t('settings.security.current_password') }}</label>
-                <input v-model="passwordForm.currentPassword" type="password" class="form-input" />
+                <input v-model="passwordForm.currentPassword" type="password" class="form-input" autocomplete="current-password" />
               </div>
               <div class="form-group">
                 <label>{{ t('settings.security.new_password') }}</label>
-                <input v-model="passwordForm.newPassword" type="password" class="form-input" />
+                <input v-model="passwordForm.newPassword" type="password" class="form-input" autocomplete="new-password" />
               </div>
               <div class="form-group">
                 <label>{{ t('settings.security.confirm_password') }}</label>
-                <input v-model="passwordForm.confirmPassword" type="password" class="form-input" />
+                <input v-model="passwordForm.confirmPassword" type="password" class="form-input" autocomplete="new-password" />
               </div>
               <div class="card-actions">
-                <button type="button" class="btn-primary" @click="changePassword">
+                <button type="button" class="btn-primary" :disabled="changingPassword" @click="changePassword">
                   {{ t('settings.security.update_btn') }}
                 </button>
               </div>
