@@ -7,6 +7,21 @@ import { useUserStore } from '../stores/userStore'
 
 const mockRoute: { query: Record<string, any> } = { query: {} }
 
+const nativeResolvedOptions = Intl.DateTimeFormat.prototype.resolvedOptions
+
+/**
+ * Pins the runtime region used by Wallet.vue to lock the display currency,
+ * so assertions do not depend on the host machine (CI runs in UTC / en-US).
+ */
+const mockUserRegion = (timeZone: string, language: string) => {
+  vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockImplementation(function (
+    this: Intl.DateTimeFormat
+  ) {
+    return { ...nativeResolvedOptions.call(this), timeZone }
+  })
+  vi.spyOn(window.navigator, 'language', 'get').mockReturnValue(language)
+}
+
 vi.mock('vue-router', async (importOriginal) => {
   const actual = await importOriginal<typeof import('vue-router')>()
   return {
@@ -20,6 +35,7 @@ describe('Wallet.vue (Stripe v1 & v2)', () => {
     setActivePinia(createPinia())
     mockRoute.query = {}
     vi.restoreAllMocks()
+    mockUserRegion('Europe/Zurich', 'fr-CH')
     const userStore = useUserStore()
     userStore.user = {
       id: 'user-1',
@@ -81,6 +97,18 @@ describe('Wallet.vue (Stripe v1 & v2)', () => {
     expect(wrapper.text()).toContain('Dépôt')
     expect(wrapper.text()).toContain('+50.00 CHF')
     expect(getSpy).toHaveBeenCalledWith('/finance/history')
+    wrapper.unmount()
+  })
+
+  it('verrouille la devise sur USD · International hors des régions CHF/EUR/GBP', async () => {
+    mockUserRegion('America/New_York', 'en-US')
+    vi.spyOn(axios, 'get').mockResolvedValue({ data: { rows: [], count: 0 } })
+
+    const wrapper = mount(Wallet)
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('USD · International')
+    expect(wrapper.text()).toContain('173.40 USD')
     wrapper.unmount()
   })
 
