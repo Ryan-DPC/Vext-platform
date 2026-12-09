@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Image,
+  Keyboard,
+  KeyboardAvoidingView,
   Platform,
   ScrollView,
   StyleSheet,
@@ -89,6 +91,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = React.memo(({
     }
 
     submittingRef.current = true;
+    // Close the keyboard before the screen can unmount on success, so no keyboard
+    // transition is still running when the signed-in screens mount.
+    Keyboard.dismiss();
     setError('');
     setInvalid([]);
     setLoading(true);
@@ -182,87 +187,90 @@ export const LoginScreen: React.FC<LoginScreenProps> = React.memo(({
   const identifierInvalid = invalid.includes('identifier');
   const passwordInvalid = invalid.includes('password');
 
-  // iOS insets the scroll view natively when the keyboard shows (same animation curve as
-  // the keyboard, no JS layout pass); Android resizes the window itself.
+  // KeyboardAvoidingView is used instead of ScrollView.automaticallyAdjustKeyboardInsets:
+  // on Fabric that prop desyncs touch targets from the visible layout and leaks keyboard
+  // insets into recycled scroll views when the screen unmounts with the keyboard open.
   return (
-    <ScrollView
+    <KeyboardAvoidingView
       style={styles.flex}
-      contentContainerStyle={contentContainerStyle}
-      keyboardShouldPersistTaps="handled"
-      keyboardDismissMode="interactive"
-      automaticallyAdjustKeyboardInsets
-      showsVerticalScrollIndicator={false}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <View style={styles.header}>
-        <Image source={LOGO_SOURCE} style={styles.logo} fadeDuration={0} />
-        <Text style={styles.title}>VEXT</Text>
-        <Text style={styles.subtitle}>
-          {t.login.subtitle}
-        </Text>
-      </View>
-
-      <View style={styles.card}>
-        {error ? (
-          <View style={styles.errorBox}>
-            <Ionicons name="alert-circle" size={18} color={colors.red} />
-            <Text style={styles.errorText}>{error}</Text>
-          </View>
-        ) : null}
-
-        <AuthField
-          label={t.login.identifier}
-          icon="person-outline"
-          invalid={identifierInvalid}
-          value={identifier}
-          onChangeText={handleIdentifierChange}
-          placeholder={t.login.identifierPlaceholder}
-          autoCapitalize="none"
-          autoCorrect={false}
-          textContentType="username"
-          autoComplete="username"
-          returnKeyType="next"
-          submitBehavior="submit"
-          onSubmitEditing={focusPassword}
-        />
-
-        <AuthField
-          ref={passwordRef}
-          label={t.login.password}
-          icon="lock-closed-outline"
-          invalid={passwordInvalid}
-          value={password}
-          onChangeText={handlePasswordChange}
-          placeholder="••••••••"
-          secureTextEntry={!showPassword}
-          autoCapitalize="none"
-          textContentType="password"
-          autoComplete="current-password"
-          returnKeyType="go"
-          onSubmitEditing={handleLogin}
-          trailing={passwordToggle}
-        />
-
-        <TouchableOpacity
-          style={[styles.btnPrimary, loading && styles.btnDisabled]}
-          onPress={handleLogin}
-          disabled={loading}
-          activeOpacity={0.85}
-        >
-          {loading ? (
-            <ActivityIndicator color={colors.onAccent} />
-          ) : (
-            <Text style={styles.btnPrimaryText}>{t.login.submit}</Text>
-          )}
-        </TouchableOpacity>
-
-        <View style={styles.footerRow}>
-          <Text style={styles.footerText}>{t.login.newHere}</Text>
-          <TouchableOpacity onPress={onGoRegister}>
-            <Text style={styles.footerLink}>{t.login.createAccount}</Text>
-          </TouchableOpacity>
+      <ScrollView
+        contentContainerStyle={contentContainerStyle}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={styles.header}>
+          <Image source={LOGO_SOURCE} style={styles.logo} fadeDuration={0} />
+          <Text style={styles.title}>VEXT</Text>
+          <Text style={styles.subtitle}>
+            {t.login.subtitle}
+          </Text>
         </View>
-      </View>
-    </ScrollView>
+
+        <View style={styles.card}>
+          {error ? (
+            <View style={styles.errorBox}>
+              <Ionicons name="alert-circle" size={18} color={colors.red} />
+              <Text style={styles.errorText}>{error}</Text>
+            </View>
+          ) : null}
+
+          <AuthField
+            label={t.login.identifier}
+            icon="person-outline"
+            invalid={identifierInvalid}
+            value={identifier}
+            onChangeText={handleIdentifierChange}
+            placeholder={t.login.identifierPlaceholder}
+            autoCapitalize="none"
+            autoCorrect={false}
+            textContentType="username"
+            autoComplete="username"
+            returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={focusPassword}
+          />
+
+          <AuthField
+            ref={passwordRef}
+            label={t.login.password}
+            icon="lock-closed-outline"
+            invalid={passwordInvalid}
+            value={password}
+            onChangeText={handlePasswordChange}
+            placeholder="••••••••"
+            secureTextEntry={!showPassword}
+            autoCapitalize="none"
+            textContentType="password"
+            autoComplete="current-password"
+            returnKeyType="go"
+            onSubmitEditing={handleLogin}
+            trailing={passwordToggle}
+          />
+
+          <TouchableOpacity
+            style={[styles.btnPrimary, loading && styles.btnDisabled]}
+            onPress={handleLogin}
+            disabled={loading}
+            activeOpacity={0.85}
+          >
+            {loading ? (
+              <ActivityIndicator color={colors.onAccent} />
+            ) : (
+              <Text style={styles.btnPrimaryText}>{t.login.submit}</Text>
+            )}
+          </TouchableOpacity>
+
+          <View style={styles.footerRow}>
+            <Text style={styles.footerText}>{t.login.newHere}</Text>
+            <TouchableOpacity onPress={onGoRegister} hitSlop={10}>
+              <Text style={styles.footerLink}>{t.login.createAccount}</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 });
 

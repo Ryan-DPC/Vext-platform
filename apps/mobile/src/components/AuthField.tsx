@@ -1,5 +1,6 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
+  Pressable,
   StyleSheet,
   Text,
   TextInput,
@@ -35,6 +36,20 @@ export const AuthField = React.memo(
       const [focused, setFocused] = useState(false);
       const styles = useStyles();
       const { colors } = usePrefs();
+      const inputRef = useRef<TextInputInstance | null>(null);
+
+      // Keeps a local handle for tap-to-focus while still exposing the input to the parent.
+      const setInputRef = useCallback(
+        (node: TextInputInstance | null) => {
+          inputRef.current = node;
+          if (typeof ref === 'function') ref(node);
+          else if (ref) ref.current = node;
+        },
+        [ref]
+      );
+
+      // The whole 50pt box looks tappable, so any tap in it (icon, padding) focuses the input.
+      const focusInput = useCallback(() => inputRef.current?.focus(), []);
 
       const handleFocus = useCallback(
         (e: FocusEvent) => {
@@ -55,7 +70,9 @@ export const AuthField = React.memo(
       return (
         <View style={containerStyle}>
           {label ? <Text style={styles.label}>{label}</Text> : null}
-          <View
+          <Pressable
+            onPress={focusInput}
+            accessible={false}
             style={[
               styles.inputWrap,
               focused && styles.inputWrapFocused,
@@ -71,7 +88,7 @@ export const AuthField = React.memo(
                 />
               ) : null)}
             <TextInput
-              ref={ref}
+              ref={setInputRef}
               placeholderTextColor={colors.textMuted}
               style={styles.input}
               onFocus={handleFocus}
@@ -79,7 +96,7 @@ export const AuthField = React.memo(
               {...inputProps}
             />
             {trailing}
-          </View>
+          </Pressable>
         </View>
       );
     }
@@ -119,6 +136,8 @@ const useStyles = createThemedStyles((colors) =>
   },
   input: {
     flex: 1,
+    // Fill the box height so taps above or below the text line still hit the input.
+    alignSelf: 'stretch',
     color: colors.textPrimary,
     fontFamily: fonts.regular,
     fontSize: 15
