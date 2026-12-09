@@ -120,7 +120,28 @@ const fr = {
     off: 'Non',
     notificationsError: "Impossible d'enregistrer ce réglage. Réessayez.",
     version: 'Version',
-    logout: 'Se déconnecter'
+    logout: 'Se déconnecter',
+    security: 'Sécurité',
+    changePassword: 'Changer le mot de passe'
+  },
+  changePassword: {
+    title: 'Changer le mot de passe',
+    current: 'Mot de passe actuel',
+    new: 'Nouveau mot de passe',
+    confirm: 'Confirmer le nouveau mot de passe',
+    hint: (min: number) => `Au moins ${min} caractères.`,
+    submit: 'Enregistrer',
+    missingFields: 'Veuillez remplir les trois champs.',
+    tooShort: (min: number) => `Le nouveau mot de passe doit comporter au moins ${min} caractères.`,
+    mismatch: 'Les deux nouveaux mots de passe ne correspondent pas.',
+    sameAsCurrent: "Le nouveau mot de passe doit être différent de l'actuel.",
+    wrongCurrent: 'Le mot de passe actuel est incorrect.',
+    noPassword: "Ce compte n'a pas de mot de passe défini.",
+    tooManyAttempts: 'Trop de tentatives. Réessayez dans quelques minutes.',
+    failed: 'Impossible de changer le mot de passe. Réessayez.',
+    success: 'Votre mot de passe a été modifié.',
+    showPassword: 'Afficher le mot de passe',
+    hidePassword: 'Masquer le mot de passe'
   },
   login: {
     subtitle: 'Connectez-vous pour valider vos connexions et retrouver vos amis.',
@@ -293,7 +314,28 @@ const en: Strings = {
     off: 'Off',
     notificationsError: "Couldn't save this setting. Try again.",
     version: 'Version',
-    logout: 'Log out'
+    logout: 'Log out',
+    security: 'Security',
+    changePassword: 'Change password'
+  },
+  changePassword: {
+    title: 'Change password',
+    current: 'Current password',
+    new: 'New password',
+    confirm: 'Confirm new password',
+    hint: (min: number) => `At least ${min} characters.`,
+    submit: 'Save',
+    missingFields: 'Please fill in all three fields.',
+    tooShort: (min: number) => `The new password must be at least ${min} characters long.`,
+    mismatch: "The new passwords don't match.",
+    sameAsCurrent: 'The new password must be different from the current one.',
+    wrongCurrent: 'The current password is incorrect.',
+    noPassword: 'This account has no password set.',
+    tooManyAttempts: 'Too many attempts. Try again in a few minutes.',
+    failed: "Couldn't change the password. Try again.",
+    success: 'Your password has been changed.',
+    showPassword: 'Show password',
+    hidePassword: 'Hide password'
   },
   login: {
     subtitle: 'Sign in to approve logins and keep up with your friends.',

@@ -19,11 +19,19 @@ export class ApiError extends Error {
   /** Set with requiresVerification by servers that let this device wait for the e-mail link. */
   public readonly verificationId?: string;
   public readonly pollSecret?: string;
+  /** Machine-readable error code sent by some routes (e.g. "wrong_current_password"). */
+  public readonly code?: string;
 
   constructor(
     status: number,
     message: string,
-    extra?: { requiresVerification?: boolean; email?: string; verificationId?: string; pollSecret?: string }
+    extra?: {
+      requiresVerification?: boolean;
+      email?: string;
+      verificationId?: string;
+      pollSecret?: string;
+      code?: string;
+    }
   ) {
     super(message);
     // Babel's class transform can break `instanceof` for subclasses of Error.
@@ -34,6 +42,7 @@ export class ApiError extends Error {
     this.email = extra?.email;
     this.verificationId = extra?.verificationId;
     this.pollSecret = extra?.pollSecret;
+    this.code = extra?.code;
   }
 }
 
@@ -87,7 +96,8 @@ class VextApiClient {
         requiresVerification: Boolean(data?.requiresVerification),
         email: typeof data?.email === 'string' ? data.email : undefined,
         verificationId: typeof data?.verificationId === 'string' ? data.verificationId : undefined,
-        pollSecret: typeof data?.pollSecret === 'string' ? data.pollSecret : undefined
+        pollSecret: typeof data?.pollSecret === 'string' ? data.pollSecret : undefined,
+        code: typeof data?.code === 'string' ? data.code : undefined
       });
     }
 
@@ -183,6 +193,13 @@ class VextApiClient {
   }
 
   /** Replaces the whole preferences object on the server: always send every field. */
+  async changePassword(currentPassword: string, newPassword: string): Promise<void> {
+    await this.request('/auth/change-password', {
+      method: 'POST',
+      body: { currentPassword, newPassword }
+    });
+  }
+
   async updateNotificationPreferences(prefs: NotificationPreferences): Promise<void> {
     await this.request('/users/me', { method: 'PUT', body: { notification_preferences: prefs } });
   }

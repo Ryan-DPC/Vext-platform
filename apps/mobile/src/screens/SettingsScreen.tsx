@@ -9,6 +9,7 @@ import { useAuth } from '../context/AuthContext';
 import { Avatar } from '../components/Avatar';
 import { apiClient } from '../services/api';
 import { registerForPushNotifications } from '../services/notifications';
+import { ChangePasswordModal } from '../components/ChangePasswordModal';
 
 type IconName = keyof typeof Ionicons.glyphMap;
 
@@ -21,6 +22,8 @@ interface RowProps {
   valueColor?: string;
   trailing?: React.ReactNode;
   last?: boolean;
+  /** Makes the row tappable and shows a chevron. */
+  onPress?: () => void;
 }
 
 const SettingsRow: React.FC<RowProps> = ({
@@ -31,11 +34,13 @@ const SettingsRow: React.FC<RowProps> = ({
   value,
   valueColor,
   trailing,
-  last
+  last,
+  onPress
 }) => {
   const styles = useStyles();
-  return (
-    <View style={styles.row}>
+  const { colors } = usePrefs();
+  const content = (
+    <>
       <View style={[styles.rowIcon, { backgroundColor: iconBg }]}>
         <Ionicons name={icon} size={16} color={iconColor} />
       </View>
@@ -47,8 +52,16 @@ const SettingsRow: React.FC<RowProps> = ({
           </Text>
         ) : null}
         {trailing}
+        {onPress ? <Ionicons name="chevron-forward" size={18} color={colors.textMuted} /> : null}
       </View>
-    </View>
+    </>
+  );
+
+  if (!onPress) return <View style={styles.row}>{content}</View>;
+  return (
+    <TouchableOpacity style={styles.row} onPress={onPress} activeOpacity={0.6} accessibilityRole="button">
+      {content}
+    </TouchableOpacity>
   );
 };
 
@@ -120,6 +133,7 @@ export const SettingsScreen: React.FC = () => {
   const serverPushEnabled = user?.notification_preferences?.push_notifications !== false;
   const [pushEnabled, setPushEnabled] = useState(serverPushEnabled);
   const [savingPush, setSavingPush] = useState(false);
+  const [showChangePassword, setShowChangePassword] = useState(false);
   useEffect(() => setPushEnabled(serverPushEnabled), [serverPushEnabled]);
 
   const togglePush = async (next: boolean) => {
@@ -214,6 +228,17 @@ export const SettingsScreen: React.FC = () => {
         />
       </SettingsGroup>
 
+      <SettingsGroup title={t.settings.security}>
+        <SettingsRow
+          icon="lock-closed-outline"
+          iconColor={colors.pink}
+          iconBg={colors.accentSoft}
+          label={t.settings.changePassword}
+          onPress={() => setShowChangePassword(true)}
+          last
+        />
+      </SettingsGroup>
+
       <SettingsGroup title={t.settings.app}>
         <SettingsRow
           icon={theme === 'dark' ? 'moon-outline' : 'sunny-outline'}
@@ -281,6 +306,15 @@ export const SettingsScreen: React.FC = () => {
           <Text style={styles.logoutText}>{t.settings.logout}</Text>
         </TouchableOpacity>
       </View>
+
+      <ChangePasswordModal
+        visible={showChangePassword}
+        onClose={() => setShowChangePassword(false)}
+        onSuccess={() => {
+          setShowChangePassword(false);
+          Alert.alert(t.changePassword.title, t.changePassword.success);
+        }}
+      />
     </ScrollView>
   );
 };

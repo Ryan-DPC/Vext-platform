@@ -26,7 +26,16 @@ const messages = {
                 current_password: 'Current Password',
                 new_password: 'New Password',
                 confirm_password: 'Confirm Password',
-                update_btn: 'UPDATE PASSWORD'
+                update_btn: 'UPDATE PASSWORD',
+                description: 'Update your password to keep your account secure.',
+                missing_fields: 'Please fill in all three fields.',
+                too_short: 'The new password must be at least 8 characters long.',
+                mismatch: "The new passwords don't match.",
+                same_as_current: 'The new password must be different from the current one.',
+                wrong_current: 'The current password is incorrect.',
+                too_many_attempts: 'Too many attempts. Try again in a few minutes.',
+                failed: "Couldn't change the password. Try again.",
+                success: 'Your password has been changed.'
             },
             notifications: {
                 section_title: 'Notification Preferences',
@@ -88,7 +97,16 @@ const messages = {
                 current_password: 'Mot de passe actuel',
                 new_password: 'Nouveau mot de passe',
                 confirm_password: 'Confirmer le mot de passe',
-                update_btn: 'METTRE À JOUR'
+                update_btn: 'METTRE À JOUR',
+                description: 'Mettez à jour votre mot de passe pour sécuriser votre compte.',
+                missing_fields: 'Veuillez remplir les trois champs.',
+                too_short: 'Le nouveau mot de passe doit comporter au moins 8 caractères.',
+                mismatch: 'Les deux nouveaux mots de passe ne correspondent pas.',
+                same_as_current: "Le nouveau mot de passe doit être différent de l'actuel.",
+                wrong_current: 'Le mot de passe actuel est incorrect.',
+                too_many_attempts: 'Trop de tentatives. Réessayez dans quelques minutes.',
+                failed: 'Impossible de changer le mot de passe. Réessayez.',
+                success: 'Votre mot de passe a été modifié.'
             },
             notifications: {
                 section_title: 'Préférences de notifications',
@@ -150,7 +168,16 @@ const messages = {
                 current_password: 'Contraseña actual',
                 new_password: 'Nueva contraseña',
                 confirm_password: 'Confirmar contraseña',
-                update_btn: 'ACTUALIZAR CONTRASEÑA'
+                update_btn: 'ACTUALIZAR CONTRASEÑA',
+                description: 'Actualiza tu contraseña para mantener tu cuenta segura.',
+                missing_fields: 'Rellena los tres campos.',
+                too_short: 'La nueva contraseña debe tener al menos 8 caracteres.',
+                mismatch: 'Las nuevas contraseñas no coinciden.',
+                same_as_current: 'La nueva contraseña debe ser distinta de la actual.',
+                wrong_current: 'La contraseña actual es incorrecta.',
+                too_many_attempts: 'Demasiados intentos. Inténtalo de nuevo en unos minutos.',
+                failed: 'No se pudo cambiar la contraseña. Inténtalo de nuevo.',
+                success: 'Tu contraseña ha sido cambiada.'
             },
             notifications: {
                 section_title: 'Preferencias de notificaciones',
