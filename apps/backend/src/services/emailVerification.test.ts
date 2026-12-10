@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
+import * as realDatabase from '@vext/database';
+import * as realMailer from './mailer.service';
 
 // --- In-memory stand-ins for the two Mongoose models the service touches -------------------
 
@@ -23,7 +25,9 @@ const matches = (doc: any, filter: any) =>
 
 const lean = <T>(value: T) => ({ lean: async () => value, select: () => ({ lean: async () => value }) });
 
+// mock.module is process-wide in Bun: keep every real export so other test files still resolve theirs.
 mock.module('@vext/database', () => ({
+    ...realDatabase,
     EmailVerificationLinkModel: {
         create: async (doc: any) => {
             const link: Link = { _id: (++idSeq).toString(16).padStart(24, '0'), verifiedAt: null, claimedAt: null, ...doc, userId: String(doc.userId) };
@@ -52,6 +56,7 @@ mock.module('@vext/database', () => ({
 }));
 
 mock.module('./mailer.service', () => ({
+    ...realMailer,
     sendVerificationLinkEmail: async (_to: string, url: string) => {
         sentUrls.push(url);
     }
