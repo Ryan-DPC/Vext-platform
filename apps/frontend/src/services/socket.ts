@@ -101,6 +101,16 @@ class SocketService {
             toastStore.success('Friend request accepted');
         });
 
+        this.socket.on('friend:request-rejected', (data: any) => {
+            console.log('📡 Friend request rejected:', data);
+            useFriendsStore().handleFriendRequestRejected(data?.requestId);
+        });
+
+        this.socket.on('friend:removed', (data: any) => {
+            console.log('📡 Friend removed:', data);
+            useFriendsStore().handleFriendRemoved([data?.fromUserId, data?.friendId]);
+        });
+
         // Lobby events
         this.socket.on('lobby:invite-received', (data: any) => {
             console.log('📡 Lobby invite received:', data);

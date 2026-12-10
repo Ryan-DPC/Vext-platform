@@ -173,3 +173,96 @@ describe('createWsApp (/ and /ws)', () => {
         expect(result.msg).toEqual({ type: 'error', message: 'Invalid token' });
     });
 });
+
+describe('createWsApp presence with several clients per user', () => {
+    let appInstance: ReturnType<typeof createWsApp>['app'] | null = null;
+    let port = 0;
+    const openSockets: WebSocket[] = [];
+    const savedSocketIds: string[] = [];
+    const removedSocketIds: string[] = [];
+
+    beforeAll(() => {
+        const { app, attachServer } = createWsApp({
+            jwtSecret: TEST_JWT_SECRET,
+            usersService: {
+                saveSocketId: async (_userId: string, socketId: string) => {
+                    savedSocketIds.push(socketId);
+                },
+                removeSocketId: async (socketId: string) => {
+                    removedSocketIds.push(socketId);
+                },
+                getFriends: async (userId: string) =>
+                    userId === 'multi-user' ? [{ id: 'watcher' }] : []
+            },
+            onMessage: async () => undefined,
+            onDisconnect: async () => undefined
+        });
+        appInstance = app;
+        app.listen(0);
+        attachServer(app.server);
+        port = app.server!.port!;
+    });
+
+    afterAll(() => {
+        for (const ws of openSockets) {
+            try {
+                ws.close();
+            } catch {
+                // ignore
+            }
+        }
+        try {
+            appInstance?.server?.stop(true);
+        } catch {
+            // ignore
+        }
+    });
+
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    async function connect(id: string, onMessage?: (msg: any) => void): Promise<WebSocket> {
+        const token = await signTestJwt({ id, username: `${id}#0001` });
+        return new Promise((resolve, reject) => {
+            const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${encodeURIComponent(token)}`);
+            openSockets.push(ws);
+            const timer = setTimeout(() => reject(new Error(`WS timeout for ${id}`)), 4000);
+            ws.onmessage = (event) => onMessage?.(JSON.parse(String(event.data)));
+            ws.onopen = () => {
+                clearTimeout(timer);
+                resolve(ws);
+            };
+            ws.onerror = () => {
+                clearTimeout(timer);
+                reject(new Error(`WS error for ${id}`));
+            };
+        });
+    }
+
+    test('announces online once and offline only when the last client closes', async () => {
+        const statuses: string[] = [];
+        await connect('watcher', (msg) => {
+            if (msg.type === 'friend:status-changed' && msg.data.userId === 'multi-user') {
+                statuses.push(msg.data.status);
+            }
+        });
+
+        const launcher = await connect('multi-user');
+        await wait(150);
+        const mobile = await connect('multi-user');
+        await wait(150);
+        expect(statuses).toEqual(['online']);
+
+        launcher.close();
+        await wait(250);
+        expect(statuses).toEqual(['online']);
+        expect(removedSocketIds).toEqual([]);
+
+        mobile.close();
+        await wait(250);
+        expect(statuses).toEqual(['online', 'offline']);
+        expect(removedSocketIds.length).toBe(1);
+        // The socket id stored when the launcher left points to the mobile connection,
+        // which is the one removed at the end.
+        expect(removedSocketIds[0]).toBe(savedSocketIds[savedSocketIds.length - 1]);
+    });
+});
