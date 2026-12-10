@@ -1,0 +1,16 @@
+# portfolio.hoopslive.ch and ryan.hoopslive.ch -> portfolio-app (/opt/portfolio).
+http://portfolio.{$DOMAIN}, https://portfolio.{$DOMAIN}, http://ryan.{$DOMAIN}, https://ryan.{$DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	handle {
+		reverse_proxy portfolio-app:3000
+	}
+}

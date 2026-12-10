@@ -11,49 +11,20 @@ Les secrets ne sont **pas** dans le dépôt : `docker-compose.yml` lit `${MONGOD
 | `vext-backend` | API REST (port 3001), mises à jour de l'app (`/api/updates`), catalogue Steam |
 | `vext-ws`      | WebSocket temps réel (port 3002) : chat, présence, groupes, lobbies  |
 
-## Caddy (reverse proxy partagé)
+## Caddy (shared reverse proxy)
 
-Les clients récents (desktop + app mobile Expo) se connectent sur `wss://hoopslive.ch/vext/ws?token=<JWT>`,
-et les anciens clients se connectent sur `wss://hoopslive.ch/vext?token=<JWT>`.
+The VPS runs a single Caddy, `edge-caddy`, from `/opt/edge` (source: `infra/edge/`). It belongs to no project:
+a Vext, HoopsLive or Crimsons deploy never recreates it.
 
-Le service `vext-ws` écoute désormais sur `/` **et** `/ws`, mais Caddy v2 doit router **avant** la règle catch-all `/vext/*` (et sans laisser le tri automatique de directives envoyer `/vext/ws` vers `vext-backend`).
+Vext routes live in `deploy/caddy/vext.caddy` and are imported inside the `hoopslive.ch` site block.
+Recent clients connect to `wss://hoopslive.ch/vext/ws?token=<JWT>`, legacy clients to `wss://hoopslive.ch/vext/?token=<JWT>`.
 
-Exemple de bloc Caddyfile dans le bloc `hoopslive.ch` :
+`vext-backend` and `vext-ws` must be attached to the external `edge` Docker network (see `docker-compose.yml`).
 
-```caddy
-# 1. WebSocket /vext/ws* (mobile + desktop récent)
-# Matcher plus spécifique que /vext/* → toujours prioritaire en Caddy v2
-handle /vext/ws* {
-	uri strip_prefix /vext
-	reverse_proxy vext-ws:3002
-}
-
-# 2. WebSocket historique /vext et /vext/ + API REST /vext/api/*
-route /vext* {
-	@vext_ws_root {
-		path /vext /vext/
-		header Connection *Upgrade*
-		header Upgrade websocket
-	}
-	handle @vext_ws_root {
-		uri strip_prefix /vext
-		reverse_proxy vext-ws:3002
-	}
-
-	handle /vext/api* {
-		uri strip_prefix /vext
-		reverse_proxy vext-backend:3001
-	}
-
-	# ... conserver ici tes règles existantes pour /vext/storage* et le front statique /vext
-}
-```
-
-Puis valider et recharger Caddy :
+Apply a route change (validates the whole edge config, hot-reloads, restores the previous file on error):
 
 ```bash
-docker exec hoopslive-caddy caddy validate --config /etc/caddy/Caddyfile
-docker exec hoopslive-caddy caddy reload --config /etc/caddy/Caddyfile
+/opt/edge/bin/apply-caddy-file.sh routes deploy/caddy/vext.caddy vext.caddy
 ```
 
 ### Validation après déploiement

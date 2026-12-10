@@ -1,0 +1,24 @@
+# Vext routes, imported inside the hoopslive.ch site block of the edge Caddy.
+# Installed as /opt/edge/routes/vext.caddy by:
+#   /opt/edge/bin/apply-caddy-file.sh routes deploy/caddy/vext.caddy vext.caddy
+#
+# Caddy sorts `handle` blocks by path specificity, so /vext/ws* and
+# /vext/storage/* always win over the /vext/* catch-all.
+
+# Game builds, covers and avatars.
+handle_path /vext/storage/* {
+	root * /srv/vext-storage
+	file_server
+}
+
+# Real-time WebSocket (vext-ws): desktop and mobile clients.
+handle /vext/ws* {
+	uri strip_prefix /vext
+	reverse_proxy vext-ws:3002
+}
+
+# REST API and legacy WebSocket on /vext.
+handle /vext/* {
+	uri strip_prefix /vext
+	reverse_proxy vext-backend:3001
+}
