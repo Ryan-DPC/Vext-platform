@@ -1,0 +1,11 @@
+# Edge Caddy: global options only. Every site lives in its own file under
+# sites/, owned by the project that serves it. Routes that must sit inside
+# another project's site block (e.g. /vext/* on hoopslive.ch) live under
+# routes/ and are imported by that site block.
+{
+	email {$ACME_EMAIL}
+	# Cloudflare "Flexible" compatibility: serve :80 without forcing HTTPS.
+	auto_https disable_redirects
+}
+
+import /etc/caddy/sites/*.caddy

@@ -1,0 +1,52 @@
+# Shared edge reverse proxy for every site hosted on the VPS.
+#
+# This stack owns ports 80/443 and nothing else. Projects never recreate it:
+# they drop their own site/route file in /opt/edge/{sites,routes} and call
+# /opt/edge/bin/apply-caddy-file.sh, which validates then hot-reloads Caddy.
+#
+#   cd /opt/edge && docker compose up -d
+#
+# See README.md for the cutover and rollback procedure.
+
+name: edge
+
+services:
+  caddy:
+    image: caddy:2.11.4-alpine
+    container_name: edge-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    env_file:
+      - path: .env
+        required: true
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./sites:/etc/caddy/sites:ro
+      - ./routes:/etc/caddy/routes:ro
+      # Static assets owned by each project, mounted read-only.
+      - /opt/hoopslive/maintenance:/srv/maintenance:ro
+      - /opt/hoopslive/media/obs:/srv/obs:ro
+      - /opt/vext/storage:/srv/vext-storage:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - edge
+
+networks:
+  # Created once with `docker network create edge`. External so that no
+  # project's `docker compose down` can ever remove it.
+  edge:
+    external: true
+
+volumes:
+  # Reuse the volumes created by the former hoopslive-caddy so existing
+  # Let's Encrypt certificates and ACME account are kept (no re-issuance).
+  caddy_data:
+    external: true
+    name: hoopslive-slim_caddy_data
+  caddy_config:
+    external: true
+    name: hoopslive-slim_caddy_config

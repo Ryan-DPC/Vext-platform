@@ -41,7 +41,7 @@ services:
       - /opt/vext/storage:/app/storage
     networks:
       - db-network
-      - hoopslive-slim_hoopslive-slim
+      - edge
 
   # Serveur WebSocket temps réel (chat, présence des amis, groupes, lobbies).
   # Caddy lui route les connexions Upgrade sur /vext (voir docs/DEPLOY.md).
@@ -60,10 +60,11 @@ services:
       - CORS_ORIGINS=${CORS_ORIGINS:-}
     networks:
       - db-network
-      - hoopslive-slim_hoopslive-slim
+      - edge
 
 networks:
   db-network:
     external: true
-  hoopslive-slim_hoopslive-slim:
+  # Shared network of the edge Caddy (/opt/edge). Created once on the VPS.
+  edge:
     external: true
