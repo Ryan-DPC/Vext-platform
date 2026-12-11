@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Alert,
   AppState,
   ActivityIndicator,
   FlatList,
@@ -16,6 +17,7 @@ import {
   View
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import * as ImagePicker from 'expo-image-picker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { createThemedStyles, usePrefs } from '../context/PreferencesContext';
 import { fonts } from '../theme/typography';
@@ -26,6 +28,7 @@ import { Friend, Group } from '../types/vext';
 import { Avatar } from '../components/Avatar';
 import { Strings } from '../i18n/strings';
 import { setActiveConversation } from '../services/notifications';
+import { ChatImageUpload, prepareChatImage } from '../utils/chatImage';
 
 /** Fallback refresh of the history while the WebSocket is down (real time comes from the socket). */
 const HISTORY_POLL_INTERVAL_MS = 30000;
@@ -52,6 +55,7 @@ interface UnifiedMessage {
   createdAt: string;
   isFromMe: boolean;
   senderName?: string;
+  pending?: boolean;
 }
 
 export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
@@ -66,6 +70,8 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
   const [draft, setDraft] = useState('');
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [viewerUrl, setViewerUrl] = useState<string | null>(null);
+  const [pendingImage, setPendingImage] = useState<ChatImageUpload | null>(null);
+  const [sendingImage, setSendingImage] = useState(false);
 
   // No banner for messages of the conversation that is on screen.
   const conversationKey = target.type === 'friend' ? `friend:${target.friend.id}` : `group:${target.group.id}`;
@@ -115,7 +121,9 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
       }
       setMessages((prev) => {
         const pending = prev.filter(
-          (m) => m.id.startsWith('temp-') && !rows.some((r) => r.isFromMe && r.content === m.content)
+          (m) =>
+            m.id.startsWith('temp-') &&
+            (m.pending || !rows.some((r) => r.isFromMe && r.content === m.content))
         );
         return [...rows, ...pending];
       });
@@ -212,8 +220,79 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
     };
   }, [target, user?.id, refreshHistory]);
 
+  const pickImage = async () => {
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      quality: 0.8,
+      exif: false,
+      // Converts HEIC photos to JPEG, a format the server accepts.
+      preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible
+    });
+    if (result.canceled || !result.assets?.[0]) return;
+
+    const check = prepareChatImage(result.assets[0]);
+    if (!check.ok) {
+      Alert.alert(t.chat.imageTitle, check.reason === 'size' ? t.chat.imageTooLarge : t.chat.imageFormat);
+      return;
+    }
+    setPendingImage(check.image);
+  };
+
+  const sendImage = async (friendId: string, image: ChatImageUpload, caption: string) => {
+    const optimisticId = `temp-img-${Date.now()}`;
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: optimisticId,
+        content: caption,
+        imageUrl: image.uri,
+        createdAt: new Date().toISOString(),
+        isFromMe: true,
+        senderName: user?.username,
+        pending: true
+      }
+    ]);
+
+    setSendingImage(true);
+    try {
+      const saved = await apiClient.sendImageMessage(friendId, image, caption);
+      const savedId = String(saved.id);
+      setMessages((prev) => {
+        // A history refresh may already have brought the saved message.
+        if (prev.some((m) => m.id === savedId)) return prev.filter((m) => m.id !== optimisticId);
+        return prev.map((m) =>
+          m.id === optimisticId
+            ? {
+                ...m,
+                id: savedId,
+                content: String(saved.content || ''),
+                imageUrl: safeImageUrl(saved.image_url) ?? m.imageUrl,
+                createdAt: String(saved.created_at || m.createdAt),
+                pending: false
+              }
+            : m
+        );
+      });
+    } catch (err: any) {
+      setMessages((prev) => prev.filter((m) => m.id !== optimisticId));
+      Alert.alert(t.chat.imageTitle, err?.message || t.chat.imageFailed);
+    } finally {
+      setSendingImage(false);
+    }
+  };
+
   const handleSend = async () => {
     const content = draft.trim();
+
+    if (pendingImage && target.type === 'friend') {
+      if (sendingImage) return;
+      const image = pendingImage;
+      setPendingImage(null);
+      setDraft('');
+      await sendImage(target.friend.id, image, content);
+      return;
+    }
+
     if (!content) return;
     setDraft('');
 
@@ -259,7 +338,8 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
     }
   };
 
-  const hasDraft = draft.trim().length > 0;
+  const hasDraft = draft.trim().length > 0 || !!pendingImage;
+  const canAttachImage = target.type === 'friend';
 
   const renderMessage = ({ item, index }: { item: UnifiedMessage; index: number }) => {
     const prev = messages[index - 1];
@@ -289,8 +369,19 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
             ]}
           >
             {item.imageUrl ? (
-              <Pressable onPress={() => setViewerUrl(item.imageUrl ?? null)} accessibilityRole="imagebutton">
-                <Image source={{ uri: item.imageUrl }} style={styles.messageImage} resizeMode="cover" />
+              <Pressable
+                onPress={() => setViewerUrl(item.imageUrl ?? null)}
+                disabled={item.pending}
+                accessibilityRole="imagebutton"
+              >
+                <Image
+                  source={{ uri: item.imageUrl }}
+                  style={[styles.messageImage, item.pending && styles.messageImagePending]}
+                  resizeMode="cover"
+                />
+                {item.pending ? (
+                  <ActivityIndicator style={styles.messageImageSpinner} color={colors.onAccent} />
+                ) : null}
               </Pressable>
             ) : null}
             {item.content ? (
@@ -385,11 +476,37 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
           { paddingBottom: keyboardOpen ? 8 : Math.max(insets.bottom, 12) }
         ]}
       >
+        {pendingImage ? (
+          <View style={styles.imageDraft}>
+            <Image source={{ uri: pendingImage.uri }} style={styles.imageDraftThumb} resizeMode="cover" />
+            <TouchableOpacity
+              style={styles.imageDraftRemove}
+              onPress={() => setPendingImage(null)}
+              accessibilityLabel={t.chat.removeImage}
+            >
+              <Ionicons name="close" size={14} color="#FFFFFF" />
+            </TouchableOpacity>
+          </View>
+        ) : null}
         <View style={styles.inputPill}>
+          {canAttachImage ? (
+            <TouchableOpacity
+              style={styles.attachBtn}
+              onPress={pickImage}
+              disabled={sendingImage}
+              accessibilityLabel={t.chat.attachImage}
+            >
+              <Ionicons
+                name="image-outline"
+                size={22}
+                color={sendingImage ? colors.textMuted : colors.textSecondary}
+              />
+            </TouchableOpacity>
+          ) : null}
           <TextInput
             value={draft}
             onChangeText={setDraft}
-            placeholder={t.chat.placeholder}
+            placeholder={pendingImage ? t.chat.captionPlaceholder : t.chat.placeholder}
             placeholderTextColor={colors.textMuted}
             style={styles.textInput}
             multiline
@@ -546,6 +663,45 @@ const useStyles = createThemedStyles((colors) =>
   },
   imageCaption: {
     marginTop: 6
+  },
+  messageImagePending: {
+    opacity: 0.6
+  },
+  messageImageSpinner: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0
+  },
+  imageDraft: {
+    alignSelf: 'flex-start',
+    marginBottom: 8,
+    marginLeft: 4
+  },
+  imageDraftThumb: {
+    width: 72,
+    height: 72,
+    borderRadius: 12
+  },
+  imageDraftRemove: {
+    position: 'absolute',
+    top: -6,
+    right: -6,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: 'rgba(0, 0, 0, 0.7)',
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  attachBtn: {
+    width: 32,
+    height: 32,
+    marginLeft: -8,
+    marginRight: 4,
+    alignItems: 'center',
+    justifyContent: 'center'
   },
   viewerBackdrop: {
     flex: 1,

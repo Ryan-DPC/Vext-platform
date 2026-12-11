@@ -101,7 +101,14 @@ const fr = {
     placeholder: 'Message',
     send: 'Envoyer',
     today: "Aujourd'hui",
-    yesterday: 'Hier'
+    yesterday: 'Hier',
+    attachImage: 'Envoyer une image',
+    removeImage: "Retirer l'image",
+    captionPlaceholder: 'Ajouter une légende',
+    imageTitle: 'Image',
+    imageFormat: 'Format non supporté (PNG, JPEG, GIF ou WebP).',
+    imageTooLarge: 'Image trop lourde (5 Mo maximum).',
+    imageFailed: "L'image n'a pas pu être envoyée."
   },
   settings: {
     verifiedAccount: 'Compte VEXT vérifié',
@@ -295,7 +302,14 @@ const en: Strings = {
     placeholder: 'Message',
     send: 'Send',
     today: 'Today',
-    yesterday: 'Yesterday'
+    yesterday: 'Yesterday',
+    attachImage: 'Send an image',
+    removeImage: 'Remove image',
+    captionPlaceholder: 'Add a caption',
+    imageTitle: 'Image',
+    imageFormat: 'Unsupported format (PNG, JPEG, GIF or WebP).',
+    imageTooLarge: 'Image too large (5 MB max).',
+    imageFailed: 'The image could not be sent.'
   },
   settings: {
     verifiedAccount: 'Verified VEXT account',

@@ -72,9 +72,9 @@ class VextApiClient {
     options: { method?: string; body?: unknown; skipAuth?: boolean } = {}
   ): Promise<T> {
     const url = `${this.baseUrl}/api${path}`;
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json'
-    };
+    const isMultipart = options.body instanceof FormData;
+    // For multipart bodies, fetch sets Content-Type itself (with the boundary).
+    const headers: Record<string, string> = isMultipart ? {} : { 'Content-Type': 'application/json' };
 
     if (this.token && !options.skipAuth) {
       headers.Authorization = `Bearer ${this.token}`;
@@ -83,7 +83,11 @@ class VextApiClient {
     const res = await fetch(url, {
       method: options.method || 'GET',
       headers,
-      body: options.body !== undefined ? JSON.stringify(options.body) : undefined
+      body: isMultipart
+        ? (options.body as FormData)
+        : options.body !== undefined
+          ? JSON.stringify(options.body)
+          : undefined
     });
 
     const data: any = await res.json().catch(() => ({}));
@@ -277,6 +281,20 @@ class VextApiClient {
       method: 'POST',
       body: { toUserId, content }
     });
+  }
+
+  /** Uploads a local image (file URI from the picker) as a direct message. */
+  async sendImageMessage(
+    toUserId: string,
+    image: { uri: string; mimeType: string; fileName: string },
+    caption = ''
+  ): Promise<ChatMessage> {
+    const form = new FormData();
+    form.append('toUserId', toUserId);
+    // React Native reads the file from its URI when the request is sent.
+    form.append('image', { uri: image.uri, type: image.mimeType, name: image.fileName } as unknown as Blob);
+    if (caption.trim()) form.append('caption', caption.trim());
+    return await this.request<ChatMessage>('/chat/send-image', { method: 'POST', body: form });
   }
 
   // Groups
