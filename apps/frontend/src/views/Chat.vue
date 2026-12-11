@@ -3,9 +3,18 @@ import { ref, computed, watch, onMounted, nextTick, onUnmounted } from 'vue'
 import { useRoute, RouterLink } from 'vue-router'
 import axios from 'axios'
 import { socketService } from '../services/socket'
-import ChatMessageImage from '../components/ChatMessageImage.vue'
+import ChatMessageMedia from '../components/ChatMessageMedia.vue'
+import ChatStickerPicker from '../components/ChatStickerPicker.vue'
 import { useChatImageDraft } from '../composables/useChatImageDraft'
-import { CHAT_IMAGE_ACCEPT, chatImageErrorMessage, sendChatImage } from '../services/chatImages'
+import { formatDuration, useVoiceRecorder } from '../composables/useVoiceRecorder'
+import {
+  CHAT_IMAGE_ACCEPT,
+  type ChatMediaMessage,
+  chatMediaErrorMessage,
+  sendChatImage,
+  sendChatSticker,
+  sendChatVoice
+} from '../services/chatMedia'
 
 const route = useRoute()
 const friendId = computed(() => route.params.friendId as string)
@@ -19,7 +28,10 @@ const isTyping = ref(false)
 const typingTimeout = ref<any>(null)
 const emitTypingTimeout = ref<any>(null)
 const fileInput = ref<HTMLInputElement>()
-const isSendingImage = ref(false)
+const isSendingMedia = ref(false)
+const showStickers = ref(false)
+const { isRecording, elapsedMs, recorderError, start: startRecording, stop: stopRecording, cancel: cancelRecording } =
+  useVoiceRecorder()
 const {
   pendingImage,
   previewUrl,
@@ -78,6 +90,8 @@ const loadConversation = async () => {
   messages.value = []
   user.value = null
   clearImage()
+  cancelRecording()
+  showStickers.value = false
   imageError.value = ''
   if (typingTimeout.value) {
     clearTimeout(typingTimeout.value)
@@ -139,35 +153,72 @@ const loadMessages = async () => {
   }
 }
 
-const sendImageMessage = async (toUserId: string, file: File, caption: string) => {
+/**
+ * Shows a media message immediately, then replaces it with the saved one,
+ * or removes it and shows the error if sending fails.
+ */
+const sendMediaMessage = async (optimistic: Record<string, unknown>, send: () => Promise<ChatMediaMessage>) => {
   const tempId = 'temp-' + Date.now()
-  messages.value.push({
-    id: tempId,
-    content: caption,
-    image_url: previewUrl.value,
-    is_from_me: true,
-    pending: true,
-    created_at: new Date().toISOString()
-  })
+  messages.value.push({ id: tempId, is_from_me: true, pending: true, created_at: new Date().toISOString(), ...optimistic })
   await nextTick()
   scrollToBottom()
 
-  isSendingImage.value = true
+  isSendingMedia.value = true
+  imageError.value = ''
   try {
-    const saved = await sendChatImage(toUserId, file, caption)
+    const saved = await send()
     const index = messages.value.findIndex((m) => m.id === tempId)
     if (index !== -1) messages.value[index] = saved
   } catch (error) {
     messages.value = messages.value.filter((m) => m.id !== tempId)
-    imageError.value = chatImageErrorMessage(error)
+    imageError.value = chatMediaErrorMessage(error)
   } finally {
-    isSendingImage.value = false
+    isSendingMedia.value = false
+  }
+}
+
+const sendImageMessage = async (toUserId: string, file: File, caption: string) => {
+  try {
+    await sendMediaMessage({ content: caption, image_url: previewUrl.value }, () =>
+      sendChatImage(toUserId, file, caption)
+    )
+  } finally {
     clearImage()
   }
 }
 
+const sendSticker = async (stickerId: string) => {
+  showStickers.value = false
+  if (!friendId.value || isSendingMedia.value) return
+  const toUserId = friendId.value
+  await sendMediaMessage({ content: '', sticker_id: stickerId }, () => sendChatSticker(toUserId, stickerId))
+}
+
+const toggleRecording = async () => {
+  if (!friendId.value || isSendingMedia.value) return
+  if (!isRecording.value) {
+    imageError.value = ''
+    if (!(await startRecording())) imageError.value = recorderError.value
+    return
+  }
+  const toUserId = friendId.value
+  const recording = await stopRecording()
+  if (!recording) {
+    imageError.value = recorderError.value
+    return
+  }
+  const localUrl = URL.createObjectURL(recording.blob)
+  try {
+    await sendMediaMessage({ content: '', audio_url: localUrl, audio_duration_ms: recording.durationMs }, () =>
+      sendChatVoice(toUserId, recording.blob, recording.durationMs)
+    )
+  } finally {
+    URL.revokeObjectURL(localUrl)
+  }
+}
+
 const sendMessage = async () => {
-  if (!friendId.value || isSendingImage.value) return
+  if (!friendId.value || isSendingMedia.value || isRecording.value) return
   const messageContent = newMessage.value.trim()
 
   if (pendingImage.value) {
@@ -248,8 +299,14 @@ const formatTime = (date: string) => {
           :key="message.id"
           :class="['message', message.is_from_me ? 'message-mine' : 'message-theirs']"
         >
-          <div :class="['message-content', { 'has-image': message.image_url, pending: message.pending }]">
-            <ChatMessageImage v-if="message.image_url" :src="message.image_url" @loaded="scrollToBottom" />
+          <div
+            :class="['message-content', {
+              'has-image': message.image_url,
+              'is-sticker': message.sticker_id && !message.content,
+              pending: message.pending
+            }]"
+          >
+            <ChatMessageMedia :message="message" @loaded="scrollToBottom" />
             <p v-if="message.content">{{ message.content }}</p>
             <span class="message-time">{{ formatTime(message.created_at) }}</span>
           </div>
@@ -264,14 +321,21 @@ const formatTime = (date: string) => {
 
     <!-- Message Input -->
     <div class="message-input-container" @dragover.prevent @drop.prevent="onDrop">
-      <div v-if="previewUrl && !isSendingImage" class="image-draft">
+      <div v-if="previewUrl && !isSendingMedia" class="image-draft">
         <img :src="previewUrl" alt="Aperçu" class="image-draft-thumb">
         <button type="button" class="image-draft-remove" aria-label="Retirer l'image" @click="clearImage">
           ✕
         </button>
       </div>
       <p v-if="imageError" class="image-error">{{ imageError }}</p>
-      <form @submit.prevent="sendMessage" class="message-form">
+      <div v-if="isRecording" class="recording-bar">
+        <span class="recording-dot"></span>
+        <span class="recording-time">Enregistrement… {{ formatDuration(elapsedMs) }} / 2:00</span>
+        <button type="button" class="attach-button" title="Annuler" @click="cancelRecording">🗑️</button>
+        <button type="button" class="send-button" @click="toggleRecording">Envoyer</button>
+      </div>
+      <form v-else @submit.prevent="sendMessage" class="message-form">
+        <ChatStickerPicker v-if="showStickers" @select="sendSticker" @close="showStickers = false" />
         <input
           ref="fileInput"
           type="file"
@@ -283,10 +347,19 @@ const formatTime = (date: string) => {
           type="button"
           class="attach-button"
           title="Envoyer une image"
-          :disabled="isSendingImage"
+          :disabled="isSendingMedia"
           @click="fileInput?.click()"
         >
           🖼️
+        </button>
+        <button
+          type="button"
+          class="attach-button"
+          title="Stickers"
+          :disabled="isSendingMedia"
+          @click="showStickers = !showStickers"
+        >
+          😄
         </button>
         <input 
           v-model="newMessage"
@@ -298,11 +371,21 @@ const formatTime = (date: string) => {
           maxlength="1000"
         >
         <button
+          v-if="!newMessage.trim() && !pendingImage"
+          type="button"
+          class="attach-button"
+          title="Message vocal"
+          :disabled="isSendingMedia"
+          @click="toggleRecording"
+        >
+          🎤
+        </button>
+        <button
           type="submit"
           class="send-button"
-          :disabled="isSendingImage || (!newMessage.trim() && !pendingImage)"
+          :disabled="isSendingMedia || (!newMessage.trim() && !pendingImage)"
         >
-          {{ isSendingImage ? 'Envoi...' : 'Envoyer' }}
+          {{ isSendingMedia ? 'Envoi...' : 'Envoyer' }}
         </button>
       </form>
     </div>
@@ -442,6 +525,41 @@ const formatTime = (date: string) => {
 
 .message-content.pending {
   opacity: 0.6;
+}
+
+.message .message-content.is-sticker {
+  background: transparent;
+  padding: 0;
+}
+
+.message-form {
+  position: relative;
+}
+
+.recording-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.recording-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #ff3b5c;
+  animation: recording-pulse 1s ease-in-out infinite;
+}
+
+.recording-time {
+  flex: 1;
+  font-size: 14px;
+  color: #ddd;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes recording-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
 }
 
 .file-input {

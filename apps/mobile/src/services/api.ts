@@ -327,6 +327,27 @@ class VextApiClient {
     return await this.uploadMultipart<ChatMessage>('/chat/send-image', form);
   }
 
+  /** Uploads a recorded voice note (file URI from the recorder) as a direct message. */
+  async sendVoiceMessage(
+    toUserId: string,
+    audio: { uri: string; mimeType: string; fileName: string },
+    durationMs: number
+  ): Promise<ChatMessage> {
+    const form = new FormData();
+    form.append('toUserId', toUserId);
+    form.append('durationMs', String(durationMs));
+    form.append('audio', { uri: audio.uri, type: audio.mimeType, name: audio.fileName } as unknown as Blob);
+    return await this.uploadMultipart<ChatMessage>('/chat/send-voice', form);
+  }
+
+  /** Sends a sticker from the built-in pack as a direct message. */
+  async sendStickerMessage(toUserId: string, stickerId: string): Promise<ChatMessage> {
+    return await this.request<ChatMessage>('/chat/send-sticker', {
+      method: 'POST',
+      body: { toUserId, stickerId }
+    });
+  }
+
   // Groups
   async getMyGroups(): Promise<Group[]> {
     const data = await this.request<any>('/groups/my-groups');

@@ -27,13 +27,22 @@ export function storagePublicBase(): string {
 }
 
 /**
- * Writes an already validated image under STORAGE_PATH/<folder> with a random,
+ * Writes an already validated media file under STORAGE_PATH/<folder> with a random,
  * server-generated name and returns its public URL.
  */
-export async function storeImage(folder: string, bytes: Uint8Array, ext: ImageExtension): Promise<string> {
+export async function storeMediaFile(folder: string, bytes: Uint8Array, ext: string): Promise<string> {
     const dir = path.resolve(process.env.STORAGE_PATH || './storage', folder);
     fs.mkdirSync(dir, { recursive: true });
     const name = `${randomUUID()}.${ext}`;
     await Bun.write(path.join(dir, name), bytes);
     return `${storagePublicBase()}/${folder}/${name}`;
+}
+
+/** Deletes a file previously stored by storeMediaFile, given its public URL. */
+export function deleteStoredMediaFile(folder: string, publicUrl: string): void {
+    const prefix = `${storagePublicBase()}/${folder}/`;
+    if (!publicUrl.startsWith(prefix)) return;
+    const name = path.basename(publicUrl.slice(prefix.length));
+    const file = path.resolve(process.env.STORAGE_PATH || './storage', folder, name);
+    fs.promises.unlink(file).catch(() => undefined);
 }

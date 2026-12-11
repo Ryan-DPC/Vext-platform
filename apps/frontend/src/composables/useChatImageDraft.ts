@@ -1,5 +1,5 @@
 import { onUnmounted, ref } from 'vue'
-import { validateChatImage } from '../services/chatImages'
+import { validateChatImage } from '../services/chatMedia'
 
 /**
  * Holds the image a user is about to send: selection (picker, paste or drop),

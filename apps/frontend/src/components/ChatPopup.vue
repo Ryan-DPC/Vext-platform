@@ -2,9 +2,18 @@
 import { ref, onMounted, nextTick, onUnmounted, watch } from 'vue'
 import axios from 'axios'
 import { socketService } from '../services/socket'
-import ChatMessageImage from './ChatMessageImage.vue'
+import ChatMessageMedia from './ChatMessageMedia.vue'
+import ChatStickerPicker from './ChatStickerPicker.vue'
 import { useChatImageDraft } from '../composables/useChatImageDraft'
-import { CHAT_IMAGE_ACCEPT, chatImageErrorMessage, sendChatImage } from '../services/chatImages'
+import { formatDuration, useVoiceRecorder } from '../composables/useVoiceRecorder'
+import {
+  CHAT_IMAGE_ACCEPT,
+  type ChatMediaMessage,
+  chatMediaErrorMessage,
+  sendChatImage,
+  sendChatSticker,
+  sendChatVoice
+} from '../services/chatMedia'
 
 const props = defineProps<{
   friend: any
@@ -20,7 +29,10 @@ const isTyping = ref(false)
 const typingTimeout = ref<any>(null)
 const emitTypingTimeout = ref<any>(null)
 const fileInput = ref<HTMLInputElement>()
-const isSendingImage = ref(false)
+const isSendingMedia = ref(false)
+const showStickers = ref(false)
+const { isRecording, elapsedMs, recorderError, start: startRecording, stop: stopRecording, cancel: cancelRecording } =
+  useVoiceRecorder()
 const {
   pendingImage,
   previewUrl,
@@ -113,34 +125,69 @@ const loadMessages = async () => {
   }
 }
 
-const sendImageMessage = async (file: File, caption: string) => {
+/**
+ * Shows a media message immediately, then replaces it with the saved one,
+ * or removes it and shows the error if sending fails.
+ */
+const sendMediaMessage = async (optimistic: Record<string, unknown>, send: () => Promise<ChatMediaMessage>) => {
   const tempId = 'temp-' + Date.now()
-  messages.value.push({
-    id: tempId,
-    content: caption,
-    image_url: previewUrl.value,
-    is_from_me: true,
-    pending: true,
-    created_at: new Date().toISOString()
-  })
+  messages.value.push({ id: tempId, is_from_me: true, pending: true, created_at: new Date().toISOString(), ...optimistic })
   nextTick(() => scrollToBottom())
 
-  isSendingImage.value = true
+  isSendingMedia.value = true
+  imageError.value = ''
   try {
-    const saved = await sendChatImage(props.friend.id, file, caption)
+    const saved = await send()
     const index = messages.value.findIndex((m) => m.id === tempId)
     if (index !== -1) messages.value[index] = saved
   } catch (error) {
     messages.value = messages.value.filter((m) => m.id !== tempId)
-    imageError.value = chatImageErrorMessage(error)
+    imageError.value = chatMediaErrorMessage(error)
   } finally {
-    isSendingImage.value = false
+    isSendingMedia.value = false
+  }
+}
+
+const sendImageMessage = async (file: File, caption: string) => {
+  try {
+    await sendMediaMessage({ content: caption, image_url: previewUrl.value }, () =>
+      sendChatImage(props.friend.id, file, caption)
+    )
+  } finally {
     clearImage()
   }
 }
 
+const sendSticker = async (stickerId: string) => {
+  showStickers.value = false
+  if (isSendingMedia.value) return
+  await sendMediaMessage({ content: '', sticker_id: stickerId }, () => sendChatSticker(props.friend.id, stickerId))
+}
+
+const toggleRecording = async () => {
+  if (isSendingMedia.value) return
+  if (!isRecording.value) {
+    imageError.value = ''
+    if (!(await startRecording())) imageError.value = recorderError.value
+    return
+  }
+  const recording = await stopRecording()
+  if (!recording) {
+    imageError.value = recorderError.value
+    return
+  }
+  const localUrl = URL.createObjectURL(recording.blob)
+  try {
+    await sendMediaMessage({ content: '', audio_url: localUrl, audio_duration_ms: recording.durationMs }, () =>
+      sendChatVoice(props.friend.id, recording.blob, recording.durationMs)
+    )
+  } finally {
+    URL.revokeObjectURL(localUrl)
+  }
+}
+
 const sendMessage = async () => {
-  if (isSendingImage.value) return
+  if (isSendingMedia.value || isRecording.value) return
   const messageContent = newMessage.value.trim()
 
   if (pendingImage.value) {
@@ -187,6 +234,8 @@ onUnmounted(() => {
 
 
 watch(() => props.friend, () => {
+  cancelRecording()
+  showStickers.value = false
   loadMessages()
 })
 </script>
@@ -210,8 +259,14 @@ watch(() => props.friend, () => {
       
       <div v-else class="messages-list">
         <div v-for="msg in messages" :key="msg.id" :class="['message', msg.is_from_me ? 'mine' : 'theirs']">
-          <div :class="['bubble', { 'has-image': msg.image_url, pending: msg.pending }]">
-            <ChatMessageImage v-if="msg.image_url" :src="msg.image_url" :max-height="180" @loaded="scrollToBottom" />
+          <div
+            :class="['bubble', {
+              'has-image': msg.image_url,
+              'is-sticker': msg.sticker_id && !msg.content,
+              pending: msg.pending
+            }]"
+          >
+            <ChatMessageMedia :message="msg" :image-max-height="180" :sticker-size="110" @loaded="scrollToBottom" />
             <span v-if="msg.content" class="bubble-text">{{ msg.content }}</span>
           </div>
         </div>
@@ -221,14 +276,25 @@ watch(() => props.friend, () => {
     </div>
 
     <div class="popup-footer" @dragover.prevent @drop.prevent="onDrop">
-      <div v-if="previewUrl && !isSendingImage" class="image-draft">
+      <div v-if="previewUrl && !isSendingMedia" class="image-draft">
         <img :src="previewUrl" alt="Aperçu" class="image-draft-thumb">
         <button type="button" class="image-draft-remove" aria-label="Retirer l'image" @click="clearImage">
           <i class="fas fa-times"></i>
         </button>
       </div>
       <p v-if="imageError" class="image-error">{{ imageError }}</p>
-      <form @submit.prevent="sendMessage">
+      <div v-if="isRecording" class="recording-bar">
+        <span class="recording-dot"></span>
+        <span class="recording-time">{{ formatDuration(elapsedMs) }} / 2:00</span>
+        <button type="button" class="btn-recording-cancel" title="Annuler" @click="cancelRecording">
+          <i class="fas fa-trash"></i>
+        </button>
+        <button type="button" class="btn-send" title="Envoyer le message vocal" @click="toggleRecording">
+          <i class="fas fa-paper-plane"></i>
+        </button>
+      </div>
+      <form v-else @submit.prevent="sendMessage" class="composer">
+        <ChatStickerPicker v-if="showStickers" @select="sendSticker" @close="showStickers = false" />
         <input
           ref="fileInput"
           type="file"
@@ -240,10 +306,19 @@ watch(() => props.friend, () => {
           type="button"
           class="btn-attach"
           title="Envoyer une image"
-          :disabled="isSendingImage"
+          :disabled="isSendingMedia"
           @click="fileInput?.click()"
         >
           <i class="fas fa-image"></i>
+        </button>
+        <button
+          type="button"
+          class="btn-attach"
+          title="Stickers"
+          :disabled="isSendingMedia"
+          @click="showStickers = !showStickers"
+        >
+          <i class="fas fa-face-smile"></i>
         </button>
         <input
           v-model="newMessage"
@@ -253,8 +328,18 @@ watch(() => props.friend, () => {
           class="chat-input"
           maxlength="1000"
         >
-        <button type="submit" class="btn-send" :disabled="isSendingImage">
-          <i :class="isSendingImage ? 'fas fa-circle-notch fa-spin' : 'fas fa-paper-plane'"></i>
+        <button
+          v-if="!newMessage.trim() && !pendingImage"
+          type="button"
+          class="btn-send"
+          title="Message vocal"
+          :disabled="isSendingMedia"
+          @click="toggleRecording"
+        >
+          <i :class="isSendingMedia ? 'fas fa-circle-notch fa-spin' : 'fas fa-microphone'"></i>
+        </button>
+        <button v-else type="submit" class="btn-send" :disabled="isSendingMedia">
+          <i :class="isSendingMedia ? 'fas fa-circle-notch fa-spin' : 'fas fa-paper-plane'"></i>
         </button>
       </form>
     </div>
@@ -358,6 +443,32 @@ watch(() => props.friend, () => {
 }
 .bubble.has-image .bubble-text { padding: 2px 8px 4px; }
 .bubble.pending { opacity: 0.6; }
+.message .bubble.is-sticker { background: transparent; padding: 0; }
+
+.composer { position: relative; }
+
+.recording-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 4px;
+}
+.recording-dot {
+  width: 10px; height: 10px;
+  border-radius: 50%;
+  background: #ff3b5c;
+  animation: recording-pulse 1s ease-in-out infinite;
+}
+.recording-time { flex: 1; font-size: 0.85rem; color: #ddd; font-variant-numeric: tabular-nums; }
+.btn-recording-cancel {
+  background: none; border: none; color: #aaa; cursor: pointer;
+  width: 32px; height: 32px;
+}
+.btn-recording-cancel:hover { color: #ff5c7a; }
+@keyframes recording-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
+}
 
 .file-input { display: none; }
 

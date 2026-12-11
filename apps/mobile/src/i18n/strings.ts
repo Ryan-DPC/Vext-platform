@@ -108,7 +108,17 @@ const fr = {
     imageTitle: 'Image',
     imageFormat: 'Format non supporté (PNG, JPEG, GIF ou WebP).',
     imageTooLarge: 'Image trop lourde (5 Mo maximum).',
-    imageFailed: "L'image n'a pas pu être envoyée."
+    imageFailed: "L'image n'a pas pu être envoyée.",
+    stickers: 'Stickers',
+    voiceRecord: 'Enregistrer un message vocal',
+    voiceSend: 'Envoyer le message vocal',
+    voiceCancel: 'Annuler',
+    voiceRecording: 'Enregistrement…',
+    voiceTitle: 'Message vocal',
+    voicePermission: "Autorisez l'accès au micro dans les réglages pour envoyer des messages vocaux.",
+    voiceTooShort: 'Message vocal trop court.',
+    voiceFailed: "Le message vocal n'a pas pu être envoyé.",
+    stickerFailed: "Le sticker n'a pas pu être envoyé."
   },
   settings: {
     verifiedAccount: 'Compte VEXT vérifié',
@@ -309,7 +319,17 @@ const en: Strings = {
     imageTitle: 'Image',
     imageFormat: 'Unsupported format (PNG, JPEG, GIF or WebP).',
     imageTooLarge: 'Image too large (5 MB max).',
-    imageFailed: 'The image could not be sent.'
+    imageFailed: 'The image could not be sent.',
+    stickers: 'Stickers',
+    voiceRecord: 'Record a voice message',
+    voiceSend: 'Send voice message',
+    voiceCancel: 'Cancel',
+    voiceRecording: 'Recording…',
+    voiceTitle: 'Voice message',
+    voicePermission: 'Allow microphone access in Settings to send voice messages.',
+    voiceTooShort: 'Voice message too short.',
+    voiceFailed: 'The voice message could not be sent.',
+    stickerFailed: 'The sticker could not be sent.'
   },
   settings: {
     verifiedAccount: 'Verified VEXT account',

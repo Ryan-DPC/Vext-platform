@@ -5,7 +5,7 @@ import { JWT_SECRET } from '../../config/jwt';
 import { UsersService } from './users.service';
 import { BadgesService } from './badges.service';
 import { registerPushToken, removePushToken } from '@vext/database';
-import { detectImageExt } from '../../utils/image';
+import { detectImageExt } from '../../utils/media';
 import fs from 'fs';
 import path from 'path';
 

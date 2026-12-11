@@ -52,8 +52,8 @@ const send = (fields: Record<string, string | File>, tok: string | null = sender
     return app.handle(new Request('http://localhost/api/chat/send-image', { method: 'POST', headers, body: form }));
 };
 
-const storedFiles = () => {
-    const dir = path.join(storageDir, 'chat');
+const storedFiles = (folder = 'chat') => {
+    const dir = path.join(storageDir, folder);
     return fs.existsSync(dir) ? fs.readdirSync(dir) : [];
 };
 
@@ -98,6 +98,9 @@ describe('chat image upload: success', () => {
                 id: '0000000000000000000000c3',
                 content: caption.trim(),
                 image_url: imageUrl,
+                audio_url: null,
+                audio_duration_ms: null,
+                sticker_id: null,
                 created_at: new Date()
             })
         );
@@ -141,6 +144,126 @@ describe('chat image upload: success', () => {
             expect(storedFiles().length).toBe(before);
         } finally {
             saveSpy.mockRestore();
+        }
+    });
+});
+
+const WEBM_HEADER = [0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01];
+const M4A_HEADER = [0x00, 0x00, 0x00, 0x1c, 0x66, 0x74, 0x79, 0x70, 0x4d, 0x34, 0x41, 0x20, 0x00, 0x00];
+const audioFile = (header: number[], size = header.length) => {
+    const bytes = new Uint8Array(size);
+    bytes.set(header);
+    return new File([bytes], 'voice', { type: 'audio/webm' });
+};
+
+const sendVoice = (fields: Record<string, string | File>, tok: string | null = sender) => {
+    const form = new FormData();
+    for (const [key, value] of Object.entries(fields)) form.set(key, value);
+    const headers: Record<string, string> = {};
+    if (tok) headers.Authorization = `Bearer ${tok}`;
+    return app.handle(new Request('http://localhost/api/chat/send-voice', { method: 'POST', headers, body: form }));
+};
+
+const sendSticker = (body: unknown, tok: string | null = sender) => {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (tok) headers.Authorization = `Bearer ${tok}`;
+    return app.handle(new Request('http://localhost/api/chat/send-sticker', { method: 'POST', headers, body: JSON.stringify(body) }));
+};
+
+const savedMedia = (fields: Record<string, unknown>) => ({
+    id: '0000000000000000000000d4',
+    content: '',
+    image_url: null,
+    audio_url: null,
+    audio_duration_ms: null,
+    sticker_id: null,
+    created_at: new Date(),
+    ...fields
+});
+
+describe('voice messages', () => {
+    test('without token => 401', async () => {
+        expect((await sendVoice({ toUserId: RECIPIENT_ID, durationMs: '1000', audio: audioFile(WEBM_HEADER) }, null)).status).toBe(401);
+    });
+
+    test('a non-audio file is rejected before storage', async () => {
+        const res = await sendVoice({ toUserId: RECIPIENT_ID, durationMs: '1000', audio: png() });
+        expect(res.status).toBe(400);
+        expect(storedFiles('chat-audio')).toHaveLength(0);
+    });
+
+    test('an oversized voice note is rejected', async () => {
+        const res = await sendVoice({ toUserId: RECIPIENT_ID, durationMs: '1000', audio: audioFile(WEBM_HEADER, 3 * 1024 * 1024 + 1) });
+        expect(res.status).toBe(413);
+    });
+
+    test('an invalid or too long duration is rejected', async () => {
+        for (const durationMs of ['0', '-5', 'abc', '120001', '1e5']) {
+            expect((await sendVoice({ toUserId: RECIPIENT_ID, durationMs, audio: audioFile(WEBM_HEADER) })).status).toBe(400);
+        }
+    });
+
+    test('stores WebM and M4A recordings and relays them live', async () => {
+        const saveSpy = spyOn(ChatService, 'sendVoiceMessage').mockImplementation(
+            async (_from: string, _to: string, audioUrl: string, durationMs: number) =>
+                savedMedia({ audio_url: audioUrl, audio_duration_ms: durationMs })
+        );
+        const relaySpy = spyOn(wsRelay, 'relayToUsers').mockResolvedValue(true);
+        const pushSpy = spyOn(database, 'sendPushToUsers').mockResolvedValue(undefined as any);
+        try {
+            for (const [header, ext] of [[WEBM_HEADER, 'webm'], [M4A_HEADER, 'm4a']] as const) {
+                const res = await sendVoice({ toUserId: RECIPIENT_ID, durationMs: '4200', audio: audioFile([...header]) });
+                expect(res.status).toBe(200);
+                const body = await res.json();
+                expect(body.audio_url).toMatch(new RegExp(`^https://cdn\\.test/storage/chat-audio/[0-9a-f-]{36}\\.${ext}$`));
+                expect(body.audio_duration_ms).toBe(4200);
+            }
+            expect(storedFiles('chat-audio')).toHaveLength(2);
+            expect(relaySpy).toHaveBeenCalledTimes(2);
+            const push = pushSpy.mock.calls[0]![1] as any;
+            expect(push.content).toBe('🎤 Message vocal');
+        } finally {
+            saveSpy.mockRestore();
+            relaySpy.mockRestore();
+            pushSpy.mockRestore();
+        }
+    });
+});
+
+describe('stickers', () => {
+    test('without token => 401', async () => {
+        expect((await sendSticker({ toUserId: RECIPIENT_ID, stickerId: 'gg' }, null)).status).toBe(401);
+    });
+
+    test('an unknown sticker is rejected by the schema', async () => {
+        const res = await sendSticker({ toUserId: RECIPIENT_ID, stickerId: '../../etc/passwd' });
+        expect(res.status).toBe(422);
+    });
+
+    test('sending a sticker to yourself is rejected', async () => {
+        expect((await sendSticker({ toUserId: SENDER_ID, stickerId: 'gg' })).status).toBe(400);
+    });
+
+    test('a known sticker is saved and relayed live', async () => {
+        const saveSpy = spyOn(ChatService, 'sendStickerMessage').mockImplementation(
+            async (_from: string, _to: string, stickerId: string) => savedMedia({ sticker_id: stickerId })
+        );
+        const relaySpy = spyOn(wsRelay, 'relayToUsers').mockResolvedValue(true);
+        const pushSpy = spyOn(database, 'sendPushToUsers').mockResolvedValue(undefined as any);
+        try {
+            const res = await sendSticker({ toUserId: RECIPIENT_ID, stickerId: 'gg' });
+            expect(res.status).toBe(200);
+            const body = await res.json();
+            expect(body.sticker_id).toBe('gg');
+            expect(body.is_from_me).toBe(true);
+            const [, event, payload] = relaySpy.mock.calls[0] as [string[], string, any];
+            expect(event).toBe('chat:message-received');
+            expect(payload.sticker_id).toBe('gg');
+            expect((pushSpy.mock.calls[0]![1] as any).content).toBe('✨ Sticker');
+        } finally {
+            saveSpy.mockRestore();
+            relaySpy.mockRestore();
+            pushSpy.mockRestore();
         }
     });
 });
