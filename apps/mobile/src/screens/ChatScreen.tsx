@@ -3,9 +3,12 @@ import {
   AppState,
   ActivityIndicator,
   FlatList,
+  Image,
   Keyboard,
   KeyboardAvoidingView,
+  Modal,
   Platform,
+  Pressable,
   StyleSheet,
   Text,
   TextInput,
@@ -26,6 +29,12 @@ import { setActiveConversation } from '../services/notifications';
 
 /** Fallback refresh of the history while the WebSocket is down (real time comes from the socket). */
 const HISTORY_POLL_INTERVAL_MS = 30000;
+const CHAT_IMAGE_SIZE = 220;
+
+/** Only images served over HTTPS by the platform are rendered. */
+function safeImageUrl(value: unknown): string | undefined {
+  return typeof value === 'string' && value.startsWith('https://') ? value : undefined;
+}
 
 export type ChatTarget =
   | { type: 'friend'; friend: Friend }
@@ -39,6 +48,7 @@ interface ChatScreenProps {
 interface UnifiedMessage {
   id: string;
   content: string;
+  imageUrl?: string;
   createdAt: string;
   isFromMe: boolean;
   senderName?: string;
@@ -55,6 +65,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
   const [loading, setLoading] = useState(true);
   const [draft, setDraft] = useState('');
   const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const [viewerUrl, setViewerUrl] = useState<string | null>(null);
 
   // No banner for messages of the conversation that is on screen.
   const conversationKey = target.type === 'friend' ? `friend:${target.friend.id}` : `group:${target.group.id}`;
@@ -84,6 +95,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
         rows = data.map((m) => ({
           id: m.id,
           content: m.content,
+          imageUrl: safeImageUrl(m.image_url),
           createdAt: m.created_at,
           isFromMe: Boolean(m.is_from_me || m.from_user_id === user?.id),
           senderName: m.from_username
@@ -149,6 +161,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
         {
           id: String(data.id || `ws-${Date.now()}`),
           content: String(data.content || ''),
+          imageUrl: safeImageUrl(data.image_url),
           createdAt: String(data.created_at || new Date().toISOString()),
           isFromMe: false,
           senderName: data.from_username
@@ -275,9 +288,21 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
               joinsNext && (item.isFromMe ? styles.bubbleMeJoined : styles.bubbleOtherJoined)
             ]}
           >
-            <Text style={item.isFromMe ? styles.bubbleTextMe : styles.bubbleTextOther}>
-              {item.content}
-            </Text>
+            {item.imageUrl ? (
+              <Pressable onPress={() => setViewerUrl(item.imageUrl ?? null)} accessibilityRole="imagebutton">
+                <Image source={{ uri: item.imageUrl }} style={styles.messageImage} resizeMode="cover" />
+              </Pressable>
+            ) : null}
+            {item.content ? (
+              <Text
+                style={[
+                  item.isFromMe ? styles.bubbleTextMe : styles.bubbleTextOther,
+                  item.imageUrl && styles.imageCaption
+                ]}
+              >
+                {item.content}
+              </Text>
+            ) : null}
           </View>
           {!joinsNext ? <Text style={styles.timeText}>{formatTime(item.createdAt, t.locale)}</Text> : null}
         </View>
@@ -383,6 +408,11 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
           </TouchableOpacity>
         </View>
       </View>
+      <Modal visible={!!viewerUrl} transparent animationType="fade" onRequestClose={() => setViewerUrl(null)}>
+        <Pressable style={styles.viewerBackdrop} onPress={() => setViewerUrl(null)}>
+          {viewerUrl ? <Image source={{ uri: viewerUrl }} style={styles.viewerImage} resizeMode="contain" /> : null}
+        </Pressable>
+      </Modal>
     </KeyboardAvoidingView>
   );
 };
@@ -508,6 +538,24 @@ const useStyles = createThemedStyles((colors) =>
     fontFamily: fonts.semiBold,
     marginBottom: 3,
     marginLeft: 4
+  },
+  messageImage: {
+    width: CHAT_IMAGE_SIZE,
+    height: CHAT_IMAGE_SIZE,
+    borderRadius: 12
+  },
+  imageCaption: {
+    marginTop: 6
+  },
+  viewerBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.92)',
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  viewerImage: {
+    width: '100%',
+    height: '100%'
   },
   bubble: {
     paddingHorizontal: 14,

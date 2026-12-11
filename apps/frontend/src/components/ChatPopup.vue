@@ -2,6 +2,9 @@
 import { ref, onMounted, nextTick, onUnmounted, watch } from 'vue'
 import axios from 'axios'
 import { socketService } from '../services/socket'
+import ChatMessageImage from './ChatMessageImage.vue'
+import { useChatImageDraft } from '../composables/useChatImageDraft'
+import { CHAT_IMAGE_ACCEPT, chatImageErrorMessage, sendChatImage } from '../services/chatImages'
 
 const props = defineProps<{
   friend: any
@@ -16,6 +19,17 @@ const loading = ref(true)
 const isTyping = ref(false)
 const typingTimeout = ref<any>(null)
 const emitTypingTimeout = ref<any>(null)
+const fileInput = ref<HTMLInputElement>()
+const isSendingImage = ref(false)
+const {
+  pendingImage,
+  previewUrl,
+  imageError,
+  clearImage,
+  onFileInputChange,
+  onPaste,
+  onDrop
+} = useChatImageDraft()
 
 // Dragging State
 const position = ref({ right: 320, bottom: 20 })
@@ -89,7 +103,8 @@ const loadMessages = async () => {
   loading.value = true
   try {
     const response = await axios.get(`/chat/conversation/${props.friend.id}`)
-    messages.value = response.data.messages || []
+    // The API returns the conversation as an array; `messages` is kept for older backends.
+    messages.value = Array.isArray(response.data) ? response.data : (response.data?.messages || [])
     nextTick(() => scrollToBottom())
   } catch (error) {
     console.error('Failed to load messages:', error)
@@ -98,10 +113,43 @@ const loadMessages = async () => {
   }
 }
 
-const sendMessage = async () => {
-  if (!newMessage.value.trim()) return
+const sendImageMessage = async (file: File, caption: string) => {
+  const tempId = 'temp-' + Date.now()
+  messages.value.push({
+    id: tempId,
+    content: caption,
+    image_url: previewUrl.value,
+    is_from_me: true,
+    pending: true,
+    created_at: new Date().toISOString()
+  })
+  nextTick(() => scrollToBottom())
 
+  isSendingImage.value = true
+  try {
+    const saved = await sendChatImage(props.friend.id, file, caption)
+    const index = messages.value.findIndex((m) => m.id === tempId)
+    if (index !== -1) messages.value[index] = saved
+  } catch (error) {
+    messages.value = messages.value.filter((m) => m.id !== tempId)
+    imageError.value = chatImageErrorMessage(error)
+  } finally {
+    isSendingImage.value = false
+    clearImage()
+  }
+}
+
+const sendMessage = async () => {
+  if (isSendingImage.value) return
   const messageContent = newMessage.value.trim()
+
+  if (pendingImage.value) {
+    newMessage.value = ''
+    await sendImageMessage(pendingImage.value, messageContent)
+    return
+  }
+
+  if (!messageContent) return
   newMessage.value = ''
 
   // Optimistic update
@@ -162,17 +210,52 @@ watch(() => props.friend, () => {
       
       <div v-else class="messages-list">
         <div v-for="msg in messages" :key="msg.id" :class="['message', msg.is_from_me ? 'mine' : 'theirs']">
-          <div class="bubble">{{ msg.content }}</div>
+          <div :class="['bubble', { 'has-image': msg.image_url, pending: msg.pending }]">
+            <ChatMessageImage v-if="msg.image_url" :src="msg.image_url" :max-height="180" @loaded="scrollToBottom" />
+            <span v-if="msg.content" class="bubble-text">{{ msg.content }}</span>
+          </div>
         </div>
       </div>
       
       <div v-if="isTyping" class="typing">Typing...</div>
     </div>
 
-    <div class="popup-footer">
+    <div class="popup-footer" @dragover.prevent @drop.prevent="onDrop">
+      <div v-if="previewUrl && !isSendingImage" class="image-draft">
+        <img :src="previewUrl" alt="Aperçu" class="image-draft-thumb">
+        <button type="button" class="image-draft-remove" aria-label="Retirer l'image" @click="clearImage">
+          <i class="fas fa-times"></i>
+        </button>
+      </div>
+      <p v-if="imageError" class="image-error">{{ imageError }}</p>
       <form @submit.prevent="sendMessage">
-        <input v-model="newMessage" @input="onInput" placeholder="Type a message..." class="chat-input">
-        <button type="submit" class="btn-send"><i class="fas fa-paper-plane"></i></button>
+        <input
+          ref="fileInput"
+          type="file"
+          :accept="CHAT_IMAGE_ACCEPT"
+          class="file-input"
+          @change="onFileInputChange"
+        >
+        <button
+          type="button"
+          class="btn-attach"
+          title="Envoyer une image"
+          :disabled="isSendingImage"
+          @click="fileInput?.click()"
+        >
+          <i class="fas fa-image"></i>
+        </button>
+        <input
+          v-model="newMessage"
+          @input="onInput"
+          @paste="onPaste"
+          :placeholder="pendingImage ? 'Ajouter une légende...' : 'Type a message...'"
+          class="chat-input"
+          maxlength="1000"
+        >
+        <button type="submit" class="btn-send" :disabled="isSendingImage">
+          <i :class="isSendingImage ? 'fas fa-circle-notch fa-spin' : 'fas fa-paper-plane'"></i>
+        </button>
       </form>
     </div>
   </div>
@@ -266,6 +349,54 @@ watch(() => props.friend, () => {
   color: white;
   border-bottom-left-radius: 2px;
 }
+
+.bubble.has-image {
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.bubble.has-image .bubble-text { padding: 2px 8px 4px; }
+.bubble.pending { opacity: 0.6; }
+
+.file-input { display: none; }
+
+.btn-attach {
+  background: none;
+  border: none;
+  color: #aaa;
+  width: 32px; height: 32px;
+  display: flex; align-items: center; justify-content: center;
+  cursor: pointer;
+  transition: color 0.2s;
+}
+.btn-attach:hover:not(:disabled) { color: #7afcff; }
+.btn-attach:disabled, .btn-send:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.image-draft {
+  position: relative;
+  display: inline-block;
+  margin-bottom: 8px;
+}
+.image-draft-thumb {
+  display: block;
+  max-height: 80px;
+  max-width: 140px;
+  border-radius: 8px;
+  object-fit: cover;
+}
+.image-draft-remove {
+  position: absolute;
+  top: -6px; right: -6px;
+  width: 20px; height: 20px;
+  border: none;
+  border-radius: 50%;
+  background: #ff5c7a;
+  color: #fff;
+  font-size: 0.65rem;
+  cursor: pointer;
+}
+.image-error { margin: 0 0 6px; font-size: 0.75rem; color: #ff5c7a; }
 
 .typing { font-size: 0.7rem; color: #888; font-style: italic; margin-left: 10px; }
 .loading, .empty { text-align: center; color: #666; margin-top: 20px; font-size: 0.8rem; }

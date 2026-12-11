@@ -2,6 +2,11 @@
 import { MessageModel } from './chat.model';
 import mongoose from 'mongoose';
 
+/** Preview shown in conversation lists and notifications for a message without text. */
+export const IMAGE_MESSAGE_PREVIEW = '📷 Photo';
+
+export const CHAT_CAPTION_MAX_LENGTH = 1000;
+
 export class ChatService {
     static async sendMessage(fromUserId: string, toUserId: string, content: string) {
         if (!content || content.trim().length === 0) {
@@ -12,6 +17,29 @@ export class ChatService {
         }
         const doc = await MessageModel.create({ from_user: fromUserId, to_user: toUserId, content: content.trim() });
         return { id: doc._id.toString(), content: doc.content };
+    }
+
+    /**
+     * Saves a message carrying an already stored image, with an optional caption.
+     * The image URL is always produced by the server, never taken from the client.
+     */
+    static async sendImageMessage(fromUserId: string, toUserId: string, imageUrl: string, caption: string = '') {
+        const content = caption.trim();
+        if (content.length > CHAT_CAPTION_MAX_LENGTH) {
+            throw new Error(`La légende ne peut pas dépasser ${CHAT_CAPTION_MAX_LENGTH} caractères`);
+        }
+        const doc = await MessageModel.create({
+            from_user: fromUserId,
+            to_user: toUserId,
+            content,
+            image_url: imageUrl
+        });
+        return {
+            id: doc._id.toString(),
+            content: doc.content,
+            image_url: doc.image_url ?? null,
+            created_at: doc.created_at
+        };
     }
 
     static async getInbox(userId: string, limit: number = 50) {
@@ -26,6 +54,7 @@ export class ChatService {
             from: r.from_user?.username,
             profile_picture: r.from_user?.profile_picture || r.from_user?.profile_pic || '/assets/images/default-game.png',
             content: r.content,
+            image_url: r.image_url ?? null,
             created_at: r.created_at,
             read_at: r.read_at
         }));
@@ -51,6 +80,7 @@ export class ChatService {
             from_username: r.from_user?.username,
             to_username: r.to_user?.username,
             content: r.content,
+            image_url: r.image_url ?? null,
             created_at: r.created_at,
             read_at: r.read_at,
             is_from_me: r.from_user?._id?.toString() === userId.toString()
@@ -102,7 +132,7 @@ export class ChatService {
                     user_id: otherUserId,
                     username: otherUser.username,
                     profile_picture: otherUser.profile_picture || otherUser.profile_pic || '/assets/images/default-game.png',
-                    last_message: msg.content,
+                    last_message: msg.content || (msg.image_url ? IMAGE_MESSAGE_PREVIEW : ''),
                     last_message_date: msg.created_at,
                     unread_count: toUserIdStr === userIdStr && !msg.read_at ? 1 : 0
                 });

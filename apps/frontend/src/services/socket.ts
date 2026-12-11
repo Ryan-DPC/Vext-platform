@@ -166,7 +166,7 @@ class SocketService {
             }
             void OneSignalService.sendDesktopNotification(
                 `Message de ${data.from_username || 'Ami'}`,
-                data.content || data.message || 'Vous avez reçu un nouveau message'
+                data.content || data.message || (data.image_url ? '📷 Photo' : 'Vous avez reçu un nouveau message')
             );
         });
 

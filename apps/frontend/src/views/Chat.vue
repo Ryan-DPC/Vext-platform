@@ -3,6 +3,9 @@ import { ref, computed, watch, onMounted, nextTick, onUnmounted } from 'vue'
 import { useRoute, RouterLink } from 'vue-router'
 import axios from 'axios'
 import { socketService } from '../services/socket'
+import ChatMessageImage from '../components/ChatMessageImage.vue'
+import { useChatImageDraft } from '../composables/useChatImageDraft'
+import { CHAT_IMAGE_ACCEPT, chatImageErrorMessage, sendChatImage } from '../services/chatImages'
 
 const route = useRoute()
 const friendId = computed(() => route.params.friendId as string)
@@ -15,6 +18,17 @@ const loading = ref(true)
 const isTyping = ref(false)
 const typingTimeout = ref<any>(null)
 const emitTypingTimeout = ref<any>(null)
+const fileInput = ref<HTMLInputElement>()
+const isSendingImage = ref(false)
+const {
+  pendingImage,
+  previewUrl,
+  imageError,
+  clearImage,
+  onFileInputChange,
+  onPaste,
+  onDrop
+} = useChatImageDraft()
 
 // Handle incoming messages from WebSocket
 const handleNewMessage = (event: CustomEvent) => {
@@ -63,6 +77,8 @@ const loadConversation = async () => {
   isTyping.value = false
   messages.value = []
   user.value = null
+  clearImage()
+  imageError.value = ''
   if (typingTimeout.value) {
     clearTimeout(typingTimeout.value)
     typingTimeout.value = null
@@ -114,7 +130,8 @@ const loadFriend = async () => {
 const loadMessages = async () => {
   try {
     const response = await axios.get(`/chat/conversation/${friendId.value}`)
-    messages.value = response.data.messages || []
+    // The API returns the conversation as an array; `messages` is kept for older backends.
+    messages.value = Array.isArray(response.data) ? response.data : (response.data?.messages || [])
   } catch (error) {
     console.error('Failed to load messages:', error)
   } finally {
@@ -122,10 +139,44 @@ const loadMessages = async () => {
   }
 }
 
-const sendMessage = async () => {
-  if (!newMessage.value.trim() || !friendId.value) return
+const sendImageMessage = async (toUserId: string, file: File, caption: string) => {
+  const tempId = 'temp-' + Date.now()
+  messages.value.push({
+    id: tempId,
+    content: caption,
+    image_url: previewUrl.value,
+    is_from_me: true,
+    pending: true,
+    created_at: new Date().toISOString()
+  })
+  await nextTick()
+  scrollToBottom()
 
+  isSendingImage.value = true
+  try {
+    const saved = await sendChatImage(toUserId, file, caption)
+    const index = messages.value.findIndex((m) => m.id === tempId)
+    if (index !== -1) messages.value[index] = saved
+  } catch (error) {
+    messages.value = messages.value.filter((m) => m.id !== tempId)
+    imageError.value = chatImageErrorMessage(error)
+  } finally {
+    isSendingImage.value = false
+    clearImage()
+  }
+}
+
+const sendMessage = async () => {
+  if (!friendId.value || isSendingImage.value) return
   const messageContent = newMessage.value.trim()
+
+  if (pendingImage.value) {
+    newMessage.value = ''
+    await sendImageMessage(friendId.value, pendingImage.value, messageContent)
+    return
+  }
+
+  if (!messageContent) return
   newMessage.value = ''
 
   // Add optimistic message
@@ -135,22 +186,13 @@ const sendMessage = async () => {
     is_from_me: true,
     created_at: new Date().toISOString()
   })
-  
+
   await nextTick()
   scrollToBottom()
 
-  // Send via WebSocket for real-time delivery
+  // The WebSocket server persists the message and delivers it in real time.
+  // Posting it to /chat/send as well would save and deliver it twice.
   socketService.sendChatMessage(friendId.value, messageContent)
-
-  // Also save to database via HTTP
-  try {
-    await axios.post(`/chat/send`, {
-      toUserId: friendId.value,
-      content: messageContent
-    })
-  } catch (error) {
-    console.error('Failed to save message to DB:', error)
-  }
 }
 
 const scrollToBottom = () => {
@@ -206,8 +248,9 @@ const formatTime = (date: string) => {
           :key="message.id"
           :class="['message', message.is_from_me ? 'message-mine' : 'message-theirs']"
         >
-          <div class="message-content">
-            <p>{{ message.content }}</p>
+          <div :class="['message-content', { 'has-image': message.image_url, pending: message.pending }]">
+            <ChatMessageImage v-if="message.image_url" :src="message.image_url" @loaded="scrollToBottom" />
+            <p v-if="message.content">{{ message.content }}</p>
             <span class="message-time">{{ formatTime(message.created_at) }}</span>
           </div>
         </div>
@@ -220,18 +263,46 @@ const formatTime = (date: string) => {
     </div>
 
     <!-- Message Input -->
-    <div class="message-input-container">
+    <div class="message-input-container" @dragover.prevent @drop.prevent="onDrop">
+      <div v-if="previewUrl && !isSendingImage" class="image-draft">
+        <img :src="previewUrl" alt="Aperçu" class="image-draft-thumb">
+        <button type="button" class="image-draft-remove" aria-label="Retirer l'image" @click="clearImage">
+          ✕
+        </button>
+      </div>
+      <p v-if="imageError" class="image-error">{{ imageError }}</p>
       <form @submit.prevent="sendMessage" class="message-form">
+        <input
+          ref="fileInput"
+          type="file"
+          :accept="CHAT_IMAGE_ACCEPT"
+          class="file-input"
+          @change="onFileInputChange"
+        >
+        <button
+          type="button"
+          class="attach-button"
+          title="Envoyer une image"
+          :disabled="isSendingImage"
+          @click="fileInput?.click()"
+        >
+          🖼️
+        </button>
         <input 
           v-model="newMessage"
           @input="onInput"
+          @paste="onPaste"
           type="text" 
-          placeholder="Écrivez votre message..."
+          :placeholder="pendingImage ? 'Ajouter une légende...' : 'Écrivez votre message...'"
           class="message-input"
-          maxlength="500"
+          maxlength="1000"
         >
-        <button type="submit" class="send-button" :disabled="!newMessage.trim()">
-          Envoyer
+        <button
+          type="submit"
+          class="send-button"
+          :disabled="isSendingImage || (!newMessage.trim() && !pendingImage)"
+        >
+          {{ isSendingImage ? 'Envoi...' : 'Envoyer' }}
         </button>
       </form>
     </div>
@@ -355,6 +426,79 @@ const formatTime = (date: string) => {
 .message-content p {
   margin: 0 0 4px 0;
   word-wrap: break-word;
+}
+
+.message-content.has-image {
+  padding: 6px;
+}
+
+.message-content.has-image p {
+  margin: 6px 8px 4px;
+}
+
+.message-content.has-image .message-time {
+  padding: 0 8px;
+}
+
+.message-content.pending {
+  opacity: 0.6;
+}
+
+.file-input {
+  display: none;
+}
+
+.attach-button {
+  padding: 0 14px;
+  background: #1a1a1a;
+  border: 1px solid #444;
+  border-radius: 8px;
+  font-size: 18px;
+  cursor: pointer;
+  transition: border-color 0.2s;
+}
+
+.attach-button:hover:not(:disabled) {
+  border-color: #4a9eff;
+}
+
+.attach-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.image-draft {
+  position: relative;
+  display: inline-block;
+  margin-bottom: 12px;
+}
+
+.image-draft-thumb {
+  display: block;
+  max-height: 120px;
+  max-width: 200px;
+  border-radius: 8px;
+  object-fit: cover;
+}
+
+.image-draft-remove {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 50%;
+  background: #ff4d6a;
+  color: #fff;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.image-error {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: #ff4d6a;
 }
 
 .message-time {

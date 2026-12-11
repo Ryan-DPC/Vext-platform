@@ -80,6 +80,7 @@ export interface ChatMessage {
   to_user_id?: string;
   from_username?: string;
   content: string;
+  image_url?: string | null;
   created_at: string;
   is_from_me?: boolean;
 }
