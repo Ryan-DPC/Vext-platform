@@ -1,11 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Alert,
   AppState,
   ActivityIndicator,
   FlatList,
+  Image,
   Keyboard,
   KeyboardAvoidingView,
+  Modal,
   Platform,
+  Pressable,
   StyleSheet,
   Text,
   TextInput,
@@ -13,6 +17,14 @@ import {
   View
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import * as ImagePicker from 'expo-image-picker';
+import {
+  RecordingPresets,
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+  useAudioRecorder,
+  useAudioRecorderState
+} from 'expo-audio';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { createThemedStyles, usePrefs } from '../context/PreferencesContext';
 import { fonts } from '../theme/typography';
@@ -23,9 +35,38 @@ import { Friend, Group } from '../types/vext';
 import { Avatar } from '../components/Avatar';
 import { Strings } from '../i18n/strings';
 import { setActiveConversation } from '../services/notifications';
+import { ChatImageUpload, prepareChatImage } from '../utils/chatImage';
+import { clampVoiceDuration, formatDuration, MAX_VOICE_DURATION_MS, MIN_VOICE_DURATION_MS } from '../utils/chatVoice';
+import { STICKERS, stickerSource } from '../constants/stickers';
+import { VoiceMessagePlayer } from '../components/VoiceMessagePlayer';
+import { ChatMessage } from '../types/vext';
 
 /** Fallback refresh of the history while the WebSocket is down (real time comes from the socket). */
 const HISTORY_POLL_INTERVAL_MS = 30000;
+const CHAT_IMAGE_SIZE = 220;
+const STICKER_SIZE = 120;
+
+/** Mono AAC in an M4A container: small files that every client can play. */
+const VOICE_RECORDING_OPTIONS = {
+  ...RecordingPresets.HIGH_QUALITY,
+  numberOfChannels: 1,
+  bitRate: 64000
+};
+
+/** Only media served over HTTPS by the platform are rendered. */
+function safeMediaUrl(value: unknown): string | undefined {
+  return typeof value === 'string' && value.startsWith('https://') ? value : undefined;
+}
+
+/** Media fields of a message coming from the API or the WebSocket. */
+function mediaFromServer(m: Partial<ChatMessage>) {
+  return {
+    imageUrl: safeMediaUrl(m.image_url),
+    audioUrl: safeMediaUrl(m.audio_url),
+    audioDurationMs: typeof m.audio_duration_ms === 'number' ? m.audio_duration_ms : undefined,
+    stickerId: stickerSource(m.sticker_id) ? (m.sticker_id as string) : undefined
+  };
+}
 
 export type ChatTarget =
   | { type: 'friend'; friend: Friend }
@@ -39,9 +80,14 @@ interface ChatScreenProps {
 interface UnifiedMessage {
   id: string;
   content: string;
+  imageUrl?: string;
+  audioUrl?: string;
+  audioDurationMs?: number;
+  stickerId?: string;
   createdAt: string;
   isFromMe: boolean;
   senderName?: string;
+  pending?: boolean;
 }
 
 export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
@@ -55,6 +101,13 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
   const [loading, setLoading] = useState(true);
   const [draft, setDraft] = useState('');
   const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const [viewerUrl, setViewerUrl] = useState<string | null>(null);
+  const [pendingImage, setPendingImage] = useState<ChatImageUpload | null>(null);
+  const [sendingMedia, setSendingMedia] = useState(false);
+  const [showStickers, setShowStickers] = useState(false);
+  const [isRecordingVoice, setIsRecordingVoice] = useState(false);
+  const recorder = useAudioRecorder(VOICE_RECORDING_OPTIONS);
+  const recorderState = useAudioRecorderState(recorder, 250);
 
   // No banner for messages of the conversation that is on screen.
   const conversationKey = target.type === 'friend' ? `friend:${target.friend.id}` : `group:${target.group.id}`;
@@ -84,6 +137,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
         rows = data.map((m) => ({
           id: m.id,
           content: m.content,
+          ...mediaFromServer(m),
           createdAt: m.created_at,
           isFromMe: Boolean(m.is_from_me || m.from_user_id === user?.id),
           senderName: m.from_username
@@ -103,7 +157,9 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
       }
       setMessages((prev) => {
         const pending = prev.filter(
-          (m) => m.id.startsWith('temp-') && !rows.some((r) => r.isFromMe && r.content === m.content)
+          (m) =>
+            m.id.startsWith('temp-') &&
+            (m.pending || !rows.some((r) => r.isFromMe && r.content === m.content))
         );
         return [...rows, ...pending];
       });
@@ -149,6 +205,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
         {
           id: String(data.id || `ws-${Date.now()}`),
           content: String(data.content || ''),
+          ...mediaFromServer(data),
           createdAt: String(data.created_at || new Date().toISOString()),
           isFromMe: false,
           senderName: data.from_username
@@ -199,8 +256,183 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
     };
   }, [target, user?.id, refreshHistory]);
 
+  const pickImage = async () => {
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      quality: 0.8,
+      exif: false,
+      // Converts HEIC photos to JPEG, a format the server accepts.
+      preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible
+    });
+    if (result.canceled || !result.assets?.[0]) return;
+
+    const check = prepareChatImage(result.assets[0]);
+    if (!check.ok) {
+      Alert.alert(t.chat.imageTitle, check.reason === 'size' ? t.chat.imageTooLarge : t.chat.imageFormat);
+      return;
+    }
+    setPendingImage(check.image);
+  };
+
+  /**
+   * Shows a media message immediately, then swaps in the saved one,
+   * or removes it and alerts if sending fails.
+   */
+  const sendMedia = async (
+    optimistic: Partial<UnifiedMessage>,
+    send: () => Promise<ChatMessage>,
+    errorTitle: string,
+    errorFallback: string
+  ) => {
+    const optimisticId = `temp-media-${Date.now()}`;
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: optimisticId,
+        content: '',
+        createdAt: new Date().toISOString(),
+        isFromMe: true,
+        senderName: user?.username,
+        pending: true,
+        ...optimistic
+      }
+    ]);
+
+    setSendingMedia(true);
+    try {
+      const saved = await send();
+      const savedId = String(saved.id);
+      setMessages((prev) => {
+        // A history refresh may already have brought the saved message.
+        if (prev.some((m) => m.id === savedId)) return prev.filter((m) => m.id !== optimisticId);
+        return prev.map((m) => {
+          if (m.id !== optimisticId) return m;
+          const media = mediaFromServer(saved);
+          return {
+            ...m,
+            id: savedId,
+            content: String(saved.content || ''),
+            imageUrl: media.imageUrl ?? m.imageUrl,
+            audioUrl: media.audioUrl ?? m.audioUrl,
+            audioDurationMs: media.audioDurationMs ?? m.audioDurationMs,
+            stickerId: media.stickerId ?? m.stickerId,
+            createdAt: String(saved.created_at || m.createdAt),
+            pending: false
+          };
+        });
+      });
+    } catch (err: any) {
+      setMessages((prev) => prev.filter((m) => m.id !== optimisticId));
+      Alert.alert(errorTitle, err?.message || errorFallback);
+    } finally {
+      setSendingMedia(false);
+    }
+  };
+
+  const sendImage = (friendId: string, image: ChatImageUpload, caption: string) =>
+    sendMedia(
+      { content: caption, imageUrl: image.uri },
+      () => apiClient.sendImageMessage(friendId, image, caption),
+      t.chat.imageTitle,
+      t.chat.imageFailed
+    );
+
+  const sendSticker = (stickerId: string) => {
+    setShowStickers(false);
+    if (target.type !== 'friend' || sendingMedia) return;
+    const friendId = target.friend.id;
+    void sendMedia(
+      { stickerId },
+      () => apiClient.sendStickerMessage(friendId, stickerId),
+      t.chat.stickers,
+      t.chat.stickerFailed
+    );
+  };
+
+  const startVoiceRecording = async () => {
+    if (target.type !== 'friend' || sendingMedia || isRecordingVoice) return;
+    const permission = await requestRecordingPermissionsAsync();
+    if (!permission.granted) {
+      Alert.alert(t.chat.voiceTitle, t.chat.voicePermission);
+      return;
+    }
+    try {
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      await recorder.prepareToRecordAsync();
+      recorder.record();
+      setShowStickers(false);
+      setIsRecordingVoice(true);
+    } catch (err: any) {
+      await setAudioModeAsync({ allowsRecording: false }).catch(() => undefined);
+      Alert.alert(t.chat.voiceTitle, err?.message || t.chat.voiceFailed);
+    }
+  };
+
+  /** Stops the recorder; returns the file and its duration, or null when discarded. */
+  const finishVoiceRecording = async (keep: boolean) => {
+    if (!isRecordingVoice) return null;
+    const durationMs = recorder.getStatus().durationMillis || recorderState.durationMillis;
+    setIsRecordingVoice(false);
+    try {
+      await recorder.stop();
+    } finally {
+      // Back to playback mode so the speaker (not the earpiece) is used.
+      await setAudioModeAsync({ allowsRecording: false }).catch(() => undefined);
+    }
+    if (!keep || !recorder.uri) return null;
+    if (durationMs < MIN_VOICE_DURATION_MS) {
+      Alert.alert(t.chat.voiceTitle, t.chat.voiceTooShort);
+      return null;
+    }
+    return { uri: recorder.uri, durationMs: clampVoiceDuration(durationMs) };
+  };
+
+  const sendVoice = async () => {
+    if (target.type !== 'friend') return;
+    const friendId = target.friend.id;
+    const recording = await finishVoiceRecording(true);
+    if (!recording) return;
+    const audio = { uri: recording.uri, mimeType: 'audio/mp4', fileName: 'voice.m4a' };
+    await sendMedia(
+      { audioUrl: recording.uri, audioDurationMs: recording.durationMs },
+      () => apiClient.sendVoiceMessage(friendId, audio, recording.durationMs),
+      t.chat.voiceTitle,
+      t.chat.voiceFailed
+    );
+  };
+
+  // Recording stops and sends on its own at the maximum duration.
+  useEffect(() => {
+    if (isRecordingVoice && recorderState.durationMillis >= MAX_VOICE_DURATION_MS) void sendVoice();
+  }, [isRecordingVoice, recorderState.durationMillis]);
+
+  // Voice notes stay audible when the phone is on silent, like other messaging apps.
+  useEffect(() => {
+    void setAudioModeAsync({ playsInSilentMode: true }).catch(() => undefined);
+  }, []);
+
+  // Never leave the microphone on when leaving the conversation.
+  useEffect(() => {
+    return () => {
+      if (recorder.isRecording) {
+        void recorder.stop().catch(() => undefined);
+        void setAudioModeAsync({ allowsRecording: false }).catch(() => undefined);
+      }
+    };
+  }, [recorder]);
+
   const handleSend = async () => {
     const content = draft.trim();
+
+    if (pendingImage && target.type === 'friend') {
+      if (sendingMedia) return;
+      const image = pendingImage;
+      setPendingImage(null);
+      setDraft('');
+      await sendImage(target.friend.id, image, content);
+      return;
+    }
+
     if (!content) return;
     setDraft('');
 
@@ -246,7 +478,8 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
     }
   };
 
-  const hasDraft = draft.trim().length > 0;
+  const hasDraft = draft.trim().length > 0 || !!pendingImage;
+  const canAttachMedia = target.type === 'friend';
 
   const renderMessage = ({ item, index }: { item: UnifiedMessage; index: number }) => {
     const prev = messages[index - 1];
@@ -256,6 +489,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
     const joinsNext =
       !!next && dayKey(next.createdAt) === dayKey(item.createdAt) && isSameSeries(item, next);
     const showSender = !item.isFromMe && target.type === 'group' && !!item.senderName && !joinsPrev;
+    const isStickerOnly = !!item.stickerId && !item.content;
 
     return (
       <View>
@@ -272,12 +506,53 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
             style={[
               styles.bubble,
               item.isFromMe ? styles.bubbleMe : styles.bubbleOther,
-              joinsNext && (item.isFromMe ? styles.bubbleMeJoined : styles.bubbleOtherJoined)
+              joinsNext && (item.isFromMe ? styles.bubbleMeJoined : styles.bubbleOtherJoined),
+              isStickerOnly && styles.bubbleSticker,
+              item.pending && !item.imageUrl && styles.bubblePending
             ]}
           >
-            <Text style={item.isFromMe ? styles.bubbleTextMe : styles.bubbleTextOther}>
-              {item.content}
-            </Text>
+            {item.stickerId ? (
+              <Image
+                source={stickerSource(item.stickerId)!}
+                style={styles.sticker}
+                resizeMode="contain"
+                accessibilityLabel={STICKERS.find((st) => st.id === item.stickerId)?.label}
+              />
+            ) : null}
+            {item.audioUrl ? (
+              <VoiceMessagePlayer
+                uri={item.audioUrl}
+                durationMs={item.audioDurationMs}
+                color={item.isFromMe ? colors.onAccent : colors.textPrimary}
+                trackColor={item.isFromMe ? 'rgba(26, 10, 18, 0.18)' : colors.border}
+              />
+            ) : null}
+            {item.imageUrl ? (
+              <Pressable
+                onPress={() => setViewerUrl(item.imageUrl ?? null)}
+                disabled={item.pending}
+                accessibilityRole="imagebutton"
+              >
+                <Image
+                  source={{ uri: item.imageUrl }}
+                  style={[styles.messageImage, item.pending && styles.messageImagePending]}
+                  resizeMode="cover"
+                />
+                {item.pending ? (
+                  <ActivityIndicator style={styles.messageImageSpinner} color={colors.onAccent} />
+                ) : null}
+              </Pressable>
+            ) : null}
+            {item.content ? (
+              <Text
+                style={[
+                  item.isFromMe ? styles.bubbleTextMe : styles.bubbleTextOther,
+                  item.imageUrl && styles.imageCaption
+                ]}
+              >
+                {item.content}
+              </Text>
+            ) : null}
           </View>
           {!joinsNext ? <Text style={styles.timeText}>{formatTime(item.createdAt, t.locale)}</Text> : null}
         </View>
@@ -360,29 +635,124 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
           { paddingBottom: keyboardOpen ? 8 : Math.max(insets.bottom, 12) }
         ]}
       >
+        {pendingImage ? (
+          <View style={styles.imageDraft}>
+            <Image source={{ uri: pendingImage.uri }} style={styles.imageDraftThumb} resizeMode="cover" />
+            <TouchableOpacity
+              style={styles.imageDraftRemove}
+              onPress={() => setPendingImage(null)}
+              accessibilityLabel={t.chat.removeImage}
+            >
+              <Ionicons name="close" size={14} color="#FFFFFF" />
+            </TouchableOpacity>
+          </View>
+        ) : null}
+        {showStickers && canAttachMedia ? (
+          <View style={styles.stickerPanel}>
+            {STICKERS.map((sticker) => (
+              <TouchableOpacity
+                key={sticker.id}
+                style={styles.stickerOption}
+                onPress={() => sendSticker(sticker.id)}
+                accessibilityLabel={sticker.label}
+              >
+                <Image source={sticker.source} style={styles.stickerOptionImage} resizeMode="contain" />
+              </TouchableOpacity>
+            ))}
+          </View>
+        ) : null}
+        {isRecordingVoice ? (
+          <View style={styles.inputPill}>
+            <TouchableOpacity
+              style={styles.attachBtn}
+              onPress={() => void finishVoiceRecording(false)}
+              accessibilityLabel={t.chat.voiceCancel}
+            >
+              <Ionicons name="trash-outline" size={22} color={colors.textSecondary} />
+            </TouchableOpacity>
+            <View style={styles.recordingInfo}>
+              <View style={styles.recordingDot} />
+              <Text style={styles.recordingText}>
+                {t.chat.voiceRecording} {formatDuration(recorderState.durationMillis)} / {formatDuration(MAX_VOICE_DURATION_MS)}
+              </Text>
+            </View>
+            <TouchableOpacity
+              style={[styles.sendBtn, styles.sendBtnActive]}
+              onPress={() => void sendVoice()}
+              accessibilityLabel={t.chat.voiceSend}
+            >
+              <Ionicons name="arrow-up" size={18} color={colors.onAccent} />
+            </TouchableOpacity>
+          </View>
+        ) : (
         <View style={styles.inputPill}>
+          {canAttachMedia ? (
+            <TouchableOpacity
+              style={styles.attachBtn}
+              onPress={pickImage}
+              disabled={sendingMedia}
+              accessibilityLabel={t.chat.attachImage}
+            >
+              <Ionicons
+                name="image-outline"
+                size={22}
+                color={sendingMedia ? colors.textMuted : colors.textSecondary}
+              />
+            </TouchableOpacity>
+          ) : null}
+          {canAttachMedia ? (
+            <TouchableOpacity
+              style={styles.attachBtn}
+              onPress={() => setShowStickers((open) => !open)}
+              disabled={sendingMedia}
+              accessibilityLabel={t.chat.stickers}
+            >
+              <Ionicons
+                name={showStickers ? 'happy' : 'happy-outline'}
+                size={22}
+                color={sendingMedia ? colors.textMuted : showStickers ? colors.pink : colors.textSecondary}
+              />
+            </TouchableOpacity>
+          ) : null}
           <TextInput
             value={draft}
             onChangeText={setDraft}
-            placeholder={t.chat.placeholder}
+            placeholder={pendingImage ? t.chat.captionPlaceholder : t.chat.placeholder}
             placeholderTextColor={colors.textMuted}
             style={styles.textInput}
             multiline
           />
-          <TouchableOpacity
-            style={[styles.sendBtn, hasDraft ? styles.sendBtnActive : styles.sendBtnIdle]}
-            disabled={!hasDraft}
-            onPress={handleSend}
-            accessibilityLabel={t.chat.send}
-          >
-            <Ionicons
-              name="arrow-up"
-              size={18}
-              color={hasDraft ? colors.onAccent : colors.textMuted}
-            />
-          </TouchableOpacity>
+          {!hasDraft && canAttachMedia ? (
+            <TouchableOpacity
+              style={[styles.sendBtn, styles.sendBtnIdle]}
+              disabled={sendingMedia}
+              onPress={() => void startVoiceRecording()}
+              accessibilityLabel={t.chat.voiceRecord}
+            >
+              <Ionicons name="mic" size={18} color={sendingMedia ? colors.textMuted : colors.textSecondary} />
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity
+              style={[styles.sendBtn, hasDraft ? styles.sendBtnActive : styles.sendBtnIdle]}
+              disabled={!hasDraft}
+              onPress={handleSend}
+              accessibilityLabel={t.chat.send}
+            >
+              <Ionicons
+                name="arrow-up"
+                size={18}
+                color={hasDraft ? colors.onAccent : colors.textMuted}
+              />
+            </TouchableOpacity>
+          )}
         </View>
+        )}
       </View>
+      <Modal visible={!!viewerUrl} transparent animationType="fade" onRequestClose={() => setViewerUrl(null)}>
+        <Pressable style={styles.viewerBackdrop} onPress={() => setViewerUrl(null)}>
+          {viewerUrl ? <Image source={{ uri: viewerUrl }} style={styles.viewerImage} resizeMode="contain" /> : null}
+        </Pressable>
+      </Modal>
     </KeyboardAvoidingView>
   );
 };
@@ -508,6 +878,114 @@ const useStyles = createThemedStyles((colors) =>
     fontFamily: fonts.semiBold,
     marginBottom: 3,
     marginLeft: 4
+  },
+  messageImage: {
+    width: CHAT_IMAGE_SIZE,
+    height: CHAT_IMAGE_SIZE,
+    borderRadius: 12
+  },
+  imageCaption: {
+    marginTop: 6
+  },
+  bubbleSticker: {
+    backgroundColor: 'transparent',
+    paddingHorizontal: 0,
+    paddingVertical: 0
+  },
+  bubblePending: {
+    opacity: 0.6
+  },
+  sticker: {
+    width: STICKER_SIZE,
+    height: STICKER_SIZE
+  },
+  stickerPanel: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+    padding: 8,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.bgCard
+  },
+  stickerOption: {
+    width: '25%',
+    aspectRatio: 1,
+    padding: 6
+  },
+  stickerOptionImage: {
+    width: '100%',
+    height: '100%'
+  },
+  recordingInfo: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 7
+  },
+  recordingDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    marginRight: 8,
+    backgroundColor: '#FF3B5C'
+  },
+  recordingText: {
+    color: colors.textPrimary,
+    fontFamily: fonts.regular,
+    fontSize: 15,
+    fontVariant: ['tabular-nums']
+  },
+  messageImagePending: {
+    opacity: 0.6
+  },
+  messageImageSpinner: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0
+  },
+  imageDraft: {
+    alignSelf: 'flex-start',
+    marginBottom: 8,
+    marginLeft: 4
+  },
+  imageDraftThumb: {
+    width: 72,
+    height: 72,
+    borderRadius: 12
+  },
+  imageDraftRemove: {
+    position: 'absolute',
+    top: -6,
+    right: -6,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: 'rgba(0, 0, 0, 0.7)',
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  attachBtn: {
+    width: 32,
+    height: 32,
+    marginLeft: -8,
+    marginRight: 4,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  viewerBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.92)',
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  viewerImage: {
+    width: '100%',
+    height: '100%'
   },
   bubble: {
     paddingHorizontal: 14,

@@ -8,6 +8,14 @@ import { useNotificationStore } from '../stores/notificationStore';
 import { OneSignalService } from './OneSignal';
 import router from '../router';
 
+/** Label for a chat message that has no text (image, voice note or sticker). */
+function mediaPreview(data: any): string {
+    if (data?.image_url) return '📷 Photo';
+    if (data?.audio_url) return '🎤 Message vocal';
+    if (data?.sticker_id) return '✨ Sticker';
+    return '';
+}
+
 // Get WebSocket URL based on environment
 const getSocketUrl = () => {
     // Check environment variable first
@@ -166,7 +174,7 @@ class SocketService {
             }
             void OneSignalService.sendDesktopNotification(
                 `Message de ${data.from_username || 'Ami'}`,
-                data.content || data.message || 'Vous avez reçu un nouveau message'
+                data.content || data.message || mediaPreview(data) || 'Vous avez reçu un nouveau message'
             );
         });
 

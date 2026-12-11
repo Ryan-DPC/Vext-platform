@@ -12,7 +12,9 @@
       "supportsTablet": false,
       "bundleIdentifier": "ch.vext.mobile",
       "infoPlist": {
-        "NSCameraUsageDescription": "VEXT Mobile utilise la caméra pour scanner les QR codes de connexion rapide."
+        "NSCameraUsageDescription": "VEXT Mobile utilise la caméra pour scanner les QR codes de connexion rapide.",
+        "NSPhotoLibraryUsageDescription": "VEXT Mobile accède à vos photos pour que vous puissiez envoyer des images dans vos messages.",
+        "NSMicrophoneUsageDescription": "VEXT Mobile utilise le micro pour enregistrer vos messages vocaux."
       }
     },
     "android": {
@@ -22,7 +24,8 @@
       },
       "package": "ch.vext.mobile",
       "permissions": [
-        "android.permission.CAMERA"
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO"
       ]
     },
     "plugins": [
@@ -30,6 +33,20 @@
         "expo-camera",
         {
           "cameraPermission": "Autoriser VEXT Mobile à utiliser votre caméra pour scanner les QR codes de connexion."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "VEXT Mobile accède à vos photos pour que vous puissiez envoyer des images dans vos messages."
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "VEXT Mobile utilise le micro pour enregistrer vos messages vocaux.",
+          "enableBackgroundRecording": false,
+          "enableBackgroundPlayback": false
         }
       ],
       "expo-secure-store",

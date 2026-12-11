@@ -2,6 +2,18 @@
 import { ref, onMounted, nextTick, onUnmounted, watch } from 'vue'
 import axios from 'axios'
 import { socketService } from '../services/socket'
+import ChatMessageMedia from './ChatMessageMedia.vue'
+import ChatStickerPicker from './ChatStickerPicker.vue'
+import { useChatImageDraft } from '../composables/useChatImageDraft'
+import { formatDuration, useVoiceRecorder } from '../composables/useVoiceRecorder'
+import {
+  CHAT_IMAGE_ACCEPT,
+  type ChatMediaMessage,
+  chatMediaErrorMessage,
+  sendChatImage,
+  sendChatSticker,
+  sendChatVoice
+} from '../services/chatMedia'
 
 const props = defineProps<{
   friend: any
@@ -16,6 +28,20 @@ const loading = ref(true)
 const isTyping = ref(false)
 const typingTimeout = ref<any>(null)
 const emitTypingTimeout = ref<any>(null)
+const fileInput = ref<HTMLInputElement>()
+const isSendingMedia = ref(false)
+const showStickers = ref(false)
+const { isRecording, elapsedMs, recorderError, start: startRecording, stop: stopRecording, cancel: cancelRecording } =
+  useVoiceRecorder()
+const {
+  pendingImage,
+  previewUrl,
+  imageError,
+  clearImage,
+  onFileInputChange,
+  onPaste,
+  onDrop
+} = useChatImageDraft()
 
 // Dragging State
 const position = ref({ right: 320, bottom: 20 })
@@ -89,7 +115,8 @@ const loadMessages = async () => {
   loading.value = true
   try {
     const response = await axios.get(`/chat/conversation/${props.friend.id}`)
-    messages.value = response.data.messages || []
+    // The API returns the conversation as an array; `messages` is kept for older backends.
+    messages.value = Array.isArray(response.data) ? response.data : (response.data?.messages || [])
     nextTick(() => scrollToBottom())
   } catch (error) {
     console.error('Failed to load messages:', error)
@@ -98,10 +125,78 @@ const loadMessages = async () => {
   }
 }
 
-const sendMessage = async () => {
-  if (!newMessage.value.trim()) return
+/**
+ * Shows a media message immediately, then replaces it with the saved one,
+ * or removes it and shows the error if sending fails.
+ */
+const sendMediaMessage = async (optimistic: Record<string, unknown>, send: () => Promise<ChatMediaMessage>) => {
+  const tempId = 'temp-' + Date.now()
+  messages.value.push({ id: tempId, is_from_me: true, pending: true, created_at: new Date().toISOString(), ...optimistic })
+  nextTick(() => scrollToBottom())
 
+  isSendingMedia.value = true
+  imageError.value = ''
+  try {
+    const saved = await send()
+    const index = messages.value.findIndex((m) => m.id === tempId)
+    if (index !== -1) messages.value[index] = saved
+  } catch (error) {
+    messages.value = messages.value.filter((m) => m.id !== tempId)
+    imageError.value = chatMediaErrorMessage(error)
+  } finally {
+    isSendingMedia.value = false
+  }
+}
+
+const sendImageMessage = async (file: File, caption: string) => {
+  try {
+    await sendMediaMessage({ content: caption, image_url: previewUrl.value }, () =>
+      sendChatImage(props.friend.id, file, caption)
+    )
+  } finally {
+    clearImage()
+  }
+}
+
+const sendSticker = async (stickerId: string) => {
+  showStickers.value = false
+  if (isSendingMedia.value) return
+  await sendMediaMessage({ content: '', sticker_id: stickerId }, () => sendChatSticker(props.friend.id, stickerId))
+}
+
+const toggleRecording = async () => {
+  if (isSendingMedia.value) return
+  if (!isRecording.value) {
+    imageError.value = ''
+    if (!(await startRecording())) imageError.value = recorderError.value
+    return
+  }
+  const recording = await stopRecording()
+  if (!recording) {
+    imageError.value = recorderError.value
+    return
+  }
+  const localUrl = URL.createObjectURL(recording.blob)
+  try {
+    await sendMediaMessage({ content: '', audio_url: localUrl, audio_duration_ms: recording.durationMs }, () =>
+      sendChatVoice(props.friend.id, recording.blob, recording.durationMs)
+    )
+  } finally {
+    URL.revokeObjectURL(localUrl)
+  }
+}
+
+const sendMessage = async () => {
+  if (isSendingMedia.value || isRecording.value) return
   const messageContent = newMessage.value.trim()
+
+  if (pendingImage.value) {
+    newMessage.value = ''
+    await sendImageMessage(pendingImage.value, messageContent)
+    return
+  }
+
+  if (!messageContent) return
   newMessage.value = ''
 
   // Optimistic update
@@ -139,6 +234,8 @@ onUnmounted(() => {
 
 
 watch(() => props.friend, () => {
+  cancelRecording()
+  showStickers.value = false
   loadMessages()
 })
 </script>
@@ -162,17 +259,88 @@ watch(() => props.friend, () => {
       
       <div v-else class="messages-list">
         <div v-for="msg in messages" :key="msg.id" :class="['message', msg.is_from_me ? 'mine' : 'theirs']">
-          <div class="bubble">{{ msg.content }}</div>
+          <div
+            :class="['bubble', {
+              'has-image': msg.image_url,
+              'is-sticker': msg.sticker_id && !msg.content,
+              pending: msg.pending
+            }]"
+          >
+            <ChatMessageMedia :message="msg" :image-max-height="180" :sticker-size="110" @loaded="scrollToBottom" />
+            <span v-if="msg.content" class="bubble-text">{{ msg.content }}</span>
+          </div>
         </div>
       </div>
       
       <div v-if="isTyping" class="typing">Typing...</div>
     </div>
 
-    <div class="popup-footer">
-      <form @submit.prevent="sendMessage">
-        <input v-model="newMessage" @input="onInput" placeholder="Type a message..." class="chat-input">
-        <button type="submit" class="btn-send"><i class="fas fa-paper-plane"></i></button>
+    <div class="popup-footer" @dragover.prevent @drop.prevent="onDrop">
+      <div v-if="previewUrl && !isSendingMedia" class="image-draft">
+        <img :src="previewUrl" alt="Aperçu" class="image-draft-thumb">
+        <button type="button" class="image-draft-remove" aria-label="Retirer l'image" @click="clearImage">
+          <i class="fas fa-times"></i>
+        </button>
+      </div>
+      <p v-if="imageError" class="image-error">{{ imageError }}</p>
+      <div v-if="isRecording" class="recording-bar">
+        <span class="recording-dot"></span>
+        <span class="recording-time">{{ formatDuration(elapsedMs) }} / 2:00</span>
+        <button type="button" class="btn-recording-cancel" title="Annuler" @click="cancelRecording">
+          <i class="fas fa-trash"></i>
+        </button>
+        <button type="button" class="btn-send" title="Envoyer le message vocal" @click="toggleRecording">
+          <i class="fas fa-paper-plane"></i>
+        </button>
+      </div>
+      <form v-else @submit.prevent="sendMessage" class="composer">
+        <ChatStickerPicker v-if="showStickers" @select="sendSticker" @close="showStickers = false" />
+        <input
+          ref="fileInput"
+          type="file"
+          :accept="CHAT_IMAGE_ACCEPT"
+          class="file-input"
+          @change="onFileInputChange"
+        >
+        <button
+          type="button"
+          class="btn-attach"
+          title="Envoyer une image"
+          :disabled="isSendingMedia"
+          @click="fileInput?.click()"
+        >
+          <i class="fas fa-image"></i>
+        </button>
+        <button
+          type="button"
+          class="btn-attach"
+          title="Stickers"
+          :disabled="isSendingMedia"
+          @click="showStickers = !showStickers"
+        >
+          <i class="fas fa-face-smile"></i>
+        </button>
+        <input
+          v-model="newMessage"
+          @input="onInput"
+          @paste="onPaste"
+          :placeholder="pendingImage ? 'Ajouter une légende...' : 'Type a message...'"
+          class="chat-input"
+          maxlength="1000"
+        >
+        <button
+          v-if="!newMessage.trim() && !pendingImage"
+          type="button"
+          class="btn-send"
+          title="Message vocal"
+          :disabled="isSendingMedia"
+          @click="toggleRecording"
+        >
+          <i :class="isSendingMedia ? 'fas fa-circle-notch fa-spin' : 'fas fa-microphone'"></i>
+        </button>
+        <button v-else type="submit" class="btn-send" :disabled="isSendingMedia">
+          <i :class="isSendingMedia ? 'fas fa-circle-notch fa-spin' : 'fas fa-paper-plane'"></i>
+        </button>
       </form>
     </div>
   </div>
@@ -266,6 +434,80 @@ watch(() => props.friend, () => {
   color: white;
   border-bottom-left-radius: 2px;
 }
+
+.bubble.has-image {
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.bubble.has-image .bubble-text { padding: 2px 8px 4px; }
+.bubble.pending { opacity: 0.6; }
+.message .bubble.is-sticker { background: transparent; padding: 0; }
+
+.composer { position: relative; }
+
+.recording-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 4px;
+}
+.recording-dot {
+  width: 10px; height: 10px;
+  border-radius: 50%;
+  background: #ff3b5c;
+  animation: recording-pulse 1s ease-in-out infinite;
+}
+.recording-time { flex: 1; font-size: 0.85rem; color: #ddd; font-variant-numeric: tabular-nums; }
+.btn-recording-cancel {
+  background: none; border: none; color: #aaa; cursor: pointer;
+  width: 32px; height: 32px;
+}
+.btn-recording-cancel:hover { color: #ff5c7a; }
+@keyframes recording-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
+}
+
+.file-input { display: none; }
+
+.btn-attach {
+  background: none;
+  border: none;
+  color: #aaa;
+  width: 32px; height: 32px;
+  display: flex; align-items: center; justify-content: center;
+  cursor: pointer;
+  transition: color 0.2s;
+}
+.btn-attach:hover:not(:disabled) { color: #7afcff; }
+.btn-attach:disabled, .btn-send:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.image-draft {
+  position: relative;
+  display: inline-block;
+  margin-bottom: 8px;
+}
+.image-draft-thumb {
+  display: block;
+  max-height: 80px;
+  max-width: 140px;
+  border-radius: 8px;
+  object-fit: cover;
+}
+.image-draft-remove {
+  position: absolute;
+  top: -6px; right: -6px;
+  width: 20px; height: 20px;
+  border: none;
+  border-radius: 50%;
+  background: #ff5c7a;
+  color: #fff;
+  font-size: 0.65rem;
+  cursor: pointer;
+}
+.image-error { margin: 0 0 6px; font-size: 0.75rem; color: #ff5c7a; }
 
 .typing { font-size: 0.7rem; color: #888; font-style: italic; margin-left: 10px; }
 .loading, .empty { text-align: center; color: #666; margin-top: 20px; font-size: 0.8rem; }

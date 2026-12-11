@@ -47,10 +47,12 @@
 	</dict>
 	<key>NSCameraUsageDescription</key>
 	<string>Autoriser VEXT Mobile à utiliser votre caméra pour scanner les QR codes de connexion.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>VEXT Mobile accède à vos photos pour que vous puissiez envoyer des images dans vos messages.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Allow $(PRODUCT_NAME) to access your Face ID biometric data.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Allow $(PRODUCT_NAME) to access your microphone</string>
+	<string>VEXT Mobile utilise le micro pour enregistrer vos messages vocaux.</string>
 	<key>RCTMetroPort</key>
 	<string>$(RCT_METRO_PORT)</string>
 	<key>RCTNewArchEnabled</key>

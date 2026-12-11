@@ -104,6 +104,40 @@ class VextApiClient {
     return data as T;
   }
 
+  /**
+   * Sends a multipart request through XMLHttpRequest.
+   * Expo replaces the global fetch with expo/fetch, which rejects React Native file
+   * parts ({ uri, name, type }); XMLHttpRequest still uses the native networking layer.
+   */
+  private uploadMultipart<T>(path: string, form: FormData, timeoutMs = 60000): Promise<T> {
+    const url = `${this.baseUrl}/api${path}`;
+    return new Promise<T>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', url);
+      xhr.timeout = timeoutMs;
+      if (this.token) xhr.setRequestHeader('Authorization', `Bearer ${this.token}`);
+
+      xhr.onload = () => {
+        let data: any = {};
+        try {
+          data = xhr.responseText ? JSON.parse(xhr.responseText) : {};
+        } catch {
+          data = {};
+        }
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve(data as T);
+          return;
+        }
+        if (xhr.status === 401) this.onUnauthorized?.();
+        reject(new ApiError(xhr.status, data?.message || `Erreur réseau (${xhr.status})`));
+      };
+      xhr.onerror = () => reject(new ApiError(0, 'Erreur réseau'));
+      xhr.ontimeout = () => reject(new ApiError(0, "Délai d'envoi dépassé"));
+
+      xhr.send(form);
+    });
+  }
+
   // Auth
   async login(identifier: string, password: string): Promise<{ token: string; user: VextUser }> {
     const data = await this.request<{ success: boolean; token: string; user: VextUser }>('/auth/login', {
@@ -276,6 +310,41 @@ class VextApiClient {
     return await this.request('/chat/send', {
       method: 'POST',
       body: { toUserId, content }
+    });
+  }
+
+  /** Uploads a local image (file URI from the picker) as a direct message. */
+  async sendImageMessage(
+    toUserId: string,
+    image: { uri: string; mimeType: string; fileName: string },
+    caption = ''
+  ): Promise<ChatMessage> {
+    const form = new FormData();
+    form.append('toUserId', toUserId);
+    // React Native's networking layer streams the file from its URI when the request is sent.
+    form.append('image', { uri: image.uri, type: image.mimeType, name: image.fileName } as unknown as Blob);
+    if (caption.trim()) form.append('caption', caption.trim());
+    return await this.uploadMultipart<ChatMessage>('/chat/send-image', form);
+  }
+
+  /** Uploads a recorded voice note (file URI from the recorder) as a direct message. */
+  async sendVoiceMessage(
+    toUserId: string,
+    audio: { uri: string; mimeType: string; fileName: string },
+    durationMs: number
+  ): Promise<ChatMessage> {
+    const form = new FormData();
+    form.append('toUserId', toUserId);
+    form.append('durationMs', String(durationMs));
+    form.append('audio', { uri: audio.uri, type: audio.mimeType, name: audio.fileName } as unknown as Blob);
+    return await this.uploadMultipart<ChatMessage>('/chat/send-voice', form);
+  }
+
+  /** Sends a sticker from the built-in pack as a direct message. */
+  async sendStickerMessage(toUserId: string, stickerId: string): Promise<ChatMessage> {
+    return await this.request<ChatMessage>('/chat/send-sticker', {
+      method: 'POST',
+      body: { toUserId, stickerId }
     });
   }
 

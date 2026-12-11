@@ -3,6 +3,18 @@ import { ref, computed, watch, onMounted, nextTick, onUnmounted } from 'vue'
 import { useRoute, RouterLink } from 'vue-router'
 import axios from 'axios'
 import { socketService } from '../services/socket'
+import ChatMessageMedia from '../components/ChatMessageMedia.vue'
+import ChatStickerPicker from '../components/ChatStickerPicker.vue'
+import { useChatImageDraft } from '../composables/useChatImageDraft'
+import { formatDuration, useVoiceRecorder } from '../composables/useVoiceRecorder'
+import {
+  CHAT_IMAGE_ACCEPT,
+  type ChatMediaMessage,
+  chatMediaErrorMessage,
+  sendChatImage,
+  sendChatSticker,
+  sendChatVoice
+} from '../services/chatMedia'
 
 const route = useRoute()
 const friendId = computed(() => route.params.friendId as string)
@@ -15,6 +27,20 @@ const loading = ref(true)
 const isTyping = ref(false)
 const typingTimeout = ref<any>(null)
 const emitTypingTimeout = ref<any>(null)
+const fileInput = ref<HTMLInputElement>()
+const isSendingMedia = ref(false)
+const showStickers = ref(false)
+const { isRecording, elapsedMs, recorderError, start: startRecording, stop: stopRecording, cancel: cancelRecording } =
+  useVoiceRecorder()
+const {
+  pendingImage,
+  previewUrl,
+  imageError,
+  clearImage,
+  onFileInputChange,
+  onPaste,
+  onDrop
+} = useChatImageDraft()
 
 // Handle incoming messages from WebSocket
 const handleNewMessage = (event: CustomEvent) => {
@@ -63,6 +89,10 @@ const loadConversation = async () => {
   isTyping.value = false
   messages.value = []
   user.value = null
+  clearImage()
+  cancelRecording()
+  showStickers.value = false
+  imageError.value = ''
   if (typingTimeout.value) {
     clearTimeout(typingTimeout.value)
     typingTimeout.value = null
@@ -114,7 +144,8 @@ const loadFriend = async () => {
 const loadMessages = async () => {
   try {
     const response = await axios.get(`/chat/conversation/${friendId.value}`)
-    messages.value = response.data.messages || []
+    // The API returns the conversation as an array; `messages` is kept for older backends.
+    messages.value = Array.isArray(response.data) ? response.data : (response.data?.messages || [])
   } catch (error) {
     console.error('Failed to load messages:', error)
   } finally {
@@ -122,10 +153,81 @@ const loadMessages = async () => {
   }
 }
 
-const sendMessage = async () => {
-  if (!newMessage.value.trim() || !friendId.value) return
+/**
+ * Shows a media message immediately, then replaces it with the saved one,
+ * or removes it and shows the error if sending fails.
+ */
+const sendMediaMessage = async (optimistic: Record<string, unknown>, send: () => Promise<ChatMediaMessage>) => {
+  const tempId = 'temp-' + Date.now()
+  messages.value.push({ id: tempId, is_from_me: true, pending: true, created_at: new Date().toISOString(), ...optimistic })
+  await nextTick()
+  scrollToBottom()
 
+  isSendingMedia.value = true
+  imageError.value = ''
+  try {
+    const saved = await send()
+    const index = messages.value.findIndex((m) => m.id === tempId)
+    if (index !== -1) messages.value[index] = saved
+  } catch (error) {
+    messages.value = messages.value.filter((m) => m.id !== tempId)
+    imageError.value = chatMediaErrorMessage(error)
+  } finally {
+    isSendingMedia.value = false
+  }
+}
+
+const sendImageMessage = async (toUserId: string, file: File, caption: string) => {
+  try {
+    await sendMediaMessage({ content: caption, image_url: previewUrl.value }, () =>
+      sendChatImage(toUserId, file, caption)
+    )
+  } finally {
+    clearImage()
+  }
+}
+
+const sendSticker = async (stickerId: string) => {
+  showStickers.value = false
+  if (!friendId.value || isSendingMedia.value) return
+  const toUserId = friendId.value
+  await sendMediaMessage({ content: '', sticker_id: stickerId }, () => sendChatSticker(toUserId, stickerId))
+}
+
+const toggleRecording = async () => {
+  if (!friendId.value || isSendingMedia.value) return
+  if (!isRecording.value) {
+    imageError.value = ''
+    if (!(await startRecording())) imageError.value = recorderError.value
+    return
+  }
+  const toUserId = friendId.value
+  const recording = await stopRecording()
+  if (!recording) {
+    imageError.value = recorderError.value
+    return
+  }
+  const localUrl = URL.createObjectURL(recording.blob)
+  try {
+    await sendMediaMessage({ content: '', audio_url: localUrl, audio_duration_ms: recording.durationMs }, () =>
+      sendChatVoice(toUserId, recording.blob, recording.durationMs)
+    )
+  } finally {
+    URL.revokeObjectURL(localUrl)
+  }
+}
+
+const sendMessage = async () => {
+  if (!friendId.value || isSendingMedia.value || isRecording.value) return
   const messageContent = newMessage.value.trim()
+
+  if (pendingImage.value) {
+    newMessage.value = ''
+    await sendImageMessage(friendId.value, pendingImage.value, messageContent)
+    return
+  }
+
+  if (!messageContent) return
   newMessage.value = ''
 
   // Add optimistic message
@@ -135,22 +237,13 @@ const sendMessage = async () => {
     is_from_me: true,
     created_at: new Date().toISOString()
   })
-  
+
   await nextTick()
   scrollToBottom()
 
-  // Send via WebSocket for real-time delivery
+  // The WebSocket server persists the message and delivers it in real time.
+  // Posting it to /chat/send as well would save and deliver it twice.
   socketService.sendChatMessage(friendId.value, messageContent)
-
-  // Also save to database via HTTP
-  try {
-    await axios.post(`/chat/send`, {
-      toUserId: friendId.value,
-      content: messageContent
-    })
-  } catch (error) {
-    console.error('Failed to save message to DB:', error)
-  }
 }
 
 const scrollToBottom = () => {
@@ -206,8 +299,15 @@ const formatTime = (date: string) => {
           :key="message.id"
           :class="['message', message.is_from_me ? 'message-mine' : 'message-theirs']"
         >
-          <div class="message-content">
-            <p>{{ message.content }}</p>
+          <div
+            :class="['message-content', {
+              'has-image': message.image_url,
+              'is-sticker': message.sticker_id && !message.content,
+              pending: message.pending
+            }]"
+          >
+            <ChatMessageMedia :message="message" @loaded="scrollToBottom" />
+            <p v-if="message.content">{{ message.content }}</p>
             <span class="message-time">{{ formatTime(message.created_at) }}</span>
           </div>
         </div>
@@ -220,18 +320,72 @@ const formatTime = (date: string) => {
     </div>
 
     <!-- Message Input -->
-    <div class="message-input-container">
-      <form @submit.prevent="sendMessage" class="message-form">
+    <div class="message-input-container" @dragover.prevent @drop.prevent="onDrop">
+      <div v-if="previewUrl && !isSendingMedia" class="image-draft">
+        <img :src="previewUrl" alt="Aperçu" class="image-draft-thumb">
+        <button type="button" class="image-draft-remove" aria-label="Retirer l'image" @click="clearImage">
+          ✕
+        </button>
+      </div>
+      <p v-if="imageError" class="image-error">{{ imageError }}</p>
+      <div v-if="isRecording" class="recording-bar">
+        <span class="recording-dot"></span>
+        <span class="recording-time">Enregistrement… {{ formatDuration(elapsedMs) }} / 2:00</span>
+        <button type="button" class="attach-button" title="Annuler" @click="cancelRecording">🗑️</button>
+        <button type="button" class="send-button" @click="toggleRecording">Envoyer</button>
+      </div>
+      <form v-else @submit.prevent="sendMessage" class="message-form">
+        <ChatStickerPicker v-if="showStickers" @select="sendSticker" @close="showStickers = false" />
+        <input
+          ref="fileInput"
+          type="file"
+          :accept="CHAT_IMAGE_ACCEPT"
+          class="file-input"
+          @change="onFileInputChange"
+        >
+        <button
+          type="button"
+          class="attach-button"
+          title="Envoyer une image"
+          :disabled="isSendingMedia"
+          @click="fileInput?.click()"
+        >
+          🖼️
+        </button>
+        <button
+          type="button"
+          class="attach-button"
+          title="Stickers"
+          :disabled="isSendingMedia"
+          @click="showStickers = !showStickers"
+        >
+          😄
+        </button>
         <input 
           v-model="newMessage"
           @input="onInput"
+          @paste="onPaste"
           type="text" 
-          placeholder="Écrivez votre message..."
+          :placeholder="pendingImage ? 'Ajouter une légende...' : 'Écrivez votre message...'"
           class="message-input"
-          maxlength="500"
+          maxlength="1000"
         >
-        <button type="submit" class="send-button" :disabled="!newMessage.trim()">
-          Envoyer
+        <button
+          v-if="!newMessage.trim() && !pendingImage"
+          type="button"
+          class="attach-button"
+          title="Message vocal"
+          :disabled="isSendingMedia"
+          @click="toggleRecording"
+        >
+          🎤
+        </button>
+        <button
+          type="submit"
+          class="send-button"
+          :disabled="isSendingMedia || (!newMessage.trim() && !pendingImage)"
+        >
+          {{ isSendingMedia ? 'Envoi...' : 'Envoyer' }}
         </button>
       </form>
     </div>
@@ -355,6 +509,114 @@ const formatTime = (date: string) => {
 .message-content p {
   margin: 0 0 4px 0;
   word-wrap: break-word;
+}
+
+.message-content.has-image {
+  padding: 6px;
+}
+
+.message-content.has-image p {
+  margin: 6px 8px 4px;
+}
+
+.message-content.has-image .message-time {
+  padding: 0 8px;
+}
+
+.message-content.pending {
+  opacity: 0.6;
+}
+
+.message .message-content.is-sticker {
+  background: transparent;
+  padding: 0;
+}
+
+.message-form {
+  position: relative;
+}
+
+.recording-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.recording-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #ff3b5c;
+  animation: recording-pulse 1s ease-in-out infinite;
+}
+
+.recording-time {
+  flex: 1;
+  font-size: 14px;
+  color: #ddd;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes recording-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
+}
+
+.file-input {
+  display: none;
+}
+
+.attach-button {
+  padding: 0 14px;
+  background: #1a1a1a;
+  border: 1px solid #444;
+  border-radius: 8px;
+  font-size: 18px;
+  cursor: pointer;
+  transition: border-color 0.2s;
+}
+
+.attach-button:hover:not(:disabled) {
+  border-color: #4a9eff;
+}
+
+.attach-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.image-draft {
+  position: relative;
+  display: inline-block;
+  margin-bottom: 12px;
+}
+
+.image-draft-thumb {
+  display: block;
+  max-height: 120px;
+  max-width: 200px;
+  border-radius: 8px;
+  object-fit: cover;
+}
+
+.image-draft-remove {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 50%;
+  background: #ff4d6a;
+  color: #fff;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.image-error {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: #ff4d6a;
 }
 
 .message-time {
