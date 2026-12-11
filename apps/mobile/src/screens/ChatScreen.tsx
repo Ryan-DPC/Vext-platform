@@ -404,7 +404,6 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
   // Recording stops and sends on its own at the maximum duration.
   useEffect(() => {
     if (isRecordingVoice && recorderState.durationMillis >= MAX_VOICE_DURATION_MS) void sendVoice();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isRecordingVoice, recorderState.durationMillis]);
 
   // Voice notes stay audible when the phone is on silent, like other messaging apps.
