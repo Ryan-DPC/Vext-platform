@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, reactive, watch, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute } from 'vue-router'
 import { useUserStore } from '../stores/userStore'
 import { useGameStore } from '../stores/gameStore'
 import { useThemeStore } from '../stores/themeStore' // Import Theme Store
@@ -24,8 +25,18 @@ const updaterStore = useUpdaterStore()
 const { t, locale } = useI18n()
 
 
-const activeTab = ref('Account')
 const tabs = ['Account', 'Profile', 'Application', 'Storage', 'Integrations', 'Security', 'Notifications', 'Appearance', 'Updates']
+const route = useRoute()
+/** Tab requested by a deep link such as /settings?tab=Integrations, if it exists. */
+const requestedTab = (): string | null => {
+  const tab = route.query.tab
+  return typeof tab === 'string' && tabs.includes(tab) ? tab : null
+}
+const activeTab = ref(requestedTab() ?? 'Account')
+watch(() => route.query.tab, () => {
+  const tab = requestedTab()
+  if (tab) activeTab.value = tab
+})
 const tabIcons: Record<string, string> = {
   Account: 'fas fa-user-cog',
   Profile: 'fas fa-id-card',

@@ -15,6 +15,15 @@ vi.mock('../tauri-adapter', () => ({
   }
 }))
 
+vi.mock('./gameStore', () => ({
+  useGameStore: () => ({ myGames: [], fetchMyGames: vi.fn().mockResolvedValue(undefined), scanSteamGames: vi.fn() })
+}))
+
+vi.mock('../utils/vextGameUpdates', () => ({
+  vextUpdates: {},
+  checkVextUpdate: vi.fn().mockResolvedValue(undefined)
+}))
+
 describe('downloadStore', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
@@ -115,5 +124,26 @@ describe('downloadStore', () => {
 
     store.clearHistory()
     expect(store.history).toHaveLength(0)
+  })
+
+  it('hides the widget once the download is finished instead of showing 0 %', async () => {
+    const store = useDownloadStore()
+    store.enqueue({ id: 'breachline', name: 'Breachline: Overclock', platform: 'vext' })
+    expect(store.hasActivity).toBe(true)
+
+    await vi.waitFor(() => expect(store.active).toBeNull(), { timeout: 3000 })
+    expect(store.history[0]).toMatchObject({ id: 'breachline', status: 'completed' })
+    expect(store.hasActivity).toBe(false)
+  })
+
+  it('reports the real progress of the running download, clamped to 0..100', () => {
+    const store = useDownloadStore()
+    expect(store.activeProgress).toBe(0)
+    store.active = {
+      id: 'g', name: 'G', platform: 'vext', progress: 42.6, speed: '', downloaded: '', total: '', eta: '', type: 'download', statusText: ''
+    }
+    expect(store.activeProgress).toBe(43)
+    store.active.progress = 140
+    expect(store.activeProgress).toBe(100)
   })
 })

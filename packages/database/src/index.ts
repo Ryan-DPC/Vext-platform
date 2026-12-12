@@ -7,3 +7,4 @@ export * from './models/QrLoginSession';
 export * from './models/EmailVerificationLink';
 
 export * from './push';
+export * from './models/Notification';
