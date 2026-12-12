@@ -36,7 +36,7 @@ vi.mock('../services/socket', () => ({
     }
 }))
 
-describe('Login.vue (QR & 3-3 Quick Auth)', () => {
+describe('Login.vue (QR Quick Auth)', () => {
     let wrapper: VueWrapper<any> | null = null
 
     beforeEach(() => {
@@ -64,14 +64,12 @@ describe('Login.vue (QR & 3-3 Quick Auth)', () => {
         return wrapper
     }
 
-    it('creates a QR session on mount and renders QR SVG image + the code to type on the phone', async () => {
+    it('creates a QR session on mount and shows only the QR code, with no code yet', async () => {
         vi.mocked(axios.post).mockResolvedValueOnce({
             data: {
                 success: true,
                 challengeId: 'chal-123',
                 pollSecret: 'secret-123',
-                pairingCode: '482915',
-                formattedCode: '482 - 915',
                 qrPayload: 'vext://qr-login?c=chal-123',
                 expiresIn: 180
             }
@@ -89,7 +87,32 @@ describe('Login.vue (QR & 3-3 Quick Auth)', () => {
         const img = w.find('img.qr-image')
         expect(img.exists()).toBe(true)
         expect(img.attributes('src')).toContain('data:image/svg+xml')
-        expect(w.find('[data-testid="desktop-pairing-code"]').text()).toBe('482 - 915')
+        expect(w.find('[data-testid="desktop-verification-code"]').exists()).toBe(false)
+    })
+
+    it('replaces the QR code with the number to type on the phone once it is scanned', async () => {
+        vi.mocked(axios.post)
+            .mockResolvedValueOnce({
+                data: {
+                    success: true,
+                    challengeId: 'chal-5',
+                    pollSecret: 'sec-5',
+                    qrPayload: 'vext://qr-login?c=chal-5',
+                    expiresIn: 180
+                }
+            })
+            .mockResolvedValueOnce({
+                data: { success: true, status: 'scanned', verificationCode: '482915', formattedCode: '482 - 915' }
+            })
+
+        const w = mountLogin()
+        await flushPromises()
+        await vi.advanceTimersByTimeAsync(2000)
+        await flushPromises()
+
+        expect(w.find('img.qr-image').exists()).toBe(false)
+        expect(w.find('[data-testid="desktop-verification-code"]').text()).toBe('482 - 915')
+        expect(w.text()).toContain('passkey')
     })
 
     it('polls QR status and logs in + redirects to /home when approved', async () => {
@@ -102,8 +125,6 @@ describe('Login.vue (QR & 3-3 Quick Auth)', () => {
                     success: true,
                     challengeId: 'chal-1',
                     pollSecret: 'sec-1',
-                    pairingCode: '111222',
-                    formattedCode: '111 - 222',
                     qrPayload: 'vext://qr-login?c=chal-1',
                     expiresIn: 180
                 }
@@ -140,8 +161,6 @@ describe('Login.vue (QR & 3-3 Quick Auth)', () => {
                 success: true,
                 challengeId: 'chal-2',
                 pollSecret: 'sec-2',
-                pairingCode: '333444',
-                formattedCode: '333 - 444',
                 qrPayload: 'vext://qr-login?c=chal-2',
                 expiresIn: 180
             }
@@ -152,7 +171,7 @@ describe('Login.vue (QR & 3-3 Quick Auth)', () => {
 
         expect(w.findAll('.quick-tab-btn')).toHaveLength(0)
         expect(w.find('.three-three-inputs').exists()).toBe(false)
-        expect(w.find('[data-testid="desktop-pairing-code"]').text()).toBe('333 - 444')
+        expect(w.find('[data-testid="desktop-verification-code"]').exists()).toBe(false)
     })
 
     it('sends an unverified account to the wait-for-link screen without secrets in the URL', async () => {
@@ -174,8 +193,6 @@ describe('Login.vue (QR & 3-3 Quick Auth)', () => {
                 success: true,
                 challengeId: 'chal-4',
                 pollSecret: 'sec-4',
-                pairingCode: '777888',
-                formattedCode: '777 - 888',
                 qrPayload: 'vext://qr-login?c=chal-4',
                 expiresIn: 180
             }
@@ -203,8 +220,6 @@ describe('Login.vue (QR & 3-3 Quick Auth)', () => {
                 success: true,
                 challengeId: 'chal-3',
                 pollSecret: 'sec-3',
-                pairingCode: '555666',
-                formattedCode: '555 - 666',
                 qrPayload: 'vext://qr-login?c=chal-3',
                 expiresIn: 180
             }

@@ -50,7 +50,8 @@ function makeHarness(initialNow = 1_700_000_000_000) {
     const service = new QrAuthService(store, () => new Date(currentNow));
     const app = createQrAuthRoutes({
         service,
-        findUserById: async (userId: string) => fakeUsers[userId] ?? null
+        findUserById: async (userId: string) => fakeUsers[userId] ?? null,
+        verifyPassword: async (plain: string, hash: string) => plain === 'correct-password' && hash.length > 0
     });
     return {
         app,
@@ -85,216 +86,273 @@ async function callApi(
     return { status: res.status, data };
 }
 
-describe('QR & pairing-code Auth API', () => {
-    test('happy path: QR scan -> inspect -> approve -> single-use poll returns JWT without password', async () => {
-        const { app } = makeHarness();
-        const mobileToken = signTestToken({ id: USER_1_ID, username: 'Ryan#0001' });
+const user1Token = () => signTestToken({ id: USER_1_ID, username: 'Ryan#0001' });
+const user2Token = () => signTestToken({ id: USER_2_ID, username: 'Mateo#0002' });
 
-        // 1. Desktop creates session
-        const created = await callApi(app, 'POST', '/session', {
-            body: { deviceName: 'VEXT Launcher', platform: 'Windows' }
-        });
+async function pollOnce(app: any, created: any) {
+    return callApi(app, 'POST', '/poll', {
+        body: { challengeId: created.data.challengeId, pollSecret: created.data.pollSecret }
+    });
+}
+
+/** Desktop creates a session, the phone scans it, the desktop polls and reads the code. */
+async function createAndScan(app: any, token = user1Token()) {
+    const created = await callApi(app, 'POST', '/session', {
+        body: { deviceName: 'VEXT Launcher', platform: 'Windows' }
+    });
+    const inspected = await callApi(app, 'POST', '/inspect', {
+        token,
+        body: { challengeId: created.data.challengeId }
+    });
+    const polled = await pollOnce(app, created);
+    return { created, inspected, code: polled.data.verificationCode as string };
+}
+
+describe('QR Auth API', () => {
+    test('desktop only gets a QR code at first: no code before the scan', async () => {
+        const { app } = makeHarness();
+        const created = await callApi(app, 'POST', '/session');
         expect(created.status).toBe(200);
-        expect(created.data.success).toBe(true);
         expect(created.data.challengeId).toBeString();
         expect(created.data.pollSecret).toBeString();
-        expect(created.data.pairingCode).toMatch(/^\d{6}$/);
-        expect(created.data.formattedCode).toMatch(/^\d{3} - \d{3}$/);
         expect(created.data.qrPayload).toBe(`vext://qr-login?c=${created.data.challengeId}`);
+        expect(created.data.pairingCode).toBeUndefined();
+        expect(created.data.formattedCode).toBeUndefined();
 
-        // 2. Poll before scan -> pending
-        const poll1 = await callApi(app, 'POST', '/poll', {
-            body: { challengeId: created.data.challengeId, pollSecret: created.data.pollSecret }
-        });
-        expect(poll1.status).toBe(200);
-        expect(poll1.data.status).toBe('pending');
+        const polled = await pollOnce(app, created);
+        expect(polled.data.status).toBe('pending');
+        expect(polled.data.verificationCode).toBeUndefined();
+    });
 
-        // 3. Mobile inspects QR
-        const inspected = await callApi(app, 'POST', '/inspect', {
-            token: mobileToken,
-            body: { challengeId: created.data.challengeId }
-        });
+    test('happy path: scan -> desktop shows code -> phone types it -> single-use JWT', async () => {
+        const { app } = makeHarness();
+        const { created, inspected, code } = await createAndScan(app);
+
         expect(inspected.status).toBe(200);
         expect(inspected.data.session.deviceName).toBe('VEXT Launcher');
-        expect(inspected.data.session.platform).toBe('Windows');
+        expect(inspected.data.session.attemptsLeft).toBe(5);
+        // The phone must never learn the code: it has to be read on the desktop.
+        expect(JSON.stringify(inspected.data)).not.toContain(code);
 
-        // 4. Poll after scan -> scanned
-        const poll2 = await callApi(app, 'POST', '/poll', {
-            body: { challengeId: created.data.challengeId, pollSecret: created.data.pollSecret }
-        });
-        expect(poll2.status).toBe(200);
-        expect(poll2.data.status).toBe('scanned');
+        const afterScan = await pollOnce(app, created);
+        expect(afterScan.data.status).toBe('scanned');
+        expect(afterScan.data.verificationCode).toMatch(/^\d{6}$/);
+        expect(afterScan.data.formattedCode).toMatch(/^\d{3} - \d{3}$/);
+        expect(afterScan.data.token).toBeUndefined();
 
-        // 5. Mobile approves
         const approved = await callApi(app, 'POST', '/approve', {
-            token: mobileToken,
-            body: { challengeId: created.data.challengeId }
+            token: user1Token(),
+            body: { challengeId: created.data.challengeId, method: 'code', code: `${code.slice(0, 3)} - ${code.slice(3)}` }
         });
         expect(approved.status).toBe(200);
         expect(approved.data.status).toBe('approved');
 
-        // 6. Poll receives token and sanitized user
-        const poll3 = await callApi(app, 'POST', '/poll', {
-            body: { challengeId: created.data.challengeId, pollSecret: created.data.pollSecret }
-        });
-        expect(poll3.status).toBe(200);
-        expect(poll3.data.status).toBe('approved');
-        expect(poll3.data.token).toBeString();
-        expect(poll3.data.user.username).toBe('Ryan#0001');
-        expect(poll3.data.user.password).toBeUndefined();
+        const granted = await pollOnce(app, created);
+        expect(granted.data.status).toBe('approved');
+        expect(granted.data.token).toBeString();
+        expect(granted.data.user.username).toBe('Ryan#0001');
+        expect(granted.data.user.password).toBeUndefined();
 
-        // 7. Second poll cannot replay consumed session
-        const poll4 = await callApi(app, 'POST', '/poll', {
-            body: { challengeId: created.data.challengeId, pollSecret: created.data.pollSecret }
-        });
-        expect(poll4.status).toBe(200);
-        expect(poll4.data.status).toBe('expired');
-        expect(poll4.data.token).toBeUndefined();
+        const replay = await pollOnce(app, created);
+        expect(replay.data.status).toBe('expired');
+        expect(replay.data.token).toBeUndefined();
     });
 
-    test('pairing via desktop 3 - 3 code (with spaces/dash) allows inspect and approval', async () => {
+    test('scanning alone never grants the session, and approval without proof is refused', async () => {
         const { app } = makeHarness();
-        const mobileToken = signTestToken({ id: USER_1_ID, username: 'Ryan#0001' });
+        const { created } = await createAndScan(app);
 
-        const created = await callApi(app, 'POST', '/session');
-        expect(created.status).toBe(200);
-
-        const inspected = await callApi(app, 'POST', '/inspect', {
-            token: mobileToken,
-            body: { pairingCode: created.data.formattedCode } // e.g. "482 - 915"
+        const noMethod = await callApi(app, 'POST', '/approve', {
+            token: user1Token(),
+            body: { challengeId: created.data.challengeId }
         });
-        expect(inspected.status).toBe(200);
-        expect(inspected.data.session.challengeId).toBe(created.data.challengeId);
+        expect(noMethod.status).toBe(422);
+
+        const noCode = await callApi(app, 'POST', '/approve', {
+            token: user1Token(),
+            body: { challengeId: created.data.challengeId, method: 'code' }
+        });
+        expect(noCode.status).toBe(400);
+
+        const fakePasskey = await callApi(app, 'POST', '/approve', {
+            token: user1Token(),
+            body: { challengeId: created.data.challengeId, method: 'passkey', keyId: 'abc', keySecret: 'def' }
+        });
+        expect(fakePasskey.status).toBe(400);
+
+        const polled = await pollOnce(app, created);
+        expect(polled.data.status).toBe('scanned');
+        expect(polled.data.token).toBeUndefined();
+    });
+
+    test('approval before the QR code is scanned is refused', async () => {
+        const { app } = makeHarness();
+        const created = await callApi(app, 'POST', '/session');
+        const approved = await callApi(app, 'POST', '/approve', {
+            token: user1Token(),
+            body: { challengeId: created.data.challengeId, method: 'code', code: '000000' }
+        });
+        expect(approved.status).toBe(409);
+        expect((await pollOnce(app, created)).data.status).toBe('pending');
+    });
+
+    test('wrong codes count down and the session is cancelled after 5 attempts', async () => {
+        const { app } = makeHarness();
+        const { created, code } = await createAndScan(app);
+        const wrong = code === '000000' ? '000001' : '000000';
+
+        for (let i = 1; i <= 4; i++) {
+            const res = await callApi(app, 'POST', '/approve', {
+                token: user1Token(),
+                body: { challengeId: created.data.challengeId, method: 'code', code: wrong }
+            });
+            expect(res.status).toBe(400);
+            expect(res.data.message).toContain(`${5 - i} essai`);
+        }
+
+        const last = await callApi(app, 'POST', '/approve', {
+            token: user1Token(),
+            body: { challengeId: created.data.challengeId, method: 'code', code: wrong }
+        });
+        expect(last.status).toBe(410);
+
+        // Even the right code is useless now.
+        const tooLate = await callApi(app, 'POST', '/approve', {
+            token: user1Token(),
+            body: { challengeId: created.data.challengeId, method: 'code', code }
+        });
+        expect(tooLate.status).toBe(410);
+        expect((await pollOnce(app, created)).data.status).toBe('rejected');
+    });
+
+    test('passkey: enrollment needs the password, then approves without typing the code', async () => {
+        const { app } = makeHarness();
+
+        const noAuth = await callApi(app, 'POST', '/device-keys', { body: { password: 'correct-password' } });
+        expect(noAuth.status).toBe(401);
+
+        const badPassword = await callApi(app, 'POST', '/device-keys', {
+            token: user1Token(),
+            body: { password: 'nope' }
+        });
+        expect(badPassword.status).toBe(401);
+
+        const enrolled = await callApi(app, 'POST', '/device-keys', {
+            token: user1Token(),
+            body: { password: 'correct-password', label: 'iPhone de Ryan' }
+        });
+        expect(enrolled.status).toBe(200);
+        expect(enrolled.data.keyId).toBeString();
+        expect(enrolled.data.keySecret).toMatch(/^[0-9a-f]{64}$/);
+
+        const { created } = await createAndScan(app);
+
+        // Another user's key never works, even with the right secret.
+        const { created: other } = await createAndScan(app, user2Token());
+        const stolenKey = await callApi(app, 'POST', '/approve', {
+            token: user2Token(),
+            body: { challengeId: other.data.challengeId, method: 'passkey', keyId: enrolled.data.keyId, keySecret: enrolled.data.keySecret }
+        });
+        expect(stolenKey.status).toBe(400);
 
         const approved = await callApi(app, 'POST', '/approve', {
-            token: mobileToken,
-            body: { challengeId: inspected.data.session.challengeId }
+            token: user1Token(),
+            body: { challengeId: created.data.challengeId, method: 'passkey', keyId: enrolled.data.keyId, keySecret: enrolled.data.keySecret }
         });
         expect(approved.status).toBe(200);
+        expect(approved.data.method).toBe('passkey');
+        expect((await pollOnce(app, created)).data.token).toBeString();
 
-        const polled = await callApi(app, 'POST', '/poll', {
-            body: { challengeId: created.data.challengeId, pollSecret: created.data.pollSecret }
+        const revoked = await callApi(app, 'DELETE', `/device-keys/${enrolled.data.keyId}`, { token: user1Token() });
+        expect(revoked.status).toBe(200);
+
+        const { created: next } = await createAndScan(app);
+        const afterRevoke = await callApi(app, 'POST', '/approve', {
+            token: user1Token(),
+            body: { challengeId: next.data.challengeId, method: 'passkey', keyId: enrolled.data.keyId, keySecret: enrolled.data.keySecret }
         });
-        expect(polled.status).toBe(200);
-        expect(polled.data.status).toBe('approved');
-        expect(polled.data.token).toBeString();
+        expect(afterRevoke.status).toBe(400);
     });
 
     test('rejection flow transitions session to rejected and blocks approval', async () => {
         const { app } = makeHarness();
-        const mobileToken = signTestToken({ id: USER_1_ID, username: 'Ryan#0001' });
-
-        const created = await callApi(app, 'POST', '/session');
-        await callApi(app, 'POST', '/inspect', {
-            token: mobileToken,
-            body: { challengeId: created.data.challengeId }
-        });
+        const { created, code } = await createAndScan(app);
 
         const rejected = await callApi(app, 'POST', '/reject', {
-            token: mobileToken,
+            token: user1Token(),
             body: { challengeId: created.data.challengeId }
         });
         expect(rejected.status).toBe(200);
         expect(rejected.data.status).toBe('rejected');
-
-        const polled = await callApi(app, 'POST', '/poll', {
-            body: { challengeId: created.data.challengeId, pollSecret: created.data.pollSecret }
-        });
-        expect(polled.status).toBe(200);
-        expect(polled.data.status).toBe('rejected');
+        expect((await pollOnce(app, created)).data.status).toBe('rejected');
 
         const lateApprove = await callApi(app, 'POST', '/approve', {
-            token: mobileToken,
-            body: { challengeId: created.data.challengeId }
+            token: user1Token(),
+            body: { challengeId: created.data.challengeId, method: 'code', code }
         });
         expect(lateApprove.status).toBe(410);
     });
 
     test('security: enforces auth, pollSecret check, and prevents cross-user hijacking', async () => {
         const { app } = makeHarness();
-        const user1Token = signTestToken({ id: USER_1_ID, username: 'Ryan#0001' });
-        const user2Token = signTestToken({ id: USER_2_ID, username: 'Mateo#0002' });
 
-        // Unauthenticated requests must fail with 401
         expect((await callApi(app, 'POST', '/inspect', { body: { challengeId: 'abc' } })).status).toBe(401);
-        expect((await callApi(app, 'POST', '/approve', { body: { challengeId: 'abc' } })).status).toBe(401);
+        expect((await callApi(app, 'POST', '/approve', { body: { challengeId: 'abc', method: 'code', code: '1' } })).status).toBe(401);
         expect((await callApi(app, 'POST', '/reject', { body: { challengeId: 'abc' } })).status).toBe(401);
 
-        const created = await callApi(app, 'POST', '/session');
+        const { created, code } = await createAndScan(app);
 
-        // Wrong pollSecret -> 401
         const badPoll = await callApi(app, 'POST', '/poll', {
             body: { challengeId: created.data.challengeId, pollSecret: 'wrong-secret' }
         });
         expect(badPoll.status).toBe(401);
 
-        // User 1 scans -> User 2 cannot inspect or approve
-        await callApi(app, 'POST', '/inspect', {
-            token: user1Token,
-            body: { challengeId: created.data.challengeId }
-        });
-
         const hijackInspect = await callApi(app, 'POST', '/inspect', {
-            token: user2Token,
+            token: user2Token(),
             body: { challengeId: created.data.challengeId }
         });
         expect(hijackInspect.status).toBe(409);
 
+        // Even with the code read off the desktop, another account cannot take the session.
         const hijackApprove = await callApi(app, 'POST', '/approve', {
-            token: user2Token,
-            body: { challengeId: created.data.challengeId }
+            token: user2Token(),
+            body: { challengeId: created.data.challengeId, method: 'code', code }
         });
         expect(hijackApprove.status).toBe(409);
+
+        const hijackReject = await callApi(app, 'POST', '/reject', {
+            token: user2Token(),
+            body: { challengeId: created.data.challengeId }
+        });
+        expect(hijackReject.status).toBe(409);
     });
 
-    test('expiration: QR session expires after 180 seconds', async () => {
+    test('expiration: the code stops working when the 3 minute session expires', async () => {
         const harness = makeHarness();
-        const mobileToken = signTestToken({ id: USER_1_ID, username: 'Ryan#0001' });
-        const created = await callApi(harness.app, 'POST', '/session');
+        const { created, code } = await createAndScan(harness.app);
 
         harness.advanceMs(181_000);
 
-        const inspected = await callApi(harness.app, 'POST', '/inspect', {
-            token: mobileToken,
-            body: { challengeId: created.data.challengeId }
-        });
-        expect(inspected.status).toBe(410);
-
         const approved = await callApi(harness.app, 'POST', '/approve', {
-            token: mobileToken,
-            body: { challengeId: created.data.challengeId }
+            token: user1Token(),
+            body: { challengeId: created.data.challengeId, method: 'code', code }
         });
         expect(approved.status).toBe(410);
-
-        const polled = await callApi(harness.app, 'POST', '/poll', {
-            body: { challengeId: created.data.challengeId, pollSecret: created.data.pollSecret }
-        });
-        expect(polled.status).toBe(200);
-        expect(polled.data.status).toBe('expired');
+        expect((await pollOnce(harness.app, created)).data.status).toBe('expired');
     });
 
-    test('unknown typed code is rejected without locking any session', async () => {
+    test('typing a code without scanning the QR code is no longer possible', async () => {
         const { app } = makeHarness();
-        const mobileToken = signTestToken({ id: USER_1_ID, username: 'Ryan#0001' });
-        const created = await callApi(app, 'POST', '/session');
-        const wrong = created.data.pairingCode === '000000' ? '000001' : '000000';
-
-        const inspected = await callApi(app, 'POST', '/inspect', {
-            token: mobileToken,
-            body: { pairingCode: wrong }
+        const res = await callApi(app, 'POST', '/inspect', {
+            token: user1Token(),
+            body: { pairingCode: '123456' }
         });
-        expect(inspected.status).toBe(404);
-
-        const polled = await callApi(app, 'POST', '/poll', {
-            body: { challengeId: created.data.challengeId, pollSecret: created.data.pollSecret }
-        });
-        expect(polled.data.status).toBe('pending');
+        expect(res.status).toBe(422);
     });
 
     test('the old phone -> desktop quick code routes are gone', async () => {
         const { app } = makeHarness();
-        const mobileToken = signTestToken({ id: USER_1_ID, username: 'Ryan#0001' });
-        expect((await callApi(app, 'POST', '/quick-code', { token: mobileToken })).status).toBe(404);
+        expect((await callApi(app, 'POST', '/quick-code', { token: user1Token() })).status).toBe(404);
         expect((await callApi(app, 'POST', '/quick-code/redeem', { body: { code: '123456' } })).status).toBe(404);
     });
 });
