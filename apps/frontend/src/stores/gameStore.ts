@@ -4,6 +4,48 @@ import tauriAPI from '../tauri-adapter'
 import { coverPlaceholder, resolveCovers, type CoverRequest, type CoverResult } from '../utils/gameCover'
 
 type CoverMap = Record<string, CoverResult>
+type PendingCoverMap = Record<string, true>
+
+const COVER_CACHE_STORAGE_KEY = 'vext:cover-cache:v1'
+/** Resolved covers are reused across app launches for this long. */
+export const COVER_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000
+
+interface StoredCoverCache {
+    savedAt: number
+    covers: CoverMap
+}
+
+/** Reads the covers resolved during previous sessions, so the right artwork shows on first paint. */
+export function loadCoverCache(now: number = Date.now()): CoverMap {
+    try {
+        const raw = localStorage.getItem(COVER_CACHE_STORAGE_KEY)
+        if (!raw) return {}
+        const parsed = JSON.parse(raw) as StoredCoverCache
+        if (!parsed || typeof parsed.savedAt !== 'number' || !parsed.covers || now - parsed.savedAt > COVER_CACHE_TTL_MS) {
+            localStorage.removeItem(COVER_CACHE_STORAGE_KEY)
+            return {}
+        }
+        return parsed.covers
+    } catch {
+        return {}
+    }
+}
+
+/** Saves resolved covers, keeping the original save time so entries still expire after the TTL. */
+export function saveCoverCache(covers: CoverMap, now: number = Date.now()) {
+    try {
+        let savedAt = now
+        const raw = localStorage.getItem(COVER_CACHE_STORAGE_KEY)
+        if (raw) {
+            const previous = JSON.parse(raw) as Partial<StoredCoverCache>
+            if (typeof previous?.savedAt === 'number' && now - previous.savedAt <= COVER_CACHE_TTL_MS) savedAt = previous.savedAt
+        }
+        const payload: StoredCoverCache = { savedAt, covers }
+        localStorage.setItem(COVER_CACHE_STORAGE_KEY, JSON.stringify(payload))
+    } catch {
+        // Storage full or unavailable: covers are simply resolved again next launch
+    }
+}
 
 const steamCoverKey = (g: any) => `steam:${g.app_id}`
 const epicCoverKey = (g: any) => `epic:${g.app_name || g.name}`
@@ -12,16 +54,22 @@ const eaCoverKey = (g: any) => `ea:${g.folder_name || g.name}`
 /**
  * Picks the image to display for a third-party game: resolved poster, then the
  * landscape header, then the platform-provided image, then a generated placeholder.
+ * While the cover is being resolved, no image is chosen (`cover_pending`), so the
+ * card never shows a first image that is then swapped for another one.
  */
-function coverFields(covers: CoverMap, key: string, name: string, platformImage?: string) {
+export function coverFields(covers: CoverMap, pending: PendingCoverMap, key: string, name: string, platformImage?: string) {
     const cover = covers[key]
     if (cover) {
         return {
             image_url: cover.poster || cover.header || coverPlaceholder(name),
-            fallback_header_url: cover.poster ? cover.header : null
+            fallback_header_url: cover.poster ? cover.header : null,
+            cover_pending: false
         }
     }
-    return { image_url: platformImage || coverPlaceholder(name), fallback_header_url: null }
+    if (pending[key]) {
+        return { image_url: null, fallback_header_url: null, cover_pending: true }
+    }
+    return { image_url: platformImage || coverPlaceholder(name), fallback_header_url: null, cover_pending: false }
 }
 
 export const useGameStore = defineStore('game', {
@@ -36,7 +84,8 @@ export const useGameStore = defineStore('game', {
         isLoading: false,
         isScanningSteam: false,
         isScanningEpic: false,
-        covers: {} as CoverMap
+        covers: loadCoverCache() as CoverMap,
+        pendingCovers: {} as PendingCoverMap
     }),
     getters: {
         getFilteredGames: (state) => (category: string) => {
@@ -49,7 +98,7 @@ export const useGameStore = defineStore('game', {
             const mappedSteam = state.steamGames.map(sg => ({
                 _id: sg.id,
                 game_name: sg.name,
-                ...coverFields(state.covers, steamCoverKey(sg), sg.name, sg.image_url),
+                ...coverFields(state.covers, state.pendingCovers, steamCoverKey(sg), sg.name, sg.image_url),
                 hero_url: sg.hero_url,
                 fallback_logo_url: sg.fallback_logo_url,
                 installed: sg.installed ?? false,
@@ -66,7 +115,7 @@ export const useGameStore = defineStore('game', {
                 _id: eg.id,
                 game_name: eg.name,
                 // The Epic scanner only provides a generic store banner: never show it as a cover
-                ...coverFields(state.covers, epicCoverKey(eg), eg.name),
+                ...coverFields(state.covers, state.pendingCovers, epicCoverKey(eg), eg.name),
                 hero_url: eg.hero_url,
                 installed: eg.installed ?? false,
                 platform: 'epic',
@@ -80,7 +129,7 @@ export const useGameStore = defineStore('game', {
             const mappedEa = state.eaGames.map(ea => ({
                 _id: ea.id,
                 game_name: ea.name,
-                ...coverFields(state.covers, eaCoverKey(ea), ea.name),
+                ...coverFields(state.covers, state.pendingCovers, eaCoverKey(ea), ea.name),
                 installed: ea.installed ?? true,
                 platform: 'ea',
                 folder_name: ea.folder_name,
@@ -148,10 +197,21 @@ export const useGameStore = defineStore('game', {
         },
         /** Resolves covers server-side (Steam, SteamGridDB, cached) for games not resolved yet. */
         async applyCovers(requests: CoverRequest[]) {
-            const pending = requests.filter(r => !this.covers[r.key])
+            const pending = requests.filter(r => r.key && !this.covers[r.key] && !this.pendingCovers[r.key])
             if (pending.length === 0) return
-            const resolved = await resolveCovers(pending)
-            if (Object.keys(resolved).length) this.covers = { ...this.covers, ...resolved }
+            this.pendingCovers = { ...this.pendingCovers, ...Object.fromEntries(pending.map(r => [r.key, true as const])) }
+            try {
+                const resolved = await resolveCovers(pending)
+                if (Object.keys(resolved).length) {
+                    this.covers = { ...this.covers, ...resolved }
+                    saveCoverCache(this.covers)
+                }
+            } finally {
+                // Unresolved keys fall back to the platform image or the generated cover
+                const remaining = { ...this.pendingCovers }
+                for (const r of pending) delete remaining[r.key]
+                this.pendingCovers = remaining
+            }
         },
         async scanEpicGames() {
             this.isScanningEpic = true

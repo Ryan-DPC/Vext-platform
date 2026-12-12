@@ -170,7 +170,7 @@ const handleAddFriendFromGroup = async (_userId: string, username: string) => {
         <div class="list-content">
           <!-- Friends List -->
           <div v-if="activeTab === 'friends'" class="friends-list">
-            <div v-if="friendsStore.friends.length === 0" class="empty-state">
+            <div v-if="friendsStore.loaded && friendsStore.friends.length === 0" class="empty-state">
               <i class="fas fa-user-friends"></i>
               <p>No friends yet</p>
               <p class="hint-text">Add friends to see them here</p>

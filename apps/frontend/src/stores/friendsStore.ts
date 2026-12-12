@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import axios from 'axios'
+import { createInflightDeduper, createRequestSequence } from '../utils/requestCache'
 
 export interface Friend {
     id: string
@@ -22,31 +23,65 @@ export interface FriendRequest {
     profile_pic: string
 }
 
+const friendsRequests = createInflightDeduper()
+const friendsSequence = createRequestSequence()
+
+function normalizeFriends(data: any): Friend[] {
+    const list = Array.isArray(data) ? data : (data?.friends || [])
+    return list.map((f: any) => ({
+        ...f,
+        currentGame: f.status === 'in-game' ? (f.current_game || f.currentGame) : undefined,
+        playingSince: f.playing_since || null
+    }))
+}
+
 export const useFriendsStore = defineStore('friends', {
     state: () => ({
         friends: [] as Friend[],
         friendRequests: [] as FriendRequest[],
         isPopupOpen: false,
         selectedFriend: null as Friend | null,
-        loading: false
+        /** True only during the very first load, when there is no list to show yet. */
+        loading: false,
+        /** True once the list has been fetched at least once (successfully or not). */
+        loaded: false
     }),
 
     actions: {
-        async fetchFriends() {
-            this.loading = true
-            try {
-                const response = await axios.get('/friends/list')
-                const list = Array.isArray(response.data) ? response.data : (response.data.friends || [])
-                this.friends = list.map((f: any) => ({
-                    ...f,
-                    currentGame: f.status === 'in-game' ? (f.current_game || f.currentGame) : undefined,
-                    playingSince: f.playing_since || null
-                }))
-            } catch (error) {
-                console.error('Failed to fetch friends:', error)
-            } finally {
-                this.loading = false
+        /**
+         * Stale-while-revalidate: the current list stays displayed during refreshes,
+         * and concurrent calls (layout, popup, pages, polling) share one request.
+         * Pass `force` after a mutation so the refresh is never served by an older in-flight request.
+         */
+        fetchFriends(force = false): Promise<void> {
+            const run = async () => {
+                const requestId = friendsSequence.next()
+                if (!this.loaded) this.loading = true
+                try {
+                    const response = await axios.get('/friends/list')
+                    if (friendsSequence.isLatest(requestId)) this.friends = normalizeFriends(response.data)
+                } catch (error) {
+                    console.error('Failed to fetch friends:', error)
+                } finally {
+                    if (friendsSequence.isLatest(requestId)) {
+                        this.loaded = true
+                        this.loading = false
+                    }
+                }
             }
+            return force ? run() : friendsRequests.run('friends', run)
+        },
+
+        /** Clears every cached friend data, e.g. on logout. */
+        reset() {
+            this.stopPolling()
+            friendsRequests.clear()
+            this.friends = []
+            this.friendRequests = []
+            this.selectedFriend = null
+            this.isPopupOpen = false
+            this.loading = false
+            this.loaded = false
         },
 
         async fetchFriendRequests() {
@@ -84,7 +119,7 @@ export const useFriendsStore = defineStore('friends', {
             try {
                 await axios.post('/friends/accept', { requestId })
                 await this.fetchFriendRequests()
-                await this.fetchFriends()
+                await this.fetchFriends(true)
             } catch (error) {
                 console.error('Failed to accept friend request:', error)
                 throw error
@@ -104,7 +139,7 @@ export const useFriendsStore = defineStore('friends', {
         async removeFriend(friendId: string) {
             try {
                 await axios.delete(`/friends/${friendId}`)
-                await this.fetchFriends()
+                await this.fetchFriends(true)
             } catch (error) {
                 console.error('Failed to remove friend:', error)
                 throw error
@@ -122,7 +157,7 @@ export const useFriendsStore = defineStore('friends', {
                 friend.details = status === 'in-game' ? extra?.details ?? null : null
             } else if (status !== 'offline') {
                 // Nouvel ami (ex. bot ajouté) : recharge la liste
-                this.fetchFriends()
+                void this.fetchFriends(true)
             }
         },
 
@@ -133,7 +168,7 @@ export const useFriendsStore = defineStore('friends', {
             if (this.selectedFriend && ids.has(this.selectedFriend.id)) {
                 this.selectedFriend = null
             }
-            void this.fetchFriends()
+            void this.fetchFriends(true)
         },
 
         /** A friend request was rejected (here or on another client): drop it right away, then resync. */
