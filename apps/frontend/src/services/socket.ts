@@ -103,7 +103,7 @@ class SocketService {
         this.socket.on('friend:request-accepted-notification', (data: any) => {
             console.log('📡 Friend request accepted:', data);
             const friendsStore = useFriendsStore();
-            friendsStore.fetchFriends();
+            void friendsStore.fetchFriends(true);
 
             const toastStore = useToastStore();
             toastStore.success('Friend request accepted');

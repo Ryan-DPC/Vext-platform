@@ -16,6 +16,8 @@ import { useContextMenuStore, type ContextMenuItem } from '../stores/contextMenu
 import { getLibraries, getDefaultLibrary, addLibrary } from '../utils/vextLibraries'
 import UserAutocomplete from '../components/UserAutocomplete.vue'
 import { coverPlaceholder } from '../utils/gameCover'
+import FadeImage from '../components/ui/FadeImage.vue'
+import { useDelayedFlag } from '../composables/useDelayedFlag'
 import tauriAPI from '../tauri-adapter';
 import { vextUpdates, checkVextUpdate, checkAllVextUpdates, hasVextUpdate } from '../utils/vextGameUpdates'
 
@@ -120,6 +122,15 @@ function onImageError(e: Event, game: any) {
   target.parentElement?.style.setProperty('--poster-bg', 'none')
   target.src = placeholder
 }
+
+/** Image to display for a game, or null while its artwork is still being resolved. */
+function gameCoverSrc(game: any): string | null {
+  if (game?.cover_pending) return null
+  return game?.image_url || coverPlaceholder(game?.game_name)
+}
+
+// The friends spinner only appears if the very first load is slow
+const showFriendsSpinner = useDelayedFlag(() => friendsStore.loading)
 
 onMounted(async () => {
   await Promise.allSettled([
@@ -865,9 +876,9 @@ const openGameMenu = (event: MouseEvent, game: any) => {
                 <h3><i class="fas fa-clock"></i> Recently Played</h3>
                 <div class="recent-row">
                     <div v-for="game in recentlyPlayed" :key="game._id || game.app_id" class="recent-card" @contextmenu="openGameMenu($event, game)">
-                        <div class="recent-bg" :style="{ backgroundImage: `url(${game.image_url || coverPlaceholder(game.game_name)})` }"></div>
+                        <div class="recent-bg" :style="gameCoverSrc(game) ? { backgroundImage: `url(${gameCoverSrc(game)})` } : {}"></div>
                         <div class="recent-content">
-                            <img :src="game.image_url || coverPlaceholder(game.game_name)" class="recent-logo" @error="(e: any) => onImageError(e, game)">
+                            <FadeImage :src="gameCoverSrc(game)" :alt="game.game_name" class="recent-logo" @error="(e: Event) => onImageError(e, game)" />
                             <div class="recent-info">
                                 <h4>{{ game.game_name }}</h4>
                                 <span class="status-text">
@@ -888,7 +899,7 @@ const openGameMenu = (event: MouseEvent, game: any) => {
                 <h3><i class="fas fa-star"></i> Featured</h3>
                 <div class="featured-row">
                     <div v-for="game in featuredLibrary" :key="game._id || game.app_id" class="feat-card" @contextmenu="openGameMenu($event, game)">
-                        <img :src="game.image_url || coverPlaceholder(game.game_name)" @error="(e: any) => onImageError(e, game)">
+                        <FadeImage :src="gameCoverSrc(game)" :alt="game.game_name" @error="(e: Event) => onImageError(e, game)" />
                         <div class="feat-overlay">
                             <h4>{{ game.game_name }}</h4>
                             <button v-if="game.installed" @click="launchGame(game)" class="btn-action">PLAY</button>
@@ -906,7 +917,7 @@ const openGameMenu = (event: MouseEvent, game: any) => {
                 <div class="games-grid">
                     <div v-for="game in section.games" :key="game._id || game.app_id" class="grid-card" @contextmenu="openGameMenu($event, game)">
                         <div class="card-poster">
-                            <img :src="game.image_url || coverPlaceholder(game.game_name)" :alt="game.game_name" loading="lazy" @load="onImageLoad" @error="(e: any) => onImageError(e, game)">
+                            <FadeImage :src="gameCoverSrc(game)" :alt="game.game_name" loading="lazy" @load="onImageLoad" @error="(e: Event) => onImageError(e, game)" />
                             <div
                               class="poster-overlay"
                               :class="{ active: downloadStore.isInstalling(String(game._id || game.folder_name)) || downloadStore.isQueued(String(game._id || game.folder_name)) || installingGameId === String(game._id || game.folder_name) || launchState?.key === String(game._id || game.folder_name) }"
@@ -1076,7 +1087,7 @@ const openGameMenu = (event: MouseEvent, game: any) => {
         </div>
 
         <div class="friends-list">
-            <div v-if="friendsStore.loading" class="loading-friends">
+            <div v-if="showFriendsSpinner" class="loading-friends">
                 <i class="fas fa-circle-notch fa-spin"></i>
             </div>
             
@@ -1093,7 +1104,7 @@ const openGameMenu = (event: MouseEvent, game: any) => {
                     <button class="btn-msg" @click.stop="chatStore.openChat(friend)"><i class="fas fa-comment"></i></button>
                 </div>
                 
-                <div v-if="friendsStore.friends.length === 0" class="empty-friends">
+                <div v-if="friendsStore.loaded && friendsStore.friends.length === 0" class="empty-friends">
                     No friends online
                 </div>
             </template>
