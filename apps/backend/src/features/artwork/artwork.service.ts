@@ -18,6 +18,8 @@ export interface ArtworkResult {
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
+// Bump when the resolution chain changes: cached misses from older versions are resolved again
+export const CHAIN_VERSION = 2;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HIT_TTL_MS = 30 * DAY_MS;
 const MISS_TTL_MS = 3 * DAY_MS;
@@ -38,9 +40,10 @@ const MODE_SUFFIX = /\s*[-–:]\s*(multiplayer|singleplayer|single player|campai
  * annotations and mode suffixes ("- Multiplayer", "Playtest", ...).
  */
 export function normalizeTitle(name: string): string {
+    // Trademark symbols are removed before NFKC, which would turn "™" into the letters "TM"
     let title = String(name || '')
-        .normalize('NFKC')
         .replace(/[®™©℠]/g, '')
+        .normalize('NFKC')
         .replace(/\s*[([][^)\]]*[)\]]\s*/g, ' ')
         .replace(/\s+/g, ' ')
         .trim();
@@ -50,6 +53,14 @@ export function normalizeTitle(name: string): string {
         title = title.replace(MODE_SUFFIX, '').trim();
     }
     return title;
+}
+
+// Release-stage words that can follow a title without separator ("Battlefield 6 Open Beta")
+const STAGE_SUFFIX = /\s+(open beta|closed beta|beta|alpha|playtest|demo|early access)\s*$/i;
+
+/** Title without its release-stage suffix, used as the preferred search term. */
+export function baseTitle(title: string): string {
+    return normalizeTitle(title).replace(STAGE_SUFFIX, '').trim();
 }
 
 /** Cache key for a request: Steam apps by id, everything else by normalized title. */
@@ -67,14 +78,28 @@ export class SteamGridDbClient {
         return this.firstGrid(`${STEAMGRIDDB_API}/grids/steam/${appid}?${STEAMGRIDDB_GRID_QUERY}`);
     }
 
+    /**
+     * Searches SteamGridDB by title. The base title (without "Open Beta", "Playtest", ...) is tried
+     * first, an exact name match is preferred, and the first result is used only as a last resort.
+     */
     async gridByTitle(title: string): Promise<string | null> {
-        const search = await this.get(`${STEAMGRIDDB_API}/search/autocomplete/${encodeURIComponent(title)}`);
-        const games: any[] = Array.isArray(search?.data) ? search.data : [];
-        if (games.length === 0) return null;
-        const wanted = title.toLowerCase();
-        const match = games.find(g => normalizeTitle(String(g?.name || '')).toLowerCase() === wanted) || games[0];
-        if (!match?.id) return null;
-        return this.firstGrid(`${STEAMGRIDDB_API}/grids/game/${match.id}?${STEAMGRIDDB_GRID_QUERY}`);
+        const candidates = [...new Set([baseTitle(title), title].filter(Boolean))];
+        let firstResultId: number | null = null;
+        for (const candidate of candidates) {
+            const search = await this.get(`${STEAMGRIDDB_API}/search/autocomplete/${encodeURIComponent(candidate)}`);
+            const games: any[] = Array.isArray(search?.data) ? search.data : [];
+            if (games.length === 0) continue;
+            const wanted = candidate.toLowerCase();
+            const exact = games.find(g => normalizeTitle(String(g?.name || '')).toLowerCase() === wanted);
+            if (exact?.id) {
+                const grid = await this.firstGrid(`${STEAMGRIDDB_API}/grids/game/${exact.id}?${STEAMGRIDDB_GRID_QUERY}`);
+                if (grid) return grid;
+            }
+            if (firstResultId === null && games[0]?.id) firstResultId = games[0].id;
+        }
+        return firstResultId !== null
+            ? this.firstGrid(`${STEAMGRIDDB_API}/grids/game/${firstResultId}?${STEAMGRIDDB_GRID_QUERY}`)
+            : null;
     }
 
     private async firstGrid(url: string): Promise<string | null> {
@@ -133,12 +158,18 @@ export class ArtworkService {
         for (const doc of cached) {
             const expired = new Date(doc.expires_at).getTime() <= Date.now();
             const retryWithSgdb = !doc.poster && sgdbEnabled && !doc.steamgriddb_tried;
-            if (!expired && !retryWithSgdb) fresh.set(doc.key, { poster: doc.poster, header: doc.header, source: doc.source });
+            const outdatedMiss = !doc.poster && doc.chain_version !== CHAIN_VERSION;
+            if (!expired && !retryWithSgdb && !outdatedMiss) fresh.set(doc.key, { poster: doc.poster, header: doc.header, source: doc.source });
         }
 
         const pending = [...byCacheKey.entries()].filter(([key]) => !fresh.has(key));
         const resolved = await this.resolveUncached(pending.map(([key, request]) => ({ key, request })));
         for (const [key, result] of resolved) fresh.set(key, result);
+        if (pending.length > 0) {
+            const counts: Record<string, number> = {};
+            for (const [, result] of resolved) counts[result.source] = (counts[result.source] || 0) + 1;
+            console.log(`[Artwork] resolved ${resolved.size} (cached ${fresh.size - resolved.size}, sgdb ${sgdbEnabled ? 'on' : 'off'})`, counts);
+        }
 
         for (const [key, clientKeys] of clientKeysByCacheKey) {
             for (const clientKey of clientKeys) out[clientKey] = fresh.get(key) || EMPTY;
@@ -165,10 +196,13 @@ export class ArtworkService {
         }
 
         let steamAssets = new Map<number, { poster_image?: string; header_image?: string }>();
+        let steamFailed = false;
         if (steamIdByKey.size > 0) {
             try {
-                steamAssets = await SteamCatalogService.ensureAssets([...steamIdByKey.values()]);
+                steamAssets = await SteamCatalogService.ensureAssets([...steamIdByKey.values()], { rethrow: true });
             } catch (e: any) {
+                // Steam unavailable or rate-limited: resolve with the other sources but do not cache misses
+                steamFailed = true;
                 console.warn(`[Artwork] steam assets: ${e.message}`);
             }
         }
@@ -179,7 +213,7 @@ export class ArtworkService {
             while (index < work.length) {
                 const { key, request } = work[index++];
                 const appid = steamIdByKey.get(key);
-                const task = this.resolveOne(key, request, appid, appid ? steamAssets.get(appid) : undefined, sgdb);
+                const task = this.resolveOne(key, request, appid, appid ? steamAssets.get(appid) : undefined, sgdb, steamFailed && !!appid);
                 this.inFlight.set(key, task);
                 try {
                     results.set(key, await task);
@@ -197,10 +231,11 @@ export class ArtworkService {
         request: ArtworkRequest,
         appid: number | undefined,
         steam: { poster_image?: string; header_image?: string } | undefined,
-        sgdb: SteamGridDbClient | null
+        sgdb: SteamGridDbClient | null,
+        steamFailed = false
     ): Promise<ArtworkResult> {
         let result: ArtworkResult = { poster: null, header: steam?.header_image || null, source: 'none' };
-        let transientFailure = false;
+        let transientFailure = steamFailed;
 
         if (steam?.poster_image) {
             result = { ...result, poster: steam.poster_image, source: 'steam' };
@@ -228,7 +263,7 @@ export class ArtworkService {
             if (header) result = { ...result, header };
         }
 
-        if (!transientFailure) {
+        if (!transientFailure || result.poster) {
             const now = Date.now();
             await GameArtwork.updateOne(
                 { key },
@@ -236,6 +271,7 @@ export class ArtworkService {
                     $set: {
                         ...result,
                         steamgriddb_tried: !!sgdb,
+                        chain_version: CHAIN_VERSION,
                         resolved_at: new Date(now),
                         expires_at: new Date(now + (result.poster ? HIT_TTL_MS : MISS_TTL_MS))
                     }

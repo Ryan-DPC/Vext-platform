@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { cacheKey, normalizeTitle, SteamGridDbClient } from './artwork.service';
+import { baseTitle, cacheKey, normalizeTitle, SteamGridDbClient } from './artwork.service';
 
 const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -7,6 +7,7 @@ const json = (body: unknown, status = 200) =>
 describe('normalizeTitle', () => {
     test('removes trademark symbols', () => {
         expect(normalizeTitle('Call of Duty®: Modern Warfare®')).toBe('Call of Duty: Modern Warfare');
+        expect(normalizeTitle('Batman™: Arkham Knight')).toBe('Batman: Arkham Knight');
     });
 
     test('removes mode suffixes of sub-apps', () => {
@@ -17,6 +18,15 @@ describe('normalizeTitle', () => {
 
     test('removes bracketed annotations and extra spaces', () => {
         expect(normalizeTitle('  ARK: Survival Of The Fittest  (Beta) ')).toBe('ARK: Survival Of The Fittest');
+    });
+});
+
+describe('baseTitle', () => {
+    test('removes release-stage suffixes without separator', () => {
+        expect(baseTitle('Battlefield™ 6 Open Beta')).toBe('Battlefield 6');
+        expect(baseTitle('ARC Raiders Playtest')).toBe('ARC Raiders');
+        expect(baseTitle('Call of Duty®: Modern Warfare 4 - Beta')).toBe('Call of Duty: Modern Warfare 4');
+        expect(baseTitle('AION 2')).toBe('AION 2');
     });
 });
 
@@ -61,6 +71,21 @@ describe('SteamGridDbClient', () => {
             return json({ success: true, data: [] });
         });
         expect(await client.gridByTitle('Call of Duty: Black Ops')).toBe('https://cdn2.steamgriddb.com/grid/bo.png');
+    });
+
+    test('prefers the base title over the beta when searching', async () => {
+        const searched: string[] = [];
+        const client = new SteamGridDbClient('secret', async (url) => {
+            if (url.includes('/search/autocomplete/')) {
+                const term = decodeURIComponent(url.split('/search/autocomplete/')[1]);
+                searched.push(term);
+                return json({ success: true, data: term === 'Battlefield 6' ? [{ id: 7, name: 'Battlefield 6' }] : [] });
+            }
+            if (url.includes('/grids/game/7?')) return json({ success: true, data: [{ url: 'https://cdn2.steamgriddb.com/grid/bf6.png' }] });
+            return json({ success: true, data: [] });
+        });
+        expect(await client.gridByTitle('Battlefield 6 Open Beta')).toBe('https://cdn2.steamgriddb.com/grid/bf6.png');
+        expect(searched[0]).toBe('Battlefield 6');
     });
 
     test('throws on server errors so the miss is not cached', async () => {
