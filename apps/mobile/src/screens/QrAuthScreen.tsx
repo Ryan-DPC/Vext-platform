@@ -12,19 +12,18 @@ import { BarcodeScanningResult, CameraView, useCameraPermissions } from 'expo-ca
 import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { createThemedStyles, usePrefs } from '../context/PreferencesContext';
+import { useAuth } from '../context/AuthContext';
 import { fonts } from '../theme/typography';
-import { apiClient } from '../services/api';
-import { QrInspectedSession } from '../types/vext';
+import { ApiError, apiClient } from '../services/api';
+import { QrPasskeyCancelledError, qrPasskey } from '../services/qrPasskey';
+import { QrApproval, QrInspectedSession } from '../types/vext';
 import { parseQrLoginPayload } from '../utils/qrAuth';
-import { ApprovalModal } from '../components/ApprovalModal';
-import { SixDigitCodeInput } from '../components/SixDigitCodeInput';
-
-type QrScreenMode = 'scanner' | 'code';
+import { ApprovalModal, PasskeyState } from '../components/ApprovalModal';
 
 export const QrAuthScreen: React.FC = () => {
-  const [mode, setMode] = useState<QrScreenMode>('scanner');
   const styles = useStyles();
   const { colors, t } = usePrefs();
+  const { user } = useAuth();
   const [permission, requestPermission] = useCameraPermissions();
 
   // Scanner state
@@ -32,18 +31,14 @@ export const QrAuthScreen: React.FC = () => {
   const [inspecting, setInspecting] = useState(false);
   const scanLockRef = useRef(false);
 
-  // Shared approval modal state
+  // Approval sheet state: the scan alone never signs the desktop in.
   const [pendingSession, setPendingSession] = useState<QrInspectedSession | null>(null);
   const [approvalLoading, setApprovalLoading] = useState(false);
   const [approvalError, setApprovalError] = useState<string | null>(null);
+  const [passkeyState, setPasskeyState] = useState<PasskeyState>('unsupported');
 
   // Feedback banner
   const [banner, setBanner] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
-
-  // Code shown on the computer, typed here
-  const [typedCode, setTypedCode] = useState('');
-  const [codeChecking, setCodeChecking] = useState(false);
-  const [codeError, setCodeError] = useState<string | null>(null);
 
   const showBanner = useCallback((type: 'success' | 'error' | 'info', text: string) => {
     setBanner({ type, text });
@@ -56,40 +51,24 @@ export const QrAuthScreen: React.FC = () => {
     return () => clearTimeout(id);
   }, [banner]);
 
-  const selectMode = (next: QrScreenMode) => {
-    if (next === mode) return;
-    try {
-      void Haptics.selectionAsync();
-    } catch {
-      // Haptics optional
+  const refreshPasskeyState = useCallback(async () => {
+    if (!user || !qrPasskey.isSupported()) {
+      setPasskeyState('unsupported');
+      return;
     }
-    setMode(next);
-  };
+    const enrollment = await qrPasskey.getEnrollment(user.id, apiClient.getBaseUrl());
+    setPasskeyState(enrollment ? 'ready' : 'setup');
+  }, [user]);
 
-  // Typed codes resolve to the same session as the QR code, then go through the same approval.
-  const submitTypedCode = useCallback(
-    async (raw?: string) => {
-      const digits = (raw ?? typedCode).replace(/\D/g, '');
-      if (digits.length !== 6 || codeChecking || pendingSession) return;
-      setCodeChecking(true);
-      setCodeError(null);
-      setApprovalError(null);
-      try {
-        const session = await apiClient.inspectQrSession({ pairingCode: digits });
-        try {
-          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        } catch {
-          // Haptics optional
-        }
-        setPendingSession(session);
-      } catch (err: any) {
-        setCodeError(err?.status === 404 ? t.auth.codeInvalid : err?.message || t.auth.codeInvalid);
-      } finally {
-        setCodeChecking(false);
-      }
-    },
-    [typedCode, codeChecking, pendingSession, t]
-  );
+  useEffect(() => {
+    void refreshPasskeyState();
+  }, [refreshPasskeyState]);
+
+  const closeSheet = useCallback(() => {
+    setPendingSession(null);
+    setApprovalError(null);
+    scanLockRef.current = false;
+  }, []);
 
   const handleBarcodeScanned = async (result: BarcodeScanningResult) => {
     if (scanLockRef.current || pendingSession || inspecting) return;
@@ -114,7 +93,8 @@ export const QrAuthScreen: React.FC = () => {
     setBanner(null);
     setApprovalError(null);
     try {
-      const session = await apiClient.inspectQrSession({ challengeId: parsed.challengeId });
+      const session = await apiClient.inspectQrSession(parsed.challengeId);
+      await refreshPasskeyState();
       setPendingSession(session);
     } catch (err: any) {
       showBanner('error', err?.message || t.auth.invalidQr);
@@ -126,23 +106,93 @@ export const QrAuthScreen: React.FC = () => {
     }
   };
 
-  const handleApprove = async () => {
+  /** Sends the proof to the server; only the server decides whether the desktop gets a session. */
+  const approve = async (approval: QrApproval) => {
     if (!pendingSession) return;
-    setApprovalLoading(true);
     setApprovalError(null);
     try {
-      await apiClient.approveQrSession(pendingSession.challengeId);
+      await apiClient.approveQrSession(pendingSession.challengeId, approval);
       try {
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       } catch {
         // Haptics optional
       }
-      setPendingSession(null);
-      scanLockRef.current = false;
-      setTypedCode('');
+      closeSheet();
       showBanner('success', t.auth.approved);
     } catch (err: any) {
+      try {
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      } catch {
+        // Haptics optional
+      }
+      if (err instanceof ApiError && err.status === 400) {
+        setPendingSession((prev) => (prev ? { ...prev, attemptsLeft: Math.max(0, prev.attemptsLeft - 1) } : prev));
+        setApprovalError(err.message);
+        return;
+      }
+      // Cancelled after too many attempts, expired or already used: nothing left to confirm.
+      if (err instanceof ApiError && (err.status === 409 || err.status === 410)) {
+        closeSheet();
+        showBanner('error', err.message);
+        return;
+      }
       setApprovalError(err?.message || t.auth.approveError);
+    }
+  };
+
+  const handleSubmitCode = async (code: string) => {
+    setApprovalLoading(true);
+    try {
+      await approve({ method: 'code', code });
+    } finally {
+      setApprovalLoading(false);
+    }
+  };
+
+  const approveWithStoredPasskey = async (keyId: string) => {
+    const keySecret = await qrPasskey.unlockSecret(t.approval.passkeyPrompt);
+    if (!keySecret) {
+      setPasskeyState('setup');
+      setApprovalError(t.approval.passkeyInvalidated);
+      return;
+    }
+    await approve({ method: 'passkey', keyId, keySecret });
+  };
+
+  const handleUsePasskey = async () => {
+    if (!user) return;
+    setApprovalLoading(true);
+    setApprovalError(null);
+    try {
+      const enrollment = await qrPasskey.getEnrollment(user.id, apiClient.getBaseUrl());
+      if (!enrollment) {
+        setPasskeyState('setup');
+        return;
+      }
+      await approveWithStoredPasskey(enrollment.keyId);
+    } catch (err: any) {
+      setApprovalError(err instanceof QrPasskeyCancelledError ? t.approval.passkeyCancelled : err?.message || t.auth.approveError);
+    } finally {
+      setApprovalLoading(false);
+    }
+  };
+
+  const handleEnrollPasskey = async (password: string) => {
+    if (!user) return;
+    setApprovalLoading(true);
+    setApprovalError(null);
+    try {
+      const { keyId, keySecret } = await apiClient.enrollQrPasskey(password, 'VEXT Mobile');
+      await qrPasskey.save(
+        { keyId, userId: user.id, serverUrl: apiClient.getBaseUrl() },
+        keySecret,
+        t.approval.passkeyPrompt
+      );
+      setPasskeyState('ready');
+      // Reading the secret back goes through Face ID / fingerprint, which is the actual approval.
+      await approveWithStoredPasskey(keyId);
+    } catch (err: any) {
+      setApprovalError(err instanceof QrPasskeyCancelledError ? t.approval.passkeyCancelled : err?.message || t.auth.approveError);
     } finally {
       setApprovalLoading(false);
     }
@@ -157,60 +207,18 @@ export const QrAuthScreen: React.FC = () => {
       // Even if session already expired, close modal cleanly
     } finally {
       setApprovalLoading(false);
-      setPendingSession(null);
-      scanLockRef.current = false;
-      setTypedCode('');
+      closeSheet();
       showBanner('info', t.auth.declined);
     }
   };
 
   const handleExpired = () => {
-    setPendingSession(null);
-    setApprovalError(null);
-    scanLockRef.current = false;
-    setTypedCode('');
+    closeSheet();
     showBanner('info', t.approval.expired);
   };
 
   return (
     <View style={styles.root}>
-      {/* Segmented Mode Control */}
-      <View style={styles.segmentBar} accessibilityRole="tablist">
-        <TouchableOpacity
-          style={[styles.segmentBtn, mode === 'scanner' && styles.segmentBtnActive]}
-          onPress={() => selectMode('scanner')}
-          activeOpacity={0.7}
-          accessibilityRole="tab"
-          accessibilityState={{ selected: mode === 'scanner' }}
-        >
-          <Ionicons
-            name="qr-code-outline"
-            size={18}
-            color={mode === 'scanner' ? colors.textPrimary : colors.textSecondary}
-          />
-          <Text style={[styles.segmentText, mode === 'scanner' && styles.segmentTextActive]}>
-            {t.auth.scanQr}
-          </Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.segmentBtn, mode === 'code' && styles.segmentBtnActive]}
-          onPress={() => selectMode('code')}
-          activeOpacity={0.7}
-          accessibilityRole="tab"
-          accessibilityState={{ selected: mode === 'code' }}
-        >
-          <Ionicons
-            name="keypad-outline"
-            size={18}
-            color={mode === 'code' ? colors.textPrimary : colors.textSecondary}
-          />
-          <Text style={[styles.segmentText, mode === 'code' && styles.segmentTextActive]}>
-            {t.auth.code}
-          </Text>
-        </TouchableOpacity>
-      </View>
-
       {banner ? (
         <View
           style={[
@@ -246,138 +254,99 @@ export const QrAuthScreen: React.FC = () => {
         </View>
       ) : null}
 
-      {mode === 'scanner' ? (
-        <ScrollView contentContainerStyle={styles.scannerScroll} showsVerticalScrollIndicator={false}>
-          {!permission ? (
-            <View style={styles.cameraCardPlaceholder}>
-              <ActivityIndicator color={colors.pink} size="large" />
-            </View>
-          ) : !permission.granted ? (
-            <View style={styles.permissionCard}>
-              <View style={styles.permIconCircle}>
-                <Ionicons name="camera-outline" size={34} color={colors.pink} />
-              </View>
-              <Text style={styles.permTitle}>{t.auth.cameraRequired}</Text>
-              <Text style={styles.permDesc}>{t.auth.cameraDescription}</Text>
-              <TouchableOpacity
-                style={styles.btnPrimary}
-                onPress={() => {
-                  if (permission.canAskAgain === false) {
-                    void Linking.openSettings();
-                  } else {
-                    void requestPermission();
-                  }
-                }}
-              >
-                <Text style={styles.btnPrimaryText}>
-                  {permission.canAskAgain === false ? t.auth.openSettings : t.auth.allowCamera}
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.btnGhost} onPress={() => setMode('code')}>
-                <Text style={styles.btnGhostText}>{t.auth.useCodeInstead}</Text>
-              </TouchableOpacity>
-            </View>
-          ) : (
-            <View style={styles.cameraSection}>
-              <View style={styles.cameraFrame}>
-                <CameraView
-                  style={styles.camera}
-                  facing="back"
-                  enableTorch={torchOn}
-                  barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-                  onBarcodeScanned={pendingSession || inspecting ? undefined : handleBarcodeScanned}
-                />
-
-                {/* Viewfinder Overlay */}
-                <View style={styles.overlay} pointerEvents="box-none">
-                  <View style={styles.reticle}>
-                    <View style={[styles.corner, styles.tl]} />
-                    <View style={[styles.corner, styles.tr]} />
-                    <View style={[styles.corner, styles.bl]} />
-                    <View style={[styles.corner, styles.br]} />
-                  </View>
-
-                  {inspecting ? (
-                    <View style={styles.inspectingBadge}>
-                      <ActivityIndicator color={colors.white} size="small" />
-                      <Text style={styles.inspectingText}>{t.auth.readingSession}</Text>
-                    </View>
-                  ) : null}
-
-                  <TouchableOpacity
-                    style={[styles.torchBtn, torchOn && styles.torchBtnActive]}
-                    onPress={() => setTorchOn((prev) => !prev)}
-                    accessibilityLabel={t.auth.torch}
-                  >
-                    <Ionicons
-                      name={torchOn ? 'flash' : 'flash-outline'}
-                      size={20}
-                      color={torchOn ? colors.bgPrimary : colors.white}
-                    />
-                  </TouchableOpacity>
-                </View>
-              </View>
-
-              <View style={styles.stepsCard}>
-                <Text style={styles.stepsTitle}>{t.auth.connectTitle}</Text>
-                {t.auth.steps.map((step, index) => (
-                  <View key={index} style={styles.stepRow}>
-                    <View style={styles.stepBadge}>
-                      <Text style={styles.stepBadgeText}>{index + 1}</Text>
-                    </View>
-                    <Text style={styles.stepText}>{step}</Text>
-                  </View>
-                ))}
-              </View>
-            </View>
-          )}
-        </ScrollView>
-      ) : (
-        <ScrollView contentContainerStyle={styles.codeScroll} showsVerticalScrollIndicator={false}>
-          <View style={styles.idleCard}>
+      <ScrollView contentContainerStyle={styles.scannerScroll} showsVerticalScrollIndicator={false}>
+        {!permission ? (
+          <View style={styles.cameraCardPlaceholder}>
+            <ActivityIndicator color={colors.pink} size="large" />
+          </View>
+        ) : !permission.granted ? (
+          <View style={styles.permissionCard}>
             <View style={styles.permIconCircle}>
-              <Ionicons name="desktop-outline" size={30} color={colors.pink} />
+              <Ionicons name="camera-outline" size={34} color={colors.pink} />
             </View>
-            <Text style={styles.permTitle}>{t.auth.codeTitle}</Text>
-            <Text style={styles.permDesc}>{t.auth.codeIdle}</Text>
-            <View style={styles.codeInputWrap}>
-              <SixDigitCodeInput
-                value={typedCode}
-                onChange={(val) => {
-                  setTypedCode(val);
-                  setCodeError(null);
-                }}
-                onComplete={(val) => {
-                  void submitTypedCode(val);
-                }}
-                disabled={codeChecking || Boolean(pendingSession)}
-                accent="pink"
-                invalid={Boolean(codeError)}
-              />
-            </View>
-            {codeError ? <Text style={styles.codeErrorText}>{codeError}</Text> : null}
+            <Text style={styles.permTitle}>{t.auth.cameraRequired}</Text>
+            <Text style={styles.permDesc}>{t.auth.cameraDescription}</Text>
             <TouchableOpacity
-              style={[styles.btnPrimary, (codeChecking || typedCode.length !== 6) && styles.btnDisabled]}
-              onPress={() => void submitTypedCode()}
-              disabled={codeChecking || typedCode.length !== 6}
+              style={styles.btnPrimary}
+              onPress={() => {
+                if (permission.canAskAgain === false) {
+                  void Linking.openSettings();
+                } else {
+                  void requestPermission();
+                }
+              }}
             >
-              {codeChecking ? (
-                <ActivityIndicator color={colors.onAccent} />
-              ) : (
-                <Text style={styles.btnPrimaryText}>{t.auth.submitCode}</Text>
-              )}
+              <Text style={styles.btnPrimaryText}>
+                {permission.canAskAgain === false ? t.auth.openSettings : t.auth.allowCamera}
+              </Text>
             </TouchableOpacity>
           </View>
-        </ScrollView>
-      )}
+        ) : (
+          <View style={styles.cameraSection}>
+            <View style={styles.cameraFrame}>
+              <CameraView
+                style={styles.camera}
+                facing="back"
+                enableTorch={torchOn}
+                barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+                onBarcodeScanned={pendingSession || inspecting ? undefined : handleBarcodeScanned}
+              />
+
+              {/* Viewfinder Overlay */}
+              <View style={styles.overlay} pointerEvents="box-none">
+                <View style={styles.reticle}>
+                  <View style={[styles.corner, styles.tl]} />
+                  <View style={[styles.corner, styles.tr]} />
+                  <View style={[styles.corner, styles.bl]} />
+                  <View style={[styles.corner, styles.br]} />
+                </View>
+
+                {inspecting ? (
+                  <View style={styles.inspectingBadge}>
+                    <ActivityIndicator color={colors.white} size="small" />
+                    <Text style={styles.inspectingText}>{t.auth.readingSession}</Text>
+                  </View>
+                ) : null}
+
+                <TouchableOpacity
+                  style={[styles.torchBtn, torchOn && styles.torchBtnActive]}
+                  onPress={() => setTorchOn((prev) => !prev)}
+                  accessibilityLabel={t.auth.torch}
+                >
+                  <Ionicons
+                    name={torchOn ? 'flash' : 'flash-outline'}
+                    size={20}
+                    color={torchOn ? colors.bgPrimary : colors.white}
+                  />
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            <View style={styles.stepsCard}>
+              <Text style={styles.stepsTitle}>{t.auth.connectTitle}</Text>
+              {t.auth.steps.map((step, index) => (
+                <View key={index} style={styles.stepRow}>
+                  <View style={styles.stepBadge}>
+                    <Text style={styles.stepBadgeText}>{index + 1}</Text>
+                  </View>
+                  <Text style={styles.stepText}>{step}</Text>
+                </View>
+              ))}
+            </View>
+          </View>
+        )}
+      </ScrollView>
 
       <ApprovalModal
         visible={Boolean(pendingSession)}
         session={pendingSession}
         loading={approvalLoading}
         error={approvalError}
-        onApprove={handleApprove}
-        onReject={handleReject}
+        passkeyState={passkeyState}
+        onSubmitCode={(code) => void handleSubmitCode(code)}
+        onUsePasskey={() => void handleUsePasskey()}
+        onEnrollPasskey={(password) => void handleEnrollPasskey(password)}
+        onReject={() => void handleReject()}
         onExpired={handleExpired}
       />
     </View>
@@ -390,36 +359,6 @@ const useStyles = createThemedStyles((colors) =>
     flex: 1,
     backgroundColor: colors.bgPrimary,
     paddingHorizontal: 18
-  },
-  segmentBar: {
-    flexDirection: 'row',
-    backgroundColor: colors.bgSurface,
-    borderRadius: 14,
-    padding: 3,
-    gap: 4,
-    marginBottom: 14
-  },
-  segmentBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 7,
-    paddingVertical: 9,
-    borderRadius: 11
-  },
-  segmentBtnActive: {
-    backgroundColor: colors.bgCard,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.borderStrong
-  },
-  segmentText: {
-    color: colors.textSecondary,
-    fontFamily: fonts.semiBold,
-    fontSize: 13
-  },
-  segmentTextActive: {
-    color: colors.textPrimary
   },
   banner: {
     flexDirection: 'row',
@@ -607,32 +546,6 @@ const useStyles = createThemedStyles((colors) =>
     lineHeight: 19,
     color: colors.textSecondary
   },
-  codeInputWrap: {
-    marginTop: 18,
-    marginBottom: 6
-  },
-  codeErrorText: {
-    color: colors.red,
-    fontFamily: fonts.regular,
-    fontSize: 13,
-    textAlign: 'center',
-    marginTop: 8
-  },
-  idleCard: {
-    backgroundColor: colors.bgCard,
-    borderRadius: 24,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: 24,
-    alignItems: 'center'
-  },
-  btnDisabled: {
-    opacity: 0.6
-  },
-  codeScroll: {
-    paddingTop: 24,
-    paddingBottom: 28
-  },
   btnPrimary: {
     width: '100%',
     backgroundColor: colors.pink,
@@ -645,15 +558,6 @@ const useStyles = createThemedStyles((colors) =>
     color: colors.onAccent,
     fontFamily: fonts.bold,
     fontSize: 15
-  },
-  btnGhost: {
-    marginTop: 12,
-    paddingVertical: 10
-  },
-  btnGhostText: {
-    color: colors.cyan,
-    fontFamily: fonts.semiBold,
-    fontSize: 13
   }
 })
 );

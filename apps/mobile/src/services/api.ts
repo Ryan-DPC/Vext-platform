@@ -5,6 +5,7 @@ import {
   Group,
   GroupMessage,
   NotificationPreferences,
+  QrApproval,
   QrInspectedSession,
   UserSearchResult,
   VerificationStatus,
@@ -194,22 +195,26 @@ class VextApiClient {
     });
   }
 
-  // QR / pairing-code sign-in on another device
-  async inspectQrSession(input: {
-    challengeId?: string;
-    pairingCode?: string;
-  }): Promise<QrInspectedSession> {
+  // QR sign-in on another device: scan, then confirm with the desktop's code or the passkey
+  async inspectQrSession(challengeId: string): Promise<QrInspectedSession> {
     const data = await this.request<{ success: boolean; session: QrInspectedSession }>('/auth/qr/inspect', {
       method: 'POST',
-      body: input
+      body: { challengeId }
     });
     return data.session;
   }
 
-  async approveQrSession(challengeId: string): Promise<void> {
+  async approveQrSession(challengeId: string, approval: QrApproval): Promise<void> {
     await this.request('/auth/qr/approve', {
       method: 'POST',
-      body: { challengeId }
+      body: { challengeId, ...approval }
+    });
+  }
+
+  async enrollQrPasskey(password: string, label: string): Promise<{ keyId: string; keySecret: string }> {
+    return await this.request<{ success: boolean; keyId: string; keySecret: string }>('/auth/qr/device-keys', {
+      method: 'POST',
+      body: { password, label }
     });
   }
 

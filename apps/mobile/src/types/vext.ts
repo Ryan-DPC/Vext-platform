@@ -103,13 +103,17 @@ export interface GroupMessage {
 
 export interface QrInspectedSession {
   challengeId: string;
-  pairingCode: string;
-  formattedCode: string;
   deviceName: string;
   platform: string;
   ipAddress: string;
   expiresAt: string;
+  attemptsLeft: number;
 }
+
+/** How the phone proves the desktop sign-in after the QR scan. */
+export type QrApproval =
+  | { method: 'code'; code: string }
+  | { method: 'passkey'; keyId: string; keySecret: string };
 
 /** What a device needs to wait for the e-mail confirmation link to be clicked. */
 export interface PendingVerification {

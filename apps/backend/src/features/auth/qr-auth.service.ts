@@ -1,8 +1,10 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import mongoose from 'mongoose';
-import { QrLoginSessionModel, QrLoginStatus } from '@vext/database';
+import { QrApprovalMethod, QrDeviceKeyModel, QrLoginSessionModel, QrLoginStatus } from '@vext/database';
 
 export const QR_SESSION_TTL_MS = 180_000; // 3 minutes
+export const QR_MAX_VERIFICATION_ATTEMPTS = 5;
+export const QR_MAX_DEVICE_KEYS_PER_USER = 5;
 
 export class QrAuthError extends Error {
     public readonly status: number;
@@ -39,6 +41,14 @@ export function safeCompareHex(a: string, b: string): boolean {
     }
 }
 
+/** Constant-time comparison of two short strings (hashed first so lengths never leak). */
+export function safeCompareText(a: string, b: string): boolean {
+    if (typeof a !== 'string' || typeof b !== 'string' || a.length === 0 || b.length === 0) {
+        return false;
+    }
+    return safeCompareHex(sha256Hex(a), sha256Hex(b));
+}
+
 export function generateSixDigitCode(): string {
     return randomInt(0, 1_000_000).toString().padStart(6, '0');
 }
@@ -64,7 +74,9 @@ export function sanitizeAuthUser<T extends Record<string, any>>(user: T | null):
 export interface QrLoginSessionRecord {
     challengeId: string;
     pollSecretHash: string;
-    pairingCode: string;
+    verificationCode: string | null;
+    verificationAttempts: number;
+    approvalMethod: QrApprovalMethod | null;
     status: QrLoginStatus;
     deviceName: string;
     platform: string;
@@ -78,21 +90,41 @@ export interface QrLoginSessionRecord {
     expiresAt: Date;
 }
 
+export interface QrDeviceKeyRecord {
+    keyId: string;
+    userId: string;
+    secretHash: string;
+    label: string;
+    lastUsedAt: Date | null;
+    createdAt: Date;
+}
+
 export interface QrAuthStore {
     createSession(record: QrLoginSessionRecord): Promise<QrLoginSessionRecord>;
     findSessionByChallengeId(challengeId: string): Promise<QrLoginSessionRecord | null>;
-    findActiveSessionByPairingCode(pairingCode: string, now: Date): Promise<QrLoginSessionRecord | null>;
-    markSessionScanned(challengeId: string, userId: string, now: Date): Promise<QrLoginSessionRecord | null>;
-    markSessionApproved(challengeId: string, userId: string, now: Date): Promise<QrLoginSessionRecord | null>;
+    /** pending -> scanned, binding the session to the scanning user and setting the code to confirm. */
+    markSessionScanned(challengeId: string, userId: string, verificationCode: string, now: Date): Promise<QrLoginSessionRecord | null>;
+    /** Counts one wrong confirmation; the session is rejected once maxAttempts is reached. */
+    registerFailedAttempt(challengeId: string, userId: string, maxAttempts: number, now: Date): Promise<QrLoginSessionRecord | null>;
+    /** scanned -> approved, only for the user who scanned the QR code. */
+    markSessionApproved(challengeId: string, userId: string, method: QrApprovalMethod, now: Date): Promise<QrLoginSessionRecord | null>;
     markSessionRejected(challengeId: string, userId: string, now: Date): Promise<QrLoginSessionRecord | null>;
     consumeApprovedSession(challengeId: string, now: Date): Promise<QrLoginSessionRecord | null>;
+
+    createDeviceKey(record: QrDeviceKeyRecord): Promise<QrDeviceKeyRecord>;
+    findDeviceKey(userId: string, keyId: string): Promise<QrDeviceKeyRecord | null>;
+    listDeviceKeys(userId: string): Promise<QrDeviceKeyRecord[]>;
+    deleteDeviceKey(userId: string, keyId: string): Promise<boolean>;
+    touchDeviceKey(userId: string, keyId: string, now: Date): Promise<void>;
 }
 
 function toSessionRecord(doc: any): QrLoginSessionRecord {
     return {
         challengeId: doc.challengeId,
         pollSecretHash: doc.pollSecretHash,
-        pairingCode: doc.pairingCode,
+        verificationCode: doc.verificationCode ?? null,
+        verificationAttempts: Number(doc.verificationAttempts) || 0,
+        approvalMethod: doc.approvalMethod ?? null,
         status: doc.status,
         deviceName: doc.deviceName,
         platform: doc.platform,
@@ -107,6 +139,17 @@ function toSessionRecord(doc: any): QrLoginSessionRecord {
     };
 }
 
+function toDeviceKeyRecord(doc: any): QrDeviceKeyRecord {
+    return {
+        keyId: doc.keyId,
+        userId: doc.userId.toString(),
+        secretHash: doc.secretHash,
+        label: doc.label,
+        lastUsedAt: doc.lastUsedAt ? new Date(doc.lastUsedAt) : null,
+        createdAt: new Date(doc.createdAt)
+    };
+}
+
 export class MongoQrAuthStore implements QrAuthStore {
     async createSession(record: QrLoginSessionRecord): Promise<QrLoginSessionRecord> {
         const doc = await QrLoginSessionModel.create(record);
@@ -118,27 +161,21 @@ export class MongoQrAuthStore implements QrAuthStore {
         return doc ? toSessionRecord(doc) : null;
     }
 
-    async findActiveSessionByPairingCode(pairingCode: string, now: Date): Promise<QrLoginSessionRecord | null> {
-        const doc = await QrLoginSessionModel.findOne({
-            pairingCode,
-            status: { $in: ['pending', 'scanned'] },
-            expiresAt: { $gt: now }
-        }).lean();
-        return doc ? toSessionRecord(doc) : null;
-    }
-
-    async markSessionScanned(challengeId: string, userId: string, now: Date): Promise<QrLoginSessionRecord | null> {
+    async markSessionScanned(
+        challengeId: string,
+        userId: string,
+        verificationCode: string,
+        now: Date
+    ): Promise<QrLoginSessionRecord | null> {
         const doc = await QrLoginSessionModel.findOneAndUpdate(
-            {
-                challengeId,
-                status: 'pending',
-                expiresAt: { $gt: now }
-            },
+            { challengeId, status: 'pending', expiresAt: { $gt: now } },
             {
                 $set: {
                     status: 'scanned',
                     scannedByUserId: new mongoose.Types.ObjectId(userId),
-                    scannedAt: now
+                    scannedAt: now,
+                    verificationCode,
+                    verificationAttempts: 0
                 }
             },
             { new: true }
@@ -146,47 +183,58 @@ export class MongoQrAuthStore implements QrAuthStore {
         return doc ? toSessionRecord(doc) : null;
     }
 
-    async markSessionApproved(challengeId: string, userId: string, now: Date): Promise<QrLoginSessionRecord | null> {
-        const userObjectId = new mongoose.Types.ObjectId(userId);
+    async registerFailedAttempt(
+        challengeId: string,
+        userId: string,
+        maxAttempts: number,
+        now: Date
+    ): Promise<QrLoginSessionRecord | null> {
         const doc = await QrLoginSessionModel.findOneAndUpdate(
             {
                 challengeId,
-                expiresAt: { $gt: now },
-                $or: [
-                    { status: 'pending' },
-                    { status: 'scanned', scannedByUserId: userObjectId },
-                    { status: 'scanned', scannedByUserId: null }
-                ]
+                status: 'scanned',
+                scannedByUserId: new mongoose.Types.ObjectId(userId),
+                expiresAt: { $gt: now }
             },
-            {
-                $set: {
-                    status: 'approved',
-                    approvedByUserId: userObjectId,
-                    approvedAt: now
+            [
+                { $set: { verificationAttempts: { $add: [{ $ifNull: ['$verificationAttempts', 0] }, 1] } } },
+                {
+                    $set: {
+                        status: {
+                            $cond: [{ $gte: ['$verificationAttempts', maxAttempts] }, 'rejected', '$status']
+                        }
+                    }
                 }
-            },
+            ],
+            { new: true }
+        ).lean();
+        return doc ? toSessionRecord(doc) : null;
+    }
+
+    async markSessionApproved(
+        challengeId: string,
+        userId: string,
+        method: QrApprovalMethod,
+        now: Date
+    ): Promise<QrLoginSessionRecord | null> {
+        const userObjectId = new mongoose.Types.ObjectId(userId);
+        const doc = await QrLoginSessionModel.findOneAndUpdate(
+            { challengeId, status: 'scanned', scannedByUserId: userObjectId, expiresAt: { $gt: now } },
+            { $set: { status: 'approved', approvedByUserId: userObjectId, approvedAt: now, approvalMethod: method } },
             { new: true }
         ).lean();
         return doc ? toSessionRecord(doc) : null;
     }
 
     async markSessionRejected(challengeId: string, userId: string, now: Date): Promise<QrLoginSessionRecord | null> {
-        const userObjectId = new mongoose.Types.ObjectId(userId);
         const doc = await QrLoginSessionModel.findOneAndUpdate(
             {
                 challengeId,
-                expiresAt: { $gt: now },
-                $or: [
-                    { status: 'pending' },
-                    { status: 'scanned', scannedByUserId: userObjectId },
-                    { status: 'scanned', scannedByUserId: null }
-                ]
+                status: 'scanned',
+                scannedByUserId: new mongoose.Types.ObjectId(userId),
+                expiresAt: { $gt: now }
             },
-            {
-                $set: {
-                    status: 'rejected'
-                }
-            },
+            { $set: { status: 'rejected' } },
             { new: true }
         ).lean();
         return doc ? toSessionRecord(doc) : null;
@@ -194,25 +242,54 @@ export class MongoQrAuthStore implements QrAuthStore {
 
     async consumeApprovedSession(challengeId: string, now: Date): Promise<QrLoginSessionRecord | null> {
         const doc = await QrLoginSessionModel.findOneAndUpdate(
-            {
-                challengeId,
-                status: 'approved',
-                expiresAt: { $gt: now }
-            },
-            {
-                $set: {
-                    status: 'consumed',
-                    consumedAt: now
-                }
-            },
+            { challengeId, status: 'approved', expiresAt: { $gt: now } },
+            { $set: { status: 'consumed', consumedAt: now } },
             { new: true }
         ).lean();
         return doc ? toSessionRecord(doc) : null;
+    }
+
+    async createDeviceKey(record: QrDeviceKeyRecord): Promise<QrDeviceKeyRecord> {
+        const doc = await QrDeviceKeyModel.create({
+            ...record,
+            userId: new mongoose.Types.ObjectId(record.userId)
+        });
+        return toDeviceKeyRecord(doc);
+    }
+
+    async findDeviceKey(userId: string, keyId: string): Promise<QrDeviceKeyRecord | null> {
+        const doc = await QrDeviceKeyModel.findOne({ keyId, userId: new mongoose.Types.ObjectId(userId) }).lean();
+        return doc ? toDeviceKeyRecord(doc) : null;
+    }
+
+    async listDeviceKeys(userId: string): Promise<QrDeviceKeyRecord[]> {
+        const docs = await QrDeviceKeyModel.find({ userId: new mongoose.Types.ObjectId(userId) })
+            .sort({ createdAt: 1 })
+            .lean();
+        return docs.map(toDeviceKeyRecord);
+    }
+
+    async deleteDeviceKey(userId: string, keyId: string): Promise<boolean> {
+        const result = await QrDeviceKeyModel.deleteOne({ keyId, userId: new mongoose.Types.ObjectId(userId) });
+        return result.deletedCount > 0;
+    }
+
+    async touchDeviceKey(userId: string, keyId: string, now: Date): Promise<void> {
+        await QrDeviceKeyModel.updateOne(
+            { keyId, userId: new mongoose.Types.ObjectId(userId) },
+            { $set: { lastUsedAt: now } }
+        );
     }
 }
 
 export class InMemoryQrAuthStore implements QrAuthStore {
     private sessions = new Map<string, QrLoginSessionRecord>();
+    private deviceKeys = new Map<string, QrDeviceKeyRecord>();
+
+    private findLive(challengeId: string, now: Date): QrLoginSessionRecord | null {
+        const s = this.sessions.get(challengeId);
+        return s && s.expiresAt.getTime() > now.getTime() ? s : null;
+    }
 
     async createSession(record: QrLoginSessionRecord): Promise<QrLoginSessionRecord> {
         const copy = { ...record };
@@ -225,58 +302,97 @@ export class InMemoryQrAuthStore implements QrAuthStore {
         return found ? { ...found } : null;
     }
 
-    async findActiveSessionByPairingCode(pairingCode: string, now: Date): Promise<QrLoginSessionRecord | null> {
-        for (const s of this.sessions.values()) {
-            if (
-                s.pairingCode === pairingCode &&
-                (s.status === 'pending' || s.status === 'scanned') &&
-                s.expiresAt.getTime() > now.getTime()
-            ) {
-                return { ...s };
-            }
-        }
-        return null;
-    }
-
-    async markSessionScanned(challengeId: string, userId: string, now: Date): Promise<QrLoginSessionRecord | null> {
-        const s = this.sessions.get(challengeId);
-        if (!s || s.status !== 'pending' || s.expiresAt.getTime() <= now.getTime()) return null;
+    async markSessionScanned(
+        challengeId: string,
+        userId: string,
+        verificationCode: string,
+        now: Date
+    ): Promise<QrLoginSessionRecord | null> {
+        const s = this.findLive(challengeId, now);
+        if (!s || s.status !== 'pending') return null;
         s.status = 'scanned';
         s.scannedByUserId = userId;
         s.scannedAt = now;
+        s.verificationCode = verificationCode;
+        s.verificationAttempts = 0;
         return { ...s };
     }
 
-    async markSessionApproved(challengeId: string, userId: string, now: Date): Promise<QrLoginSessionRecord | null> {
-        const s = this.sessions.get(challengeId);
-        if (!s || s.expiresAt.getTime() <= now.getTime()) return null;
-        const canApprove =
-            s.status === 'pending' ||
-            (s.status === 'scanned' && (!s.scannedByUserId || s.scannedByUserId === userId));
-        if (!canApprove) return null;
+    async registerFailedAttempt(
+        challengeId: string,
+        userId: string,
+        maxAttempts: number,
+        now: Date
+    ): Promise<QrLoginSessionRecord | null> {
+        const s = this.findLive(challengeId, now);
+        if (!s || s.status !== 'scanned' || s.scannedByUserId !== userId) return null;
+        s.verificationAttempts += 1;
+        if (s.verificationAttempts >= maxAttempts) {
+            s.status = 'rejected';
+        }
+        return { ...s };
+    }
+
+    async markSessionApproved(
+        challengeId: string,
+        userId: string,
+        method: QrApprovalMethod,
+        now: Date
+    ): Promise<QrLoginSessionRecord | null> {
+        const s = this.findLive(challengeId, now);
+        if (!s || s.status !== 'scanned' || s.scannedByUserId !== userId) return null;
         s.status = 'approved';
         s.approvedByUserId = userId;
         s.approvedAt = now;
+        s.approvalMethod = method;
         return { ...s };
     }
 
     async markSessionRejected(challengeId: string, userId: string, now: Date): Promise<QrLoginSessionRecord | null> {
-        const s = this.sessions.get(challengeId);
-        if (!s || s.expiresAt.getTime() <= now.getTime()) return null;
-        const canReject =
-            s.status === 'pending' ||
-            (s.status === 'scanned' && (!s.scannedByUserId || s.scannedByUserId === userId));
-        if (!canReject) return null;
+        const s = this.findLive(challengeId, now);
+        if (!s || s.status !== 'scanned' || s.scannedByUserId !== userId) return null;
         s.status = 'rejected';
         return { ...s };
     }
 
     async consumeApprovedSession(challengeId: string, now: Date): Promise<QrLoginSessionRecord | null> {
-        const s = this.sessions.get(challengeId);
-        if (!s || s.status !== 'approved' || s.expiresAt.getTime() <= now.getTime()) return null;
+        const s = this.findLive(challengeId, now);
+        if (!s || s.status !== 'approved') return null;
         s.status = 'consumed';
         s.consumedAt = now;
         return { ...s };
+    }
+
+    async createDeviceKey(record: QrDeviceKeyRecord): Promise<QrDeviceKeyRecord> {
+        const copy = { ...record };
+        this.deviceKeys.set(copy.keyId, copy);
+        return { ...copy };
+    }
+
+    async findDeviceKey(userId: string, keyId: string): Promise<QrDeviceKeyRecord | null> {
+        const k = this.deviceKeys.get(keyId);
+        return k && k.userId === userId ? { ...k } : null;
+    }
+
+    async listDeviceKeys(userId: string): Promise<QrDeviceKeyRecord[]> {
+        return [...this.deviceKeys.values()]
+            .filter((k) => k.userId === userId)
+            .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+            .map((k) => ({ ...k }));
+    }
+
+    async deleteDeviceKey(userId: string, keyId: string): Promise<boolean> {
+        const k = this.deviceKeys.get(keyId);
+        if (!k || k.userId !== userId) return false;
+        this.deviceKeys.delete(keyId);
+        return true;
+    }
+
+    async touchDeviceKey(userId: string, keyId: string, now: Date): Promise<void> {
+        const k = this.deviceKeys.get(keyId);
+        if (k && k.userId === userId) {
+            k.lastUsedAt = now;
+        }
     }
 }
 
@@ -285,6 +401,20 @@ export interface CreateSessionInput {
     platform?: string;
     ipAddress?: string;
     userAgent?: string;
+}
+
+export type ApproveSessionInput =
+    | { method: 'code'; code: string }
+    | { method: 'passkey'; keyId: string; keySecret: string };
+
+export type QrPollStatus = 'pending' | 'scanned' | 'rejected' | 'expired' | 'approved';
+
+export interface QrPollResult {
+    status: QrPollStatus;
+    userId?: string;
+    expiresAt?: string;
+    verificationCode?: string;
+    formattedCode?: string;
 }
 
 export class QrAuthService {
@@ -296,30 +426,19 @@ export class QrAuthService {
         this.now = now;
     }
 
+    /** Desktop side: only a QR code is shown at first, no code is handed out yet. */
     async createSession(input: CreateSessionInput = {}) {
         const current = this.now();
         const challengeId = randomBytes(24).toString('hex');
         const pollSecret = randomBytes(24).toString('hex');
-        const pollSecretHash = sha256Hex(pollSecret);
-
-        let pairingCode = '';
-        for (let attempt = 0; attempt < 10; attempt++) {
-            const candidate = generateSixDigitCode();
-            const existing = await this.store.findActiveSessionByPairingCode(candidate, current);
-            if (!existing) {
-                pairingCode = candidate;
-                break;
-            }
-        }
-        if (!pairingCode) {
-            throw new QrAuthError(503, 'Impossible de générer un code de couplage unique. Réessayez.');
-        }
-
         const expiresAt = new Date(current.getTime() + QR_SESSION_TTL_MS);
-        const record: QrLoginSessionRecord = {
+
+        await this.store.createSession({
             challengeId,
-            pollSecretHash,
-            pairingCode,
+            pollSecretHash: sha256Hex(pollSecret),
+            verificationCode: null,
+            verificationAttempts: 0,
+            approvalMethod: null,
             status: 'pending',
             deviceName: (input.deviceName || 'VEXT Desktop').slice(0, 80),
             platform: (input.platform || 'Unknown').slice(0, 60),
@@ -331,41 +450,20 @@ export class QrAuthService {
             approvedAt: null,
             consumedAt: null,
             expiresAt
-        };
-
-        await this.store.createSession(record);
+        });
 
         return {
             challengeId,
             pollSecret,
-            pairingCode,
-            formattedCode: formatThreeThreeCode(pairingCode),
             qrPayload: buildQrPayload(challengeId),
             expiresAt: expiresAt.toISOString(),
             expiresIn: Math.floor(QR_SESSION_TTL_MS / 1000)
         };
     }
 
-    async inspectSession(userId: string, input: { challengeId?: string; pairingCode?: string }) {
-        const current = this.now();
-        const challengeId = input.challengeId?.trim();
-        const rawCode = input.pairingCode?.trim();
-
-        let session: QrLoginSessionRecord | null = null;
-        if (challengeId) {
-            session = await this.store.findSessionByChallengeId(challengeId);
-        } else if (rawCode) {
-            const digits = normalizeSixDigits(rawCode);
-            if (digits.length !== 6) {
-                throw new QrAuthError(400, 'Veuillez saisir le code à 6 chiffres affiché sur l\'ordinateur.');
-            }
-            session = await this.store.findActiveSessionByPairingCode(digits, current);
-        } else {
-            throw new QrAuthError(400, 'QR code ou code à 6 chiffres requis.');
-        }
-
+    private assertSessionOpenFor(session: QrLoginSessionRecord | null, userId: string, current: Date): QrLoginSessionRecord {
         if (!session) {
-            throw new QrAuthError(404, rawCode && !challengeId ? 'Code inconnu ou expiré. Vérifiez le code affiché sur l\'ordinateur.' : 'Session QR introuvable ou expirée.');
+            throw new QrAuthError(404, 'Session QR introuvable ou expirée.');
         }
         if (session.expiresAt.getTime() <= current.getTime()) {
             throw new QrAuthError(410, 'Ce QR code a expiré.');
@@ -376,12 +474,27 @@ export class QrAuthService {
         if (session.status === 'consumed' || session.status === 'approved') {
             throw new QrAuthError(409, 'Cette session a déjà été utilisée.');
         }
-        if (session.status === 'scanned' && session.scannedByUserId && session.scannedByUserId !== userId) {
+        if (session.status === 'scanned' && session.scannedByUserId !== userId) {
             throw new QrAuthError(409, 'Cette session est déjà en cours de validation sur un autre appareil.');
         }
+        return session;
+    }
+
+    /**
+     * Mobile side, right after the scan: locks the session to this user and makes the desktop
+     * show the verification code. The code itself is never returned to the phone.
+     */
+    async inspectSession(userId: string, challengeId: string) {
+        const current = this.now();
+        const id = String(challengeId || '').trim();
+        if (!id) {
+            throw new QrAuthError(400, 'QR code requis.');
+        }
+
+        let session = this.assertSessionOpenFor(await this.store.findSessionByChallengeId(id), userId, current);
 
         if (session.status === 'pending') {
-            const updated = await this.store.markSessionScanned(session.challengeId, userId, current);
+            const updated = await this.store.markSessionScanned(session.challengeId, userId, generateSixDigitCode(), current);
             if (!updated) {
                 throw new QrAuthError(409, 'Impossible de verrouiller cette session QR.');
             }
@@ -390,45 +503,63 @@ export class QrAuthService {
 
         return {
             challengeId: session.challengeId,
-            pairingCode: session.pairingCode,
-            formattedCode: formatThreeThreeCode(session.pairingCode),
             deviceName: session.deviceName,
             platform: session.platform,
             ipAddress: session.ipAddress,
-            expiresAt: session.expiresAt.toISOString()
+            expiresAt: session.expiresAt.toISOString(),
+            attemptsLeft: Math.max(0, QR_MAX_VERIFICATION_ATTEMPTS - session.verificationAttempts)
         };
     }
 
-    async approveSession(userId: string, challengeId: string) {
+    /** Grants the desktop session only after the code shown on the desktop or a device passkey is confirmed. */
+    async approveSession(userId: string, challengeId: string, input: ApproveSessionInput) {
         const current = this.now();
-        const session = await this.store.findSessionByChallengeId(challengeId.trim());
-        if (!session) {
-            throw new QrAuthError(404, 'Session QR introuvable.');
-        }
-        if (session.expiresAt.getTime() <= current.getTime()) {
-            throw new QrAuthError(410, 'Ce QR code a expiré.');
-        }
-        if (session.status === 'rejected') {
-            throw new QrAuthError(410, 'Cette session a déjà été refusée.');
-        }
-        if (session.status === 'consumed' || session.status === 'approved') {
-            throw new QrAuthError(409, 'Cette session a déjà été utilisée.');
-        }
-        if (session.status === 'scanned' && session.scannedByUserId && session.scannedByUserId !== userId) {
-            throw new QrAuthError(409, 'Cette session appartient à un autre utilisateur.');
+        const session = this.assertSessionOpenFor(
+            await this.store.findSessionByChallengeId(String(challengeId || '').trim()),
+            userId,
+            current
+        );
+        if (session.status !== 'scanned' || !session.verificationCode) {
+            throw new QrAuthError(409, 'Scannez d\'abord le QR code affiché sur l\'ordinateur.');
         }
 
-        const approved = await this.store.markSessionApproved(session.challengeId, userId, current);
+        const confirmed = input.method === 'code'
+            ? safeCompareText(normalizeSixDigits(input.code), session.verificationCode)
+            : await this.verifyDeviceKey(userId, input.keyId, input.keySecret);
+
+        if (!confirmed) {
+            const failed = await this.store.registerFailedAttempt(
+                session.challengeId,
+                userId,
+                QR_MAX_VERIFICATION_ATTEMPTS,
+                current
+            );
+            const attemptsLeft = failed ? Math.max(0, QR_MAX_VERIFICATION_ATTEMPTS - failed.verificationAttempts) : 0;
+            if (!failed || failed.status === 'rejected') {
+                throw new QrAuthError(410, 'Trop d\'essais incorrects. La demande de connexion a été annulée.');
+            }
+            throw new QrAuthError(
+                400,
+                input.method === 'code'
+                    ? `Code incorrect. ${attemptsLeft} essai(s) restant(s).`
+                    : `Passkey invalide. ${attemptsLeft} essai(s) restant(s).`
+            );
+        }
+
+        const approved = await this.store.markSessionApproved(session.challengeId, userId, input.method, current);
         if (!approved) {
             throw new QrAuthError(409, 'La session ne peut plus être approuvée.');
         }
+        if (input.method === 'passkey') {
+            await this.store.touchDeviceKey(userId, input.keyId, current);
+        }
 
-        return { success: true, status: 'approved' as const };
+        return { success: true, status: 'approved' as const, method: input.method };
     }
 
     async rejectSession(userId: string, challengeId: string) {
         const current = this.now();
-        const session = await this.store.findSessionByChallengeId(challengeId.trim());
+        const session = await this.store.findSessionByChallengeId(String(challengeId || '').trim());
         if (!session) {
             throw new QrAuthError(404, 'Session QR introuvable.');
         }
@@ -438,7 +569,7 @@ export class QrAuthService {
         if (session.status === 'consumed' || session.status === 'approved') {
             throw new QrAuthError(409, 'Cette session a déjà été approuvée.');
         }
-        if (session.status === 'scanned' && session.scannedByUserId && session.scannedByUserId !== userId) {
+        if (session.status !== 'scanned' || session.scannedByUserId !== userId) {
             throw new QrAuthError(409, 'Cette session appartient à un autre utilisateur.');
         }
 
@@ -450,18 +581,14 @@ export class QrAuthService {
         return { success: true, status: 'rejected' as const };
     }
 
-    async pollSession(
-        challengeId: string,
-        pollSecret: string
-    ): Promise<{ status: 'pending' | 'scanned' | 'rejected' | 'expired' | 'approved'; userId?: string; expiresAt?: string }> {
+    async pollSession(challengeId: string, pollSecret: string): Promise<QrPollResult> {
         const current = this.now();
         const session = await this.store.findSessionByChallengeId(challengeId.trim());
         if (!session) {
             return { status: 'expired' };
         }
 
-        const expectedHash = sha256Hex(pollSecret);
-        if (!safeCompareHex(expectedHash, session.pollSecretHash)) {
+        if (!safeCompareHex(sha256Hex(pollSecret), session.pollSecretHash)) {
             throw new QrAuthError(401, 'Secret de session invalide.');
         }
 
@@ -474,15 +601,58 @@ export class QrAuthService {
             if (!consumed || !consumed.approvedByUserId) {
                 return { status: 'expired' };
             }
+            return { status: 'approved', userId: consumed.approvedByUserId };
+        }
+
+        if (session.status === 'scanned' && session.verificationCode) {
             return {
-                status: 'approved',
-                userId: consumed.approvedByUserId
+                status: 'scanned',
+                expiresAt: session.expiresAt.toISOString(),
+                verificationCode: session.verificationCode,
+                formattedCode: formatThreeThreeCode(session.verificationCode)
             };
         }
 
-        return {
-            status: session.status,
-            expiresAt: session.expiresAt.toISOString()
-        };
+        return { status: session.status, expiresAt: session.expiresAt.toISOString() };
+    }
+
+    /**
+     * Enrolls a new passkey for this phone. The caller must have re-checked the account password,
+     * so that holding an unlocked, signed-in phone is not enough to create one.
+     */
+    async enrollDeviceKey(userId: string, label?: string) {
+        const current = this.now();
+        const existing = await this.store.listDeviceKeys(userId);
+        const overflow = existing.length - (QR_MAX_DEVICE_KEYS_PER_USER - 1);
+        for (const stale of existing.slice(0, Math.max(0, overflow))) {
+            await this.store.deleteDeviceKey(userId, stale.keyId);
+        }
+
+        const keyId = randomBytes(16).toString('hex');
+        const keySecret = randomBytes(32).toString('hex');
+        await this.store.createDeviceKey({
+            keyId,
+            userId,
+            secretHash: sha256Hex(keySecret),
+            label: (label || 'VEXT Mobile').slice(0, 80),
+            lastUsedAt: null,
+            createdAt: current
+        });
+
+        return { keyId, keySecret };
+    }
+
+    async revokeDeviceKey(userId: string, keyId: string) {
+        const deleted = await this.store.deleteDeviceKey(userId, String(keyId || '').trim());
+        if (!deleted) {
+            throw new QrAuthError(404, 'Passkey introuvable.');
+        }
+        return { success: true };
+    }
+
+    private async verifyDeviceKey(userId: string, keyId: string, keySecret: string): Promise<boolean> {
+        if (!keyId || !keySecret) return false;
+        const key = await this.store.findDeviceKey(userId, keyId.trim());
+        return Boolean(key) && safeCompareHex(sha256Hex(keySecret), key!.secretHash);
     }
 }

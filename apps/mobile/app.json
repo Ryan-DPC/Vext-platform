@@ -49,7 +49,12 @@
           "enableBackgroundPlayback": false
         }
       ],
-      "expo-secure-store",
+      [
+        "expo-secure-store",
+        {
+          "faceIDPermission": "VEXT Mobile utilise Face ID pour valider vos connexions sur ordinateur avec votre passkey."
+        }
+      ],
       [
         "expo-splash-screen",
         {

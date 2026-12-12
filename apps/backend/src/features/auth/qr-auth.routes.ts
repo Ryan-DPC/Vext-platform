@@ -8,6 +8,7 @@ import { QrAuthError, QrAuthService, sanitizeAuthUser } from './qr-auth.service'
 export interface QrAuthRoutesDeps {
     service?: QrAuthService;
     findUserById?: (userId: string) => Promise<any | null>;
+    verifyPassword?: (plain: string, hash: string) => Promise<boolean>;
 }
 
 const defaultFindUserById = async (userId: string) => {
@@ -19,6 +20,7 @@ const defaultFindUserById = async (userId: string) => {
 export function createQrAuthRoutes(deps: QrAuthRoutesDeps = {}) {
     const service = deps.service ?? new QrAuthService();
     const findUserById = deps.findUserById ?? defaultFindUserById;
+    const verifyPassword = deps.verifyPassword ?? ((plain: string, hash: string) => Bun.password.verify(plain, hash));
 
     return new Elysia({ prefix: '/api/auth/qr' })
         .use(jwt({
@@ -86,7 +88,9 @@ export function createQrAuthRoutes(deps: QrAuthRoutesDeps = {}) {
                     return {
                         success: true,
                         status: result.status,
-                        expiresAt: result.expiresAt
+                        expiresAt: result.expiresAt,
+                        verificationCode: result.verificationCode,
+                        formattedCode: result.formattedCode
                     };
                 }
 
@@ -133,17 +137,8 @@ export function createQrAuthRoutes(deps: QrAuthRoutesDeps = {}) {
                 return { success: false, message: 'Trop de scans effectués. Patientez un instant.' };
             }
 
-            // Typed codes are guessable, so they get a tighter budget than QR scans.
-            if (!body.challengeId && body.pairingCode && !allow(`qr-code-entry:${authUser.id}`, 10, 5 * 60_000)) {
-                set.status = 429;
-                return { success: false, message: 'Trop de codes saisis. Patientez quelques minutes.' };
-            }
-
             try {
-                const session = await service.inspectSession(authUser.id, {
-                    challengeId: body.challengeId,
-                    pairingCode: body.pairingCode
-                });
+                const session = await service.inspectSession(authUser.id, body.challengeId);
                 return { success: true, session };
             } catch (err: any) {
                 set.status = err instanceof QrAuthError ? err.status : 500;
@@ -151,14 +146,18 @@ export function createQrAuthRoutes(deps: QrAuthRoutesDeps = {}) {
             }
         }, {
             body: t.Object({
-                challengeId: t.Optional(t.String()),
-                pairingCode: t.Optional(t.String())
+                challengeId: t.String({ minLength: 1, maxLength: 128 })
             })
         })
         .post('/approve', async ({ body, authUser, set }) => {
             if (!authUser) {
                 set.status = 401;
                 return { success: false, message: 'Authentification requise.' };
+            }
+            // Per-session attempts are capped in the service; this caps guessing across sessions.
+            if (!allow(`qr-approve:${authUser.id}`, 20, 5 * 60_000)) {
+                set.status = 429;
+                return { success: false, message: 'Trop de tentatives. Patientez quelques minutes.' };
             }
 
             try {
@@ -171,15 +170,87 @@ export function createQrAuthRoutes(deps: QrAuthRoutesDeps = {}) {
                     set.status = 403;
                     return { success: false, message: 'Veuillez d\'abord vérifier votre adresse e-mail.' };
                 }
-                return await service.approveSession(authUser.id, body.challengeId);
+
+                if (body.method === 'code') {
+                    if (!body.code) {
+                        set.status = 400;
+                        return { success: false, message: 'Saisissez le code affiché sur l\'ordinateur.' };
+                    }
+                    return await service.approveSession(authUser.id, body.challengeId, { method: 'code', code: body.code });
+                }
+
+                if (!body.keyId || !body.keySecret) {
+                    set.status = 400;
+                    return { success: false, message: 'Passkey manquant.' };
+                }
+                return await service.approveSession(authUser.id, body.challengeId, {
+                    method: 'passkey',
+                    keyId: body.keyId,
+                    keySecret: body.keySecret
+                });
             } catch (err: any) {
                 set.status = err instanceof QrAuthError ? err.status : 500;
                 return { success: false, message: err?.message || 'Impossible d\'approuver la session.' };
             }
         }, {
             body: t.Object({
-                challengeId: t.String({ minLength: 1 })
+                challengeId: t.String({ minLength: 1, maxLength: 128 }),
+                method: t.Union([t.Literal('code'), t.Literal('passkey')]),
+                code: t.Optional(t.String({ maxLength: 16 })),
+                keyId: t.Optional(t.String({ maxLength: 64 })),
+                keySecret: t.Optional(t.String({ maxLength: 128 }))
             })
+        })
+        .post('/device-keys', async ({ body, authUser, set }) => {
+            if (!authUser) {
+                set.status = 401;
+                return { success: false, message: 'Authentification requise.' };
+            }
+            if (!allow(`qr-device-key:${authUser.id}`, 5, 15 * 60_000)) {
+                set.status = 429;
+                return { success: false, message: 'Trop de tentatives. Réessayez plus tard.' };
+            }
+
+            try {
+                const user = await findUserById(authUser.id);
+                if (!user) {
+                    set.status = 404;
+                    return { success: false, message: 'Utilisateur introuvable.' };
+                }
+                if (!user.password) {
+                    set.status = 400;
+                    return { success: false, message: 'Ce compte n\'a pas de mot de passe défini.' };
+                }
+                // The password is what stops someone holding an unlocked phone from enrolling their own passkey.
+                if (!(await verifyPassword(body.password, user.password))) {
+                    set.status = 401;
+                    return { success: false, message: 'Mot de passe incorrect.' };
+                }
+
+                const key = await service.enrollDeviceKey(authUser.id, body.label);
+                return { success: true, ...key };
+            } catch (err: any) {
+                set.status = err instanceof QrAuthError ? err.status : 500;
+                return { success: false, message: err?.message || 'Impossible d\'activer le passkey.' };
+            }
+        }, {
+            body: t.Object({
+                password: t.String({ minLength: 1, maxLength: 256 }),
+                label: t.Optional(t.String({ maxLength: 80 }))
+            })
+        })
+        .delete('/device-keys/:keyId', async ({ params, authUser, set }) => {
+            if (!authUser) {
+                set.status = 401;
+                return { success: false, message: 'Authentification requise.' };
+            }
+
+            try {
+                return await service.revokeDeviceKey(authUser.id, params.keyId);
+            } catch (err: any) {
+                set.status = err instanceof QrAuthError ? err.status : 500;
+                return { success: false, message: err?.message || 'Impossible de supprimer le passkey.' };
+            }
         })
         .post('/reject', async ({ body, authUser, set }) => {
             if (!authUser) {
