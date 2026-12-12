@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { avatarSrc, onAvatarError } from '@/utils/avatar'
 import { ref, onMounted, onUnmounted, computed, watch, nextTick } from 'vue'
 import { useGameStore } from '../stores/gameStore'
 import { useCategoryStore } from '../stores/categoryStore'
@@ -1113,7 +1114,7 @@ const openGameMenu = (event: MouseEvent, game: any) => {
             <template v-else>
                 <div v-for="friend in filteredFriends" :key="friend.id" class="friend-item">
                     <div class="friend-avatar">
-                        <img :src="friend.profile_pic || '/default-avatar.svg'" alt="Avatar">
+                        <img :src="avatarSrc(friend.profile_pic)" :alt="friend.username" @error="onAvatarError">
                         <div class="status-dot" :class="friend.status"></div>
                     </div>
                     <div class="friend-info">

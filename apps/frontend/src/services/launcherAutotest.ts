@@ -1,8 +1,24 @@
 import type { Router } from 'vue-router'
 import tauriAPI from '@/tauri-adapter'
 import { useDownloadStore } from '@/stores/downloadStore'
+import { useNotificationStore } from '@/stores/notificationStore'
+import { DEFAULT_AVATAR_SRC } from '@/utils/avatar'
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+/** Untranslated vue-i18n keys (e.g. `settings.tabs.Storage`) visible on the current page. */
+function findRawI18nKeys(): string[] {
+  const text = document.body?.innerText || ''
+  return [...new Set(text.match(/\bsettings\.[a-z_]+\.[A-Za-z_]+\b/g) || [])]
+}
+
+/** Avatar images that failed to load even after the placeholder fallback. */
+function findBrokenAvatars(): string[] {
+  return [...document.querySelectorAll<HTMLImageElement>('img')]
+    .filter((img) => img.complete && img.naturalWidth === 0 && img.getAttribute('src') !== DEFAULT_AVATAR_SRC)
+    .filter((img) => /avatar|pdp|friend/i.test(`${img.className} ${img.parentElement?.className || ''}`))
+    .map((img) => img.getAttribute('src') || '(empty src)')
+}
 
 export async function runLauncherAutotestIfRequested(router: Router) {
   const dir = await tauriAPI.getAutotestDir()
@@ -29,6 +45,25 @@ export async function runLauncherAutotestIfRequested(router: Router) {
       } else {
         log(`Navigation OK: ${route}`)
       }
+      const rawKeys = findRawI18nKeys()
+      if (rawKeys.length) errors.push(`Clés de traduction brutes sur ${route}: ${rawKeys.join(', ')}`)
+      const brokenAvatars = findBrokenAvatars()
+      if (brokenAvatars.length) errors.push(`Avatars cassés sur ${route}: ${brokenAvatars.join(', ')}`)
+    }
+    log('Traductions et avatars vérifiés sur chaque page')
+
+    const notificationStore = useNotificationStore()
+    await notificationStore.fetchNotifications()
+    if (!notificationStore.loaded) {
+      errors.push('Notifications: chargement depuis le serveur impossible')
+    } else {
+      if (notificationStore.notifications.some((n) => /Bienvenue sur VEXT|VEXT Chess/.test(n.message))) {
+        errors.push('Notifications: une notification de test codée en dur est encore affichée')
+      }
+      await notificationStore.markAllAsRead()
+      await notificationStore.fetchNotifications()
+      if (notificationStore.unreadCount !== 0) errors.push('Notifications: « Tout marquer comme lu » ne tient pas après rechargement')
+      else log('Notifications persistées et marquées comme lues OK')
     }
 
     const downloadStore = useDownloadStore()
@@ -57,6 +92,7 @@ export async function runLauncherAutotestIfRequested(router: Router) {
     downloadStore.cancelActive()
     if (downloadStore.active !== null) errors.push('cancelActive() n’a pas nettoyé active')
     if (downloadStore.history[0]?.status !== 'cancelled') errors.push('cancelActive() n’a pas enregistré cancelled dans history')
+    if (downloadStore.hasActivity) errors.push('Widget de téléchargement encore actif après la fin du téléchargement')
     downloadStore.clearHistory()
     log('DownloadManager (file, pause, reprise, annulation, historique) OK')
 

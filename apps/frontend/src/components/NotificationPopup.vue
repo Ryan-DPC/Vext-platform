@@ -19,7 +19,7 @@ const handleNotificationClick = (notification: any) => {
   }
 }
 
-const formatDate = (date: Date) => {
+const formatDate = (date: Date | string) => {
   return new Intl.DateTimeFormat('fr-FR', {
     hour: '2-digit',
     minute: '2-digit',

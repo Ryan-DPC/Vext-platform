@@ -1,12 +1,15 @@
 import { createI18n } from 'vue-i18n'
 
-const messages = {
+export const messages = {
     English: {
         settings: {
             title: '{tab} SETTINGS',
             tabs: {
                 Account: 'Account',
                 Profile: 'Profile',
+                Application: 'Application',
+                Storage: 'Storage',
+                Integrations: 'Integrations',
                 Security: 'Security',
                 Notifications: 'Notifications',
                 Appearance: 'Appearance',
@@ -78,6 +81,9 @@ const messages = {
             tabs: {
                 Account: 'Compte',
                 Profile: 'Profil',
+                Application: 'Application',
+                Storage: 'Stockage',
+                Integrations: 'Intégrations',
                 Security: 'Sécurité',
                 Notifications: 'Notifications',
                 Appearance: 'Apparence',
@@ -149,6 +155,9 @@ const messages = {
             tabs: {
                 Account: 'Cuenta',
                 Profile: 'Perfil',
+                Application: 'Aplicación',
+                Storage: 'Almacenamiento',
+                Integrations: 'Integraciones',
                 Security: 'Seguridad',
                 Notifications: 'Notificaciones',
                 Appearance: 'Apariencia',

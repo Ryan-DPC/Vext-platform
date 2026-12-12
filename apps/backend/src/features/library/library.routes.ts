@@ -4,6 +4,16 @@ import { jwt } from '@elysiajs/jwt';
 import { JWT_SECRET } from '../../config/jwt';
 import { libraryService } from './library.service';
 import { WebSocketService } from '../../services/websocket.service';
+import { notifyUser } from '../notifications/notifications.service';
+
+function notifyGameAdded(userId: string, gameName: string | undefined): void {
+    void notifyUser(userId, {
+        title: 'Jeu ajouté',
+        message: `${gameName || 'Le jeu'} a été ajouté à votre bibliothèque.`,
+        type: 'success',
+        actionUrl: '/library'
+    });
+}
 
 export const libraryRoutes = new Elysia({ prefix: '/api/library' })
     .use(jwt({
@@ -46,6 +56,7 @@ export const libraryRoutes = new Elysia({ prefix: '/api/library' })
                         },
                         newBalance: result.remainingBalance
                     });
+                    notifyGameAdded(userId, result.game_name);
                 }
 
                 return result;
@@ -70,6 +81,7 @@ export const libraryRoutes = new Elysia({ prefix: '/api/library' })
                         },
                         newBalance: result.remainingBalance
                     });
+                    notifyGameAdded(userId, result.game_name);
                 }
                 return result;
             } catch (err: any) {
@@ -108,6 +120,18 @@ export const libraryRoutes = new Elysia({ prefix: '/api/library' })
                     // Notification to seller
                     WebSocketService.publish(sellerId, 'transaction:seller_notification', {
                         message: `You sold a game for ${result.sellerAmount} CHF`
+                    });
+                    void notifyUser((user as any).id, {
+                        title: 'Achat confirmé',
+                        message: 'Le jeu d\'occasion a été ajouté à votre bibliothèque.',
+                        type: 'success',
+                        actionUrl: '/library'
+                    });
+                    void notifyUser(sellerId, {
+                        title: 'Vente réalisée',
+                        message: `Vous avez vendu un jeu pour ${result.sellerAmount} CHF.`,
+                        type: 'success',
+                        actionUrl: '/wallet'
                     });
                 }
 
