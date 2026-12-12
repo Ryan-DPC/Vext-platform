@@ -6,7 +6,9 @@ import { coverPlaceholder, resolveCovers, type CoverRequest, type CoverResult } 
 type CoverMap = Record<string, CoverResult>
 type PendingCoverMap = Record<string, true>
 
-const COVER_CACHE_STORAGE_KEY = 'vext:cover-cache:v1'
+// v2: v1 could hold misses resolved before server-side fixes, which kept generated covers for a week
+const COVER_CACHE_STORAGE_KEY = 'vext:cover-cache:v2'
+const LEGACY_COVER_CACHE_KEYS = ['vext:cover-cache:v1']
 /** Resolved covers are reused across app launches for this long. */
 export const COVER_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000
 
@@ -31,16 +33,21 @@ export function loadCoverCache(now: number = Date.now()): CoverMap {
     }
 }
 
-/** Saves resolved covers, keeping the original save time so entries still expire after the TTL. */
+/**
+ * Saves resolved covers, keeping the original save time so entries still expire after the TTL.
+ * Misses (no poster and no header) are not persisted: they are asked again at the next launch.
+ */
 export function saveCoverCache(covers: CoverMap, now: number = Date.now()) {
     try {
+        for (const legacyKey of LEGACY_COVER_CACHE_KEYS) localStorage.removeItem(legacyKey)
+        const hits = Object.fromEntries(Object.entries(covers).filter(([, cover]) => !!(cover?.poster || cover?.header)))
         let savedAt = now
         const raw = localStorage.getItem(COVER_CACHE_STORAGE_KEY)
         if (raw) {
             const previous = JSON.parse(raw) as Partial<StoredCoverCache>
             if (typeof previous?.savedAt === 'number' && now - previous.savedAt <= COVER_CACHE_TTL_MS) savedAt = previous.savedAt
         }
-        const payload: StoredCoverCache = { savedAt, covers }
+        const payload: StoredCoverCache = { savedAt, covers: hits }
         localStorage.setItem(COVER_CACHE_STORAGE_KEY, JSON.stringify(payload))
     } catch {
         // Storage full or unavailable: covers are simply resolved again next launch
@@ -201,11 +208,11 @@ export const useGameStore = defineStore('game', {
             if (pending.length === 0) return
             this.pendingCovers = { ...this.pendingCovers, ...Object.fromEntries(pending.map(r => [r.key, true as const])) }
             try {
-                const resolved = await resolveCovers(pending)
-                if (Object.keys(resolved).length) {
-                    this.covers = { ...this.covers, ...resolved }
+                // Covers are applied batch by batch so the library fills in progressively
+                await resolveCovers(pending, (batch) => {
+                    this.covers = { ...this.covers, ...batch }
                     saveCoverCache(this.covers)
-                }
+                })
             } finally {
                 // Unresolved keys fall back to the platform image or the generated cover
                 const remaining = { ...this.pendingCovers }

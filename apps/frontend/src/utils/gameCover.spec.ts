@@ -1,5 +1,6 @@
-import { describe, it, expect } from 'vitest'
-import { coverPlaceholder, isCoverPlaceholder, wrapTitle } from './gameCover'
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import axios from 'axios'
+import { coverPlaceholder, isCoverPlaceholder, resolveCovers, wrapTitle } from './gameCover'
 
 const decodeSvg = (uri: string) => decodeURIComponent(uri.slice(uri.indexOf(',') + 1))
 
@@ -34,5 +35,30 @@ describe('gameCover', () => {
 
   it('falls back to a generic label for empty names', () => {
     expect(decodeSvg(coverPlaceholder(''))).toContain('Unknown game')
+  })
+
+  describe('resolveCovers', () => {
+    afterEach(() => vi.restoreAllMocks())
+
+    it('falls back to the Steam catalog when the artwork service fails', async () => {
+      const post = vi.spyOn(axios, 'post').mockImplementation(async (url: string) => {
+        if (url === '/artwork/resolve') throw new Error('404')
+        return { data: { 42: { poster: 'https://steam/p.jpg', header: 'https://steam/h.jpg' } } }
+      })
+      const result = await resolveCovers([{ key: 'steam:42', appid: 42, name: 'A' }, { key: 'epic:x', name: 'X' }])
+      expect(result['steam:42']?.poster).toBe('https://steam/p.jpg')
+      expect(result['epic:x']).toBeUndefined()
+      expect(post).toHaveBeenCalledWith('/steam-catalog/images', { appids: [42] })
+    })
+
+    it('reports each batch as it is resolved', async () => {
+      vi.spyOn(axios, 'post').mockImplementation(async (_url: string, body: any) => ({
+        data: Object.fromEntries(body.items.map((i: any) => [i.key, { poster: 'p', header: null, source: 'steam' }]))
+      }))
+      const batches: number[] = []
+      const requests = Array.from({ length: 30 }, (_, i) => ({ key: `steam:${i + 1}`, appid: i + 1, name: `G${i}` }))
+      await resolveCovers(requests, (batch) => batches.push(Object.keys(batch).length))
+      expect(batches).toEqual([25, 5])
+    })
   })
 })
