@@ -9,6 +9,7 @@ export interface NotificationStore {
     markRead: typeof Notifications.markRead;
     markAllRead: typeof Notifications.markAllRead;
     remove: typeof Notifications.remove;
+    removeAll: typeof Notifications.removeAll;
 }
 
 /**
@@ -16,6 +17,7 @@ export interface NotificationStore {
  * POST   /api/notifications/:id/read   : marks one notification as read.
  * POST   /api/notifications/read-all   : marks every notification as read.
  * DELETE /api/notifications/:id        : deletes one notification.
+ * DELETE /api/notifications            : deletes every notification of the user.
  */
 export function createNotificationsRoutes(store: NotificationStore = Notifications) {
     return new Elysia({ prefix: '/api/notifications' })
@@ -37,6 +39,7 @@ export function createNotificationsRoutes(store: NotificationStore = Notificatio
         .post('/:id/read', async ({ user, params }) => ({ success: true, updated: await store.markRead(String(user.id), params.id) }), {
             params: t.Object({ id: ObjectIdString() })
         })
+        .delete('/', async ({ user }) => ({ success: true, deleted: await store.removeAll(String(user.id)) }))
         .delete('/:id', async ({ user, params, set }) => {
             const removed = await store.remove(String(user.id), params.id);
             if (!removed) set.status = 404;

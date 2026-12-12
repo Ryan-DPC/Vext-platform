@@ -74,6 +74,32 @@ describe('notificationStore', () => {
     expect(store.unreadCount).toBe(1)
   })
 
+  it('deletes one notification on the server', async () => {
+    mocked.get.mockResolvedValue({ data: [make('a', true, '2026-12-11T10:00:00Z'), make('b', false, '2026-12-12T10:00:00Z')] })
+    mocked.delete.mockResolvedValue({ data: { success: true } })
+    const store = useNotificationStore()
+    await store.fetchNotifications()
+    await store.removeNotification('a')
+    expect(mocked.delete).toHaveBeenCalledWith('/notifications/a')
+    expect(store.notifications.map((n) => n.id)).toEqual(['b'])
+  })
+
+  it('deletes all notifications, and restores them if the server fails', async () => {
+    mocked.get.mockResolvedValue({ data: [make('a', false, '2026-12-12T10:00:00Z')] })
+    const store = useNotificationStore()
+    await store.fetchNotifications()
+
+    mocked.delete.mockRejectedValueOnce(new Error('offline'))
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    await store.removeAll()
+    expect(store.notifications).toHaveLength(1)
+
+    mocked.delete.mockResolvedValueOnce({ data: { success: true } })
+    await store.removeAll()
+    expect(mocked.delete).toHaveBeenLastCalledWith('/notifications')
+    expect(store.notifications).toEqual([])
+  })
+
   it('clears everything on sign-out', async () => {
     mocked.get.mockResolvedValue({ data: [make('a', false, '2026-12-12T10:00:00Z')] })
     const store = useNotificationStore()

@@ -37,6 +37,11 @@ function memoryStore() {
             unread.forEach((r) => { r.read = true; });
             return unread.length;
         },
+        removeAll: async (userId: string) => {
+            const before = rows.length;
+            for (let i = rows.length - 1; i >= 0; i--) if (rows[i]!.userId === userId) rows.splice(i, 1);
+            return before - rows.length;
+        },
         remove: async (userId: string, id: string) => {
             const index = rows.findIndex((r) => r.userId === userId && r.id === id);
             if (index >= 0) rows.splice(index, 1);
@@ -101,6 +106,37 @@ describe('notifications API', () => {
     test("cannot delete another user's notification", async () => {
         const res = await call(createRoutes(memoryStore() as any), 'DELETE', '/0000000000000000000000b1');
         expect(res.status).toBe(404);
+    });
+});
+
+describe('notification deletion', () => {
+    test('deletes one notification of the user', async () => {
+        const store = memoryStore();
+        const res = await call(createRoutes(store as any), 'DELETE', `/${N1}`);
+        expect(await res.json()).toEqual({ success: true });
+        expect(store.rows.map((r) => r.id)).not.toContain(N1);
+    });
+
+    test("delete all only removes the signed-in user's notifications", async () => {
+        const store = memoryStore();
+        const app = createRoutes(store as any);
+        const res = await call(app, 'DELETE', '');
+        expect(await res.json()).toEqual({ success: true, deleted: 2 });
+        expect(await (await call(app, 'GET', '')).json()).toEqual([]);
+        expect(store.rows.filter((r) => r.userId === OTHER_ID)).toHaveLength(1);
+    });
+});
+
+describe('welcome notifications', () => {
+    test('point new accounts to the library and the integrations, never the store', async () => {
+        const { sendWelcomeNotifications, WELCOME_NOTIFICATIONS } = await import('./welcome');
+        const sent: NotificationInput[] = [];
+        await sendWelcomeNotifications(USER_ID, async (_id, input) => { sent.push(input); return null; });
+        expect(sent.map((n) => n.actionUrl).sort()).toEqual(['/library', '/settings?tab=Integrations']);
+        expect(sent.every((n) => n.dedupeKey)).toBe(true);
+        expect(WELCOME_NOTIFICATIONS.some((n) => /boutique|\/store/i.test(`${n.message}${n.actionUrl}`))).toBe(false);
+        // The library tip is created last, so it is the newest one on top of the list.
+        expect(sent.at(-1)!.actionUrl).toBe('/library');
     });
 });
 

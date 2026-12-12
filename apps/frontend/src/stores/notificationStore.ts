@@ -94,6 +94,18 @@ export const useNotificationStore = defineStore('notification', {
             }
         },
 
+        async removeAll() {
+            const previous = this.notifications
+            if (previous.length === 0) return
+            this.notifications = []
+            try {
+                await axios.delete('/notifications')
+            } catch (error) {
+                this.notifications = previous
+                console.error('Failed to delete notifications:', error)
+            }
+        },
+
         clear() {
             this.notifications = []
             this.loaded = false

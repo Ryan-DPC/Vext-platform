@@ -49,6 +49,14 @@ const getIcon = (type: string) => {
           <button v-if="notificationStore.unreadCount > 0" @click="notificationStore.markAllAsRead" class="mark-read-btn">
             Tout marquer comme lu
           </button>
+          <button
+            v-if="notificationStore.notifications.length > 0"
+            class="clear-all-btn"
+            title="Supprimer toutes les notifications"
+            @click="notificationStore.removeAll"
+          >
+            <i class="fas fa-trash"></i>
+          </button>
           <button class="close-btn" @click="closePopup"><i class="fas fa-times"></i></button>
         </div>
       </div>
@@ -77,6 +85,13 @@ const getIcon = (type: string) => {
             <p class="message">{{ notification.message }}</p>
           </div>
           <div v-if="!notification.read" class="unread-dot"></div>
+          <button
+            class="delete-btn"
+            title="Supprimer"
+            @click.stop="notificationStore.removeNotification(notification.id)"
+          >
+            <i class="fas fa-trash"></i>
+          </button>
         </div>
       </div>
     </div>
@@ -148,6 +163,34 @@ const getIcon = (type: string) => {
   padding: 0;
 }
 .mark-read-btn:hover { text-decoration: underline; }
+
+.clear-all-btn {
+  background: none;
+  border: none;
+  color: #b0b9c3;
+  cursor: pointer;
+  font-size: 0.85rem;
+  padding: 0;
+}
+.clear-all-btn:hover { color: #ff6b81; }
+
+.delete-btn {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  background: rgba(0, 0, 0, 0.35);
+  border: none;
+  border-radius: 6px;
+  color: #b0b9c3;
+  cursor: pointer;
+  font-size: 0.8rem;
+  padding: 5px 7px;
+  opacity: 0;
+  transition: opacity 0.15s, color 0.15s;
+}
+.notification-item:hover .delete-btn,
+.delete-btn:focus-visible { opacity: 1; }
+.delete-btn:hover { color: #ff6b81; }
 
 .close-btn {
   background: none;

@@ -138,6 +138,12 @@ export class Notifications {
         return res.deletedCount > 0;
     }
 
+    static async removeAll(userId: string): Promise<number> {
+        if (!mongoose.isValidObjectId(userId)) return 0;
+        const res = await NotificationModel.deleteMany({ user_id: userId });
+        return res.deletedCount;
+    }
+
     /** Keeps only the most recent MAX_NOTIFICATIONS_PER_USER notifications of a user. */
     static async prune(userId: string): Promise<void> {
         try {
