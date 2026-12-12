@@ -282,13 +282,18 @@ export class SteamCatalogService {
         return ids.length;
     }
 
-    /** Images demandées par l'application (Bibliothèque) : renvoie poster + bannière, en les récupérant si besoin. */
-    static async imagesFor(appids: number[]) {
+    /**
+     * Returns the catalog documents (appid, poster_image, header_image) for the given apps,
+     * fetching Steam assets first when they are missing or older than a week.
+     * Only URLs actually reported by Steam are stored, never guessed ones.
+     */
+    static async ensureAssets(appids: number[]): Promise<Map<number, { poster_image?: string; header_image?: string }>> {
         const ids = [...new Set(appids)].filter(n => Number.isInteger(n) && n > 0).slice(0, 100);
         const WEEK = 7 * 24 * 3600 * 1000;
-        let docs: any[] = await SteamApp.find({ appid: { $in: ids } }).select('appid poster_image header_image assets_fetched_at').lean();
+        const projection = 'appid poster_image header_image assets_fetched_at';
+        let docs: any[] = await SteamApp.find({ appid: { $in: ids } }).select(projection).lean();
         const known = new Set(docs.map(d => d.appid));
-        // jeux absents de la base (ex. hors liste) : on crée une fiche minimale pour pouvoir y rattacher leurs visuels
+        // Apps missing from the catalog (e.g. sub-apps): create a minimal record to attach their assets to
         const missing = ids.filter(id => !known.has(id));
         const stale = docs
             .filter(d => !d.assets_fetched_at || Date.now() - new Date(d.assets_fetched_at).getTime() > WEEK)
@@ -303,17 +308,24 @@ export class SteamCatalogService {
                 }
                 await this.fetchAssets(toFetch);
                 this.fillPlaceholders(missing);
-                docs = await SteamApp.find({ appid: { $in: ids } }).select('appid poster_image header_image').lean();
+                docs = await SteamApp.find({ appid: { $in: ids } }).select(projection).lean();
             } catch (e: any) {
-                console.warn(`[SteamCatalog] imagesFor: ${e.message}`);
+                console.warn(`[SteamCatalog] ensureAssets: ${e.message}`);
             }
         }
+        return new Map(docs.map(d => [d.appid, { poster_image: d.poster_image || undefined, header_image: d.header_image || undefined }]));
+    }
+
+    /** Poster + header for the app (used by the store grid), falling back to the conventional CDN paths. */
+    static async imagesFor(appids: number[]) {
+        const ids = [...new Set(appids)].filter(n => Number.isInteger(n) && n > 0).slice(0, 100);
+        const assets = await this.ensureAssets(ids);
         const out: Record<string, { poster: string; header: string }> = {};
         for (const id of ids) {
-            const d = docs.find(x => x.appid === id);
+            const a = assets.get(id);
             out[id] = {
-                poster: d?.poster_image || `${assetBase(id)}/library_600x900.jpg`,
-                header: d?.header_image || `${assetBase(id)}/header.jpg`
+                poster: a?.poster_image || `${assetBase(id)}/library_600x900.jpg`,
+                header: a?.header_image || `${assetBase(id)}/header.jpg`
             };
         }
         return out;
