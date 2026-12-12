@@ -2,7 +2,10 @@ import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto
 import mongoose from 'mongoose';
 import { QrApprovalMethod, QrDeviceKeyModel, QrLoginSessionModel, QrLoginStatus } from '@vext/database';
 
-export const QR_SESSION_TTL_MS = 180_000; // 3 minutes
+/** How long an unscanned QR code stays valid; the desktop silently renews it. */
+export const QR_SESSION_TTL_MS = 60_000;
+/** Once scanned, the number shown on the desktop stays valid this long, so a late scan still works. */
+export const QR_VERIFICATION_TTL_MS = 120_000;
 export const QR_MAX_VERIFICATION_ATTEMPTS = 5;
 export const QR_MAX_DEVICE_KEYS_PER_USER = 5;
 
@@ -102,8 +105,14 @@ export interface QrDeviceKeyRecord {
 export interface QrAuthStore {
     createSession(record: QrLoginSessionRecord): Promise<QrLoginSessionRecord>;
     findSessionByChallengeId(challengeId: string): Promise<QrLoginSessionRecord | null>;
-    /** pending -> scanned, binding the session to the scanning user and setting the code to confirm. */
-    markSessionScanned(challengeId: string, userId: string, verificationCode: string, now: Date): Promise<QrLoginSessionRecord | null>;
+    /** pending -> scanned, binding the session to the scanning user, setting the code to confirm and its new expiry. */
+    markSessionScanned(
+        challengeId: string,
+        userId: string,
+        verificationCode: string,
+        now: Date,
+        expiresAt: Date
+    ): Promise<QrLoginSessionRecord | null>;
     /** Counts one wrong confirmation; the session is rejected once maxAttempts is reached. */
     registerFailedAttempt(challengeId: string, userId: string, maxAttempts: number, now: Date): Promise<QrLoginSessionRecord | null>;
     /** scanned -> approved, only for the user who scanned the QR code. */
@@ -165,7 +174,8 @@ export class MongoQrAuthStore implements QrAuthStore {
         challengeId: string,
         userId: string,
         verificationCode: string,
-        now: Date
+        now: Date,
+        expiresAt: Date
     ): Promise<QrLoginSessionRecord | null> {
         const doc = await QrLoginSessionModel.findOneAndUpdate(
             { challengeId, status: 'pending', expiresAt: { $gt: now } },
@@ -175,7 +185,8 @@ export class MongoQrAuthStore implements QrAuthStore {
                     scannedByUserId: new mongoose.Types.ObjectId(userId),
                     scannedAt: now,
                     verificationCode,
-                    verificationAttempts: 0
+                    verificationAttempts: 0,
+                    expiresAt
                 }
             },
             { new: true }
@@ -306,7 +317,8 @@ export class InMemoryQrAuthStore implements QrAuthStore {
         challengeId: string,
         userId: string,
         verificationCode: string,
-        now: Date
+        now: Date,
+        expiresAt: Date
     ): Promise<QrLoginSessionRecord | null> {
         const s = this.findLive(challengeId, now);
         if (!s || s.status !== 'pending') return null;
@@ -315,6 +327,7 @@ export class InMemoryQrAuthStore implements QrAuthStore {
         s.scannedAt = now;
         s.verificationCode = verificationCode;
         s.verificationAttempts = 0;
+        s.expiresAt = expiresAt;
         return { ...s };
     }
 
@@ -494,7 +507,15 @@ export class QrAuthService {
         let session = this.assertSessionOpenFor(await this.store.findSessionByChallengeId(id), userId, current);
 
         if (session.status === 'pending') {
-            const updated = await this.store.markSessionScanned(session.challengeId, userId, generateSixDigitCode(), current);
+            // A scan in the QR's last second still leaves time to read and type the number.
+            const verificationExpiresAt = new Date(current.getTime() + QR_VERIFICATION_TTL_MS);
+            const updated = await this.store.markSessionScanned(
+                session.challengeId,
+                userId,
+                generateSixDigitCode(),
+                current,
+                verificationExpiresAt
+            );
             if (!updated) {
                 throw new QrAuthError(409, 'Impossible de verrouiller cette session QR.');
             }

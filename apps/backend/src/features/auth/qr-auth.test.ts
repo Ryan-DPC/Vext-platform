@@ -327,11 +327,47 @@ describe('QR Auth API', () => {
         expect(hijackReject.status).toBe(409);
     });
 
-    test('expiration: the code stops working when the 3 minute session expires', async () => {
+    test('expiration: an unscanned QR code expires after 60 seconds', async () => {
+        const harness = makeHarness();
+        const created = await callApi(harness.app, 'POST', '/session');
+        expect(created.data.expiresIn).toBe(60);
+
+        harness.advanceMs(61_000);
+
+        expect((await pollOnce(harness.app, created)).data.status).toBe('expired');
+        const inspected = await callApi(harness.app, 'POST', '/inspect', {
+            token: user1Token(),
+            body: { challengeId: created.data.challengeId }
+        });
+        expect(inspected.status).toBe(410);
+    });
+
+    test('expiration: a scan in the last second still leaves 2 minutes to type the number', async () => {
+        const harness = makeHarness();
+        const created = await callApi(harness.app, 'POST', '/session');
+
+        harness.advanceMs(59_000);
+        const inspected = await callApi(harness.app, 'POST', '/inspect', {
+            token: user1Token(),
+            body: { challengeId: created.data.challengeId }
+        });
+        expect(inspected.status).toBe(200);
+        const code = (await pollOnce(harness.app, created)).data.verificationCode;
+
+        harness.advanceMs(90_000);
+        const approved = await callApi(harness.app, 'POST', '/approve', {
+            token: user1Token(),
+            body: { challengeId: created.data.challengeId, method: 'code', code }
+        });
+        expect(approved.status).toBe(200);
+        expect((await pollOnce(harness.app, created)).data.token).toBeString();
+    });
+
+    test('expiration: the number stops working 2 minutes after the scan', async () => {
         const harness = makeHarness();
         const { created, code } = await createAndScan(harness.app);
 
-        harness.advanceMs(181_000);
+        harness.advanceMs(121_000);
 
         const approved = await callApi(harness.app, 'POST', '/approve', {
             token: user1Token(),
