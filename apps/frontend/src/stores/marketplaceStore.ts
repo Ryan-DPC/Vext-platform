@@ -2,6 +2,12 @@ import { defineStore } from 'pinia'
 import axios from 'axios'
 import { socketService } from '../services/socket'
 import { useUserStore } from './userStore'
+import { createRequestSequence, filterKey, isFresh } from '../utils/requestCache'
+
+/** Listings fetched less than this long ago are shown without refetching. */
+export const USED_GAMES_TTL_MS = 30_000
+
+const usedGamesSequence = createRequestSequence()
 
 export const useMarketplaceStore = defineStore('marketplace', {
     state: () => ({
@@ -9,12 +15,26 @@ export const useMarketplaceStore = defineStore('marketplace', {
         ownedGames: [] as any[],
         activeSales: [] as any[],
         transactions: [] as any[],
-        isLoading: false
+        /** True only during the very first load, when there is nothing to show yet. */
+        isLoading: false,
+        /** True once listings have been fetched at least once (successfully or not). */
+        loaded: false,
+        activeSalesLoaded: false,
+        transactionsLoaded: false,
+        loadedFilterKey: '',
+        fetchedAt: 0
     }),
     actions: {
+        /**
+         * Stale-while-revalidate: current listings stay displayed while a refresh
+         * (or a filter change) runs, and a fresh result is reused without any request.
+         */
         async fetchUsedGames(filters: any = {}, force = false) {
-            if (!force && this.usedGames.length > 0 && Object.keys(filters).length === 0) return
-            this.isLoading = true
+            const key = filterKey({ minPrice: filters.minPrice, maxPrice: filters.maxPrice, genre: filters.genre, sort: filters.sort })
+            if (!force && this.loaded && key === this.loadedFilterKey && isFresh(this.fetchedAt, USED_GAMES_TTL_MS)) return
+
+            const requestId = usedGamesSequence.next()
+            if (!this.loaded) this.isLoading = true
             try {
                 const params = new URLSearchParams()
                 if (filters.minPrice) params.set('minPrice', filters.minPrice)
@@ -23,13 +43,34 @@ export const useMarketplaceStore = defineStore('marketplace', {
                 if (filters.sort) params.set('sort', filters.sort)
 
                 const response = await axios.get(`/game-ownership/marketplace?${params}`)
+                if (!usedGamesSequence.isLatest(requestId)) return
                 this.usedGames = response.data || []
+                this.loadedFilterKey = key
+                this.fetchedAt = Date.now()
             } catch (error) {
                 console.error('Failed to fetch used games:', error)
-                this.usedGames = []
+                // Keep the last known listings on screen rather than blanking the page
+                if (!this.loaded) this.usedGames = []
             } finally {
-                this.isLoading = false
+                if (usedGamesSequence.isLatest(requestId)) {
+                    this.loaded = true
+                    this.isLoading = false
+                }
             }
+        },
+        /** Clears every cached marketplace data, e.g. on logout. */
+        reset() {
+            usedGamesSequence.next()
+            this.usedGames = []
+            this.ownedGames = []
+            this.activeSales = []
+            this.transactions = []
+            this.isLoading = false
+            this.loaded = false
+            this.activeSalesLoaded = false
+            this.transactionsLoaded = false
+            this.loadedFilterKey = ''
+            this.fetchedAt = 0
         },
         async fetchOwnedGames() {
             try {
@@ -46,7 +87,9 @@ export const useMarketplaceStore = defineStore('marketplace', {
                 this.activeSales = response.data || []
             } catch (error) {
                 console.error('Failed to fetch active sales:', error)
-                this.activeSales = []
+                if (!this.activeSalesLoaded) this.activeSales = []
+            } finally {
+                this.activeSalesLoaded = true
             }
         },
         async fetchTransactions() {
@@ -55,7 +98,9 @@ export const useMarketplaceStore = defineStore('marketplace', {
                 this.transactions = response.data || []
             } catch (error) {
                 console.error('Failed to fetch transactions:', error)
-                this.transactions = []
+                if (!this.transactionsLoaded) this.transactions = []
+            } finally {
+                this.transactionsLoaded = true
             }
         },
         async buyUsedGame(ownershipToken: string, sellerId: string) {
@@ -134,7 +179,7 @@ export const useMarketplaceStore = defineStore('marketplace', {
         async deleteListing(ownershipToken: string) {
             try {
                 await axios.delete(`/game-ownership/marketplace/${ownershipToken}`)
-                await this.fetchUsedGames()
+                await this.fetchUsedGames({}, true)
             } catch (error) {
                 throw error
             }

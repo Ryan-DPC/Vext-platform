@@ -10,6 +10,8 @@ import GlassCard from '../components/ui/GlassCard.vue';
 import GlassButton from '../components/ui/GlassButton.vue';
 import PageHeader from '../components/ui/PageHeader.vue';
 import SkeletonCard from '../components/ui/SkeletonCard.vue';
+import { useDelayedFlag } from '../composables/useDelayedFlag';
+import FadeImage from '../components/ui/FadeImage.vue';
 
 const defaultGameImg = `${getApiUrl()}/public/default-game.svg`;
 
@@ -21,6 +23,9 @@ const rarityFilter = ref('')
 const searchQuery = ref('')
 const minPriceFilter = ref<number | ''>('')
 const maxPriceFilter = ref<number | ''>('')
+
+// Skeletons only for a slow first load; fast responses go straight to the content
+const showSkeletons = useDelayedFlag(() => !itemStore.loaded)
 
 const filteredItems = computed(() => {
   return itemStore.storeItems.filter((item: any) => {
@@ -171,14 +176,14 @@ const equipItem = async (itemId: string) => {
           </div>
         </PageHeader>
 
-        <div v-if="itemStore.isLoading" class="items-grid">
+        <div v-if="showSkeletons" class="items-grid">
            <SkeletonCard v-for="n in 8" :key="n" />
         </div>
 
-        <div v-else class="items-grid">
+        <div v-else-if="itemStore.loaded" class="items-grid">
           <GlassCard v-for="item in filteredItems" :key="item.id" :hover-effect="true">
             <div class="card-preview">
-              <img :src="item.image_url || defaultGameImg" loading="lazy" decoding="async">
+              <FadeImage :src="item.image_url || defaultGameImg" :alt="item.name" loading="lazy" decoding="async" />
               <div class="rarity-tag" :class="item.rarity">{{ item.rarity }}</div>
               <div v-if="item.owned" class="owned-overlay"><i class="fas fa-check"></i> Owned</div>
             </div>
@@ -220,7 +225,7 @@ const equipItem = async (itemId: string) => {
           </GlassCard>
         </div>
         
-        <div v-if="!itemStore.isLoading && itemStore.storeItems.length === 0" class="empty-grid">
+        <div v-if="itemStore.loaded && filteredItems.length === 0" class="empty-grid">
             No items found matching your filters.
         </div>
       </div>

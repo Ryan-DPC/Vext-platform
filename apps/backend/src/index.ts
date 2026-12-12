@@ -30,12 +30,15 @@ import { gameFilesRoutes } from './features/games/game-files.routes';
 import { steamCatalogRoutes } from './features/steam-catalog/steam-catalog.routes';
 import { artworkRoutes } from './features/artwork/artwork.routes';
 import { presenceRoutes } from './features/presence/presence.routes';
+import { notificationsRoutes } from './features/notifications/notifications.routes';
+import { repairBrokenDefaultAvatars } from './features/users/defaultAvatar';
 import { setWebSocketServer } from './services/websocket.service';
 import { logger } from './utils/logger';
 import { elysiaErrorHandler, errorResponse, statusToErrorCode } from './utils/error';
 
 // Connect Database
 await connectDB();
+void repairBrokenDefaultAvatars().catch((err) => logger.error(`Default avatar repair failed: ${err?.message ?? err}`));
 
 // Start Redis Cleanup Job (runs daily at 3AM)
 import './jobs/redis-cleanup.job';
@@ -136,6 +139,7 @@ app
     .use(steamCatalogRoutes)
     .use(artworkRoutes)
     .use(presenceRoutes)
+    .use(notificationsRoutes)
     .listen(process.env.PORT || 3000);
 
 // Initialize Global WebSocket Server Reference

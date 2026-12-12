@@ -5,6 +5,8 @@ import { TransactionModel } from './transaction.model';
 import { InvoiceModel } from './invoice.model';
 import { beginTx } from '../../utils/mongoTx';
 import { relayToUsers } from '../../services/wsRelay';
+import { notifyUser } from '../notifications/notifications.service';
+import { walletNotification } from './walletNotification';
 import { logger } from '../../utils/logger';
 
 export const SUPPORTED_CURRENCIES = ['CHF', 'EUR', 'USD', 'GBP'] as const;
@@ -58,6 +60,8 @@ async function notifyWalletUpdated(userId: string, payload: Record<string, unkno
     } catch (err: any) {
         logger.warn(`[Stripe] relay wallet:updated failed for ${userId}: ${err?.message || err}`);
     }
+    const notification = walletNotification(payload);
+    if (notification) await notifyUser(userId, notification);
 }
 
 function getId(ref: string | { id: string } | null | undefined): string | undefined {

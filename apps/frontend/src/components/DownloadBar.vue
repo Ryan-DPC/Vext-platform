@@ -11,23 +11,26 @@ const showHistory = ref(false)
 
 <template>
   <div
-    v-if="(downloadStore.active || downloadStore.queue.length > 0 || downloadStore.history.length > 0) && !downloadStore.activeCardVisible"
+    v-if="(downloadStore.hasActivity || (expanded && downloadStore.history.length > 0)) && !downloadStore.activeCardVisible"
     class="dl-sidebar-widget"
   >
     <!-- Collapsed (60px sidebar): minimal download icon + % + thin bar -->
     <div
       v-if="!expanded"
       class="dl-collapsed"
-      :title="downloadStore.active ? `${downloadStore.active.name} (${downloadStore.active.progress}%)` : `${downloadStore.queue.length} en file`"
+      :title="downloadStore.active ? `${downloadStore.active.name} (${downloadStore.activeProgress}%)` : `${downloadStore.queue.length} en file`"
     >
       <div class="dl-icon-wrap">
         <i class="fas fa-download dl-pulse"></i>
         <span v-if="downloadStore.queue.length > 0" class="dl-badge">+{{ downloadStore.queue.length }}</span>
       </div>
-      <span class="dl-pct">{{ downloadStore.active?.progress ?? 0 }}%</span>
-      <div class="dl-mini-track">
-        <div class="dl-fill" :style="{ width: (downloadStore.active?.progress ?? 0) + '%' }"></div>
-      </div>
+      <template v-if="downloadStore.active">
+        <span class="dl-pct">{{ downloadStore.activeProgress }}%</span>
+        <div class="dl-mini-track">
+          <div class="dl-fill" :style="{ width: downloadStore.activeProgress + '%' }"></div>
+        </div>
+      </template>
+      <span v-else class="dl-pct">En file</span>
     </div>
 
     <!-- Expanded (220px sidebar): compact card -->
@@ -85,11 +88,11 @@ const showHistory = ref(false)
           </div>
         </div>
         <div class="dl-track">
-          <div class="dl-fill" :style="{ width: downloadStore.active.progress + '%' }"></div>
+          <div class="dl-fill" :style="{ width: downloadStore.activeProgress + '%' }"></div>
         </div>
         <div class="dl-meta">
           <span class="dl-sub">
-            {{ downloadStore.active.progress }}%
+            {{ downloadStore.activeProgress }}%
             <template v-if="downloadStore.isPaused"> · En pause</template>
             <template v-else-if="downloadStore.active.speed"> · {{ downloadStore.active.speed }}</template>
             <template v-if="!downloadStore.isPaused && downloadStore.active.eta"> · ETA {{ downloadStore.active.eta }}</template>

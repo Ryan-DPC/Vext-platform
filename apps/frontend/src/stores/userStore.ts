@@ -4,6 +4,8 @@ import { socketService } from '../services/socket'
 import { getApiUrl } from '../utils/url'
 import { useFriendsStore } from './friendsStore'
 import { useSteamPurchaseStore } from './steamPurchaseStore'
+import { useItemStore } from './itemStore'
+import { useMarketplaceStore } from './marketplaceStore'
 
 function sanitizeUser(user: any) {
     if (user && user.profile_pic) {
@@ -146,7 +148,10 @@ export const useUserStore = defineStore('user', {
             this.friendRequests = []
 
             try {
-                useFriendsStore().stopPolling()
+                // Cached per-user data must never be shown to the next account
+                useFriendsStore().reset()
+                useItemStore().reset()
+                useMarketplaceStore().reset()
                 useSteamPurchaseStore().stopPolling()
             } catch {
                 // Ignore if stores unavailable during isolated cleanup

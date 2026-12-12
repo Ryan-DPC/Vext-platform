@@ -103,7 +103,7 @@ class SocketService {
         this.socket.on('friend:request-accepted-notification', (data: any) => {
             console.log('📡 Friend request accepted:', data);
             const friendsStore = useFriendsStore();
-            friendsStore.fetchFriends();
+            void friendsStore.fetchFriends(true);
 
             const toastStore = useToastStore();
             toastStore.success('Friend request accepted');
@@ -190,7 +190,6 @@ class SocketService {
         this.socket.on('transaction:success', (data: any) => {
             console.log('📡 Transaction success:', data);
             const userStore = useUserStore();
-            const notificationStore = useNotificationStore();
             const toastStore = useToastStore();
 
             // Update balance
@@ -199,16 +198,6 @@ class SocketService {
             }
 
             const gameName = data?.game?.game_name || data?.gameName || 'votre jeu';
-            const pricePart = data?.game?.purchase_price != null ? ` pour ${data.game.purchase_price} CHF` : '';
-
-            // Add notification
-            notificationStore.addNotification({
-                title: 'Achat confirmé',
-                message: `Vous avez acheté ${gameName}${pricePart}.`,
-                type: 'success',
-                actionUrl: '/library'
-            });
-
             // Show toast
             toastStore.success(`Achat réussi : ${gameName}`);
         });
@@ -216,19 +205,10 @@ class SocketService {
         this.socket.on('transaction:seller_notification', (data: any) => {
             console.log('📡 Seller notification:', data);
             const userStore = useUserStore();
-            const notificationStore = useNotificationStore();
             const toastStore = useToastStore();
 
             // Fetch profile to get updated balance
             userStore.fetchProfile();
-
-            // Add notification
-            notificationStore.addNotification({
-                title: 'Vente réalisée !',
-                message: data.message,
-                type: 'success',
-                actionUrl: '/profile'
-            });
 
             // Show toast
             toastStore.success(data.message);
@@ -238,7 +218,6 @@ class SocketService {
         this.socket.on('wallet:updated', (data: any) => {
             console.log('📡 Wallet updated:', data);
             const userStore = useUserStore();
-            const notificationStore = useNotificationStore();
             const toastStore = useToastStore();
 
             void userStore.fetchProfile();
@@ -247,30 +226,12 @@ class SocketService {
             const amt = data?.amount != null ? `${Number(data.amount).toFixed(2)} ${data?.currency || 'CHF'}` : '';
             if (data?.type === 'deposit') {
                 toastStore.success(`Dépôt confirmé : +${amt}`);
-                notificationStore.addNotification({
-                    title: 'Portefeuille crédité',
-                    message: `Votre dépôt de ${amt} a été confirmé par Stripe.`,
-                    type: 'success',
-                    actionUrl: '/wallet'
-                });
             } else if (data?.type === 'withdrawal') {
                 toastStore.success(`Retrait envoyé : ${amt}`);
-                notificationStore.addNotification({
-                    title: 'Retrait Stripe Connect',
-                    message: `Un transfert de ${amt} a été envoyé vers votre compte Stripe.`,
-                    type: 'success',
-                    actionUrl: '/wallet'
-                });
             } else if (data?.type === 'refund') {
                 toastStore.info(`Remboursement traité : -${amt}`);
             } else if (data?.type === 'dispute') {
                 toastStore.addToast({ message: 'Portefeuille gelé suite à un litige Stripe.', type: 'warning' });
-                notificationStore.addNotification({
-                    title: 'Litige Stripe ouvert',
-                    message: 'Votre portefeuille est temporairement gelé pendant la vérification du litige.',
-                    type: 'warning',
-                    actionUrl: '/wallet'
-                });
             } else if (data?.type === 'dispute_closed') {
                 if (data?.disputeStatus === 'won' && !data?.walletFrozen) {
                     toastStore.success('Litige clos en votre faveur : portefeuille débloqué.');
@@ -280,6 +241,11 @@ class SocketService {
             } else if (data?.type === 'connect_updated' && data?.payoutsEnabled) {
                 toastStore.success('Compte Stripe Connect activé pour les retraits.');
             }
+        });
+
+        // Persistent notifications, created and stored by the server.
+        this.socket.on('notification:new', (data: any) => {
+            useNotificationStore().receive(data);
         });
 
         console.log('📡 WebSocket event listeners registered');

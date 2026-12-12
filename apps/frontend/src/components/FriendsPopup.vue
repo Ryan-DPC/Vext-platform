@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { avatarSrc, onAvatarError } from '@/utils/avatar'
 import { ref, onMounted, computed } from 'vue'
 import { useFriendsStore } from '../stores/friendsStore'
 import { useLobbyStore } from '../stores/lobbyStore'
@@ -287,7 +288,7 @@ function closePopup() {
           >
             <div class="friend-info">
               <div class="friend-avatar">
-                <img :src="friend.profile_pic || '/assets/images/default-game.svg'" :alt="friend.username">
+                <img :src="avatarSrc(friend.profile_pic)" :alt="friend.username" @error="onAvatarError">
                 <span 
                   class="status-dot" 
                   :style="{ backgroundColor: getStatusColor(friend.status) }"
@@ -351,7 +352,8 @@ function closePopup() {
           >
             <RouterLink :to="`/profile/${request.user_id}`" class="request-link" @click="friendsStore.togglePopup()">
               <img 
-                :src="request.profile_pic || '/assets/images/default-game.svg'" 
+                :src="avatarSrc(request.profile_pic)"
+                @error="onAvatarError"
                 :alt="request.username"
                 class="request-avatar"
               >
