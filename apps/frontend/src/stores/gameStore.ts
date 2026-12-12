@@ -1,6 +1,28 @@
 import { defineStore } from 'pinia'
 import axios from 'axios'
 import tauriAPI from '../tauri-adapter'
+import { coverPlaceholder, resolveCovers, type CoverRequest, type CoverResult } from '../utils/gameCover'
+
+type CoverMap = Record<string, CoverResult>
+
+const steamCoverKey = (g: any) => `steam:${g.app_id}`
+const epicCoverKey = (g: any) => `epic:${g.app_name || g.name}`
+const eaCoverKey = (g: any) => `ea:${g.folder_name || g.name}`
+
+/**
+ * Picks the image to display for a third-party game: resolved poster, then the
+ * landscape header, then the platform-provided image, then a generated placeholder.
+ */
+function coverFields(covers: CoverMap, key: string, name: string, platformImage?: string) {
+    const cover = covers[key]
+    if (cover) {
+        return {
+            image_url: cover.poster || cover.header || coverPlaceholder(name),
+            fallback_header_url: cover.poster ? cover.header : null
+        }
+    }
+    return { image_url: platformImage || coverPlaceholder(name), fallback_header_url: null }
+}
 
 export const useGameStore = defineStore('game', {
     state: () => ({
@@ -13,7 +35,8 @@ export const useGameStore = defineStore('game', {
         featuredGames: [] as any[],
         isLoading: false,
         isScanningSteam: false,
-        isScanningEpic: false
+        isScanningEpic: false,
+        covers: {} as CoverMap
     }),
     getters: {
         getFilteredGames: (state) => (category: string) => {
@@ -26,7 +49,7 @@ export const useGameStore = defineStore('game', {
             const mappedSteam = state.steamGames.map(sg => ({
                 _id: sg.id,
                 game_name: sg.name,
-                image_url: sg.image_url,
+                ...coverFields(state.covers, steamCoverKey(sg), sg.name, sg.image_url),
                 hero_url: sg.hero_url,
                 fallback_logo_url: sg.fallback_logo_url,
                 installed: sg.installed ?? false,
@@ -42,7 +65,8 @@ export const useGameStore = defineStore('game', {
             const mappedEpic = state.epicGames.map(eg => ({
                 _id: eg.id,
                 game_name: eg.name,
-                image_url: eg.image_url,
+                // The Epic scanner only provides a generic store banner: never show it as a cover
+                ...coverFields(state.covers, epicCoverKey(eg), eg.name),
                 hero_url: eg.hero_url,
                 installed: eg.installed ?? false,
                 platform: 'epic',
@@ -56,6 +80,7 @@ export const useGameStore = defineStore('game', {
             const mappedEa = state.eaGames.map(ea => ({
                 _id: ea.id,
                 game_name: ea.name,
+                ...coverFields(state.covers, eaCoverKey(ea), ea.name),
                 installed: ea.installed ?? true,
                 platform: 'ea',
                 folder_name: ea.folder_name,
@@ -114,34 +139,26 @@ export const useGameStore = defineStore('game', {
                 const merged = Array.from(mergedMap.values())
                 merged.sort((a, b) => (a.name || '').toLowerCase().localeCompare((b.name || '').toLowerCase()))
                 this.steamGames = merged
-                // Les vrais posters portrait viennent du catalogue (les jeux récents ont des images à chemin à hash)
-                if (token) void this.applySteamPosters()
+                if (token) void this.applyCovers(this.steamGames.map((g: any) => ({ key: steamCoverKey(g), appid: Number(g.app_id) || undefined, name: g.name })))
             } catch (error) {
                 console.error('Failed to scan Steam games:', error)
             } finally {
                 this.isScanningSteam = false
             }
         },
-        async applySteamPosters() {
-            const ids = this.steamGames.map((g: any) => Number(g.app_id)).filter((n: number) => Number.isInteger(n) && n > 0)
-            for (let i = 0; i < ids.length; i += 100) {
-                try {
-                    const res = await axios.post('/steam-catalog/images', { appids: ids.slice(i, i + 100) })
-                    const map = res.data || {}
-                    this.steamGames = this.steamGames.map((g: any) => {
-                        const img = map[String(g.app_id)]
-                        return img ? { ...g, image_url: img.poster, fallback_header_url: img.header } : g
-                    })
-                } catch {
-                    /* catalogue indisponible : on garde les images par défaut */
-                }
-            }
+        /** Resolves covers server-side (Steam, SteamGridDB, cached) for games not resolved yet. */
+        async applyCovers(requests: CoverRequest[]) {
+            const pending = requests.filter(r => !this.covers[r.key])
+            if (pending.length === 0) return
+            const resolved = await resolveCovers(pending)
+            if (Object.keys(resolved).length) this.covers = { ...this.covers, ...resolved }
         },
         async scanEpicGames() {
             this.isScanningEpic = true
             try {
                 const results = await tauriAPI.scanEpicGames()
                 this.epicGames = results || []
+                void this.applyCovers(this.epicGames.map((g: any) => ({ key: epicCoverKey(g), name: g.name })))
             } catch (error) {
                 console.error('Failed to scan Epic games:', error)
             } finally {
@@ -152,6 +169,7 @@ export const useGameStore = defineStore('game', {
             try {
                 const results = await tauriAPI.scanEaGames()
                 this.eaGames = results || []
+                void this.applyCovers(this.eaGames.map((g: any) => ({ key: eaCoverKey(g), name: g.name })))
             } catch (error) {
                 console.error('Failed to scan EA games:', error)
             }
