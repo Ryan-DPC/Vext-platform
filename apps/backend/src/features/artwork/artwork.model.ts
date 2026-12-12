@@ -11,6 +11,7 @@ const gameArtworkSchema = new Schema({
     header: { type: String, default: null },   // landscape banner, last-resort image
     source: { type: String, default: 'none' }, // steam | steam-cdn | steamgriddb | none
     steamgriddb_tried: { type: Boolean, default: false },
+    chain_version: { type: Number, default: 1 },
     resolved_at: { type: Date, required: true },
     expires_at: { type: Date, required: true, index: true }
 }, { versionKey: false });

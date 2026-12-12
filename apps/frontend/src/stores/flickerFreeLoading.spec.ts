@@ -232,8 +232,22 @@ describe('flicker-free page loading', () => {
     })
 
     it('ignores a corrupted cover cache', () => {
-      localStorage.setItem('vext:cover-cache:v1', '{not json')
+      localStorage.setItem('vext:cover-cache:v2', '{not json')
       expect(loadCoverCache()).toEqual({})
+    })
+
+    it('does not persist misses, so they are resolved again at the next launch', () => {
+      saveCoverCache({
+        'steam:1': { poster: 'p', header: null, source: 'steam' },
+        'steam:2': { poster: null, header: null, source: 'none' }
+      })
+      expect(Object.keys(loadCoverCache())).toEqual(['steam:1'])
+    })
+
+    it('drops the v1 cache that could hold stale misses', () => {
+      localStorage.setItem('vext:cover-cache:v1', JSON.stringify({ savedAt: Date.now(), covers: {} }))
+      saveCoverCache({ 'steam:1': { poster: 'p', header: null, source: 'steam' } })
+      expect(localStorage.getItem('vext:cover-cache:v1')).toBeNull()
     })
   })
 })

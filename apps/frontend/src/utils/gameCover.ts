@@ -12,7 +12,7 @@ export interface CoverResult {
   source: string
 }
 
-const RESOLVE_BATCH_SIZE = 100
+const RESOLVE_BATCH_SIZE = 25
 const TITLE_LINE_LENGTH = 16
 const TITLE_MAX_LINES = 4
 const placeholderCache = new Map<string, string>()
@@ -100,17 +100,46 @@ export function isCoverPlaceholder(src: string | null | undefined): boolean {
   return !!src && src.startsWith('data:image/svg+xml')
 }
 
-/** Resolves covers through the backend fallback chain (Steam, SteamGridDB), in batches. */
-export async function resolveCovers(requests: CoverRequest[]): Promise<Record<string, CoverResult>> {
+/** Old catalog endpoint, used only when the artwork service is unreachable (Steam games only). */
+async function resolveWithSteamCatalog(batch: CoverRequest[]): Promise<Record<string, CoverResult>> {
+  const steam = batch.filter(r => r.appid)
+  if (steam.length === 0) return {}
+  const res = await axios.post('/steam-catalog/images', { appids: steam.map(r => r.appid) })
+  const map = res.data || {}
+  const out: Record<string, CoverResult> = {}
+  for (const request of steam) {
+    const image = map[String(request.appid)]
+    if (image) out[request.key] = { poster: image.poster || null, header: image.header || null, source: 'steam-catalog' }
+  }
+  return out
+}
+
+/**
+ * Resolves covers through the backend fallback chain (Steam, SteamGridDB), in small batches
+ * so that covers appear progressively. Falls back to the Steam catalog endpoint on failure.
+ */
+export async function resolveCovers(
+  requests: CoverRequest[],
+  onBatch?: (batch: Record<string, CoverResult>) => void
+): Promise<Record<string, CoverResult>> {
   const unique = [...new Map(requests.filter(r => r.key && (r.appid || r.name)).map(r => [r.key, r])).values()]
   const out: Record<string, CoverResult> = {}
   for (let i = 0; i < unique.length; i += RESOLVE_BATCH_SIZE) {
+    const batch = unique.slice(i, i + RESOLVE_BATCH_SIZE)
+    let resolved: Record<string, CoverResult> = {}
     try {
-      const res = await axios.post('/artwork/resolve', { items: unique.slice(i, i + RESOLVE_BATCH_SIZE) })
-      Object.assign(out, res.data || {})
+      const res = await axios.post('/artwork/resolve', { items: batch })
+      resolved = res.data || {}
     } catch (error) {
-      console.warn('Cover resolution failed:', error)
+      console.warn('Cover resolution failed, using the Steam catalog:', error)
+      try {
+        resolved = await resolveWithSteamCatalog(batch)
+      } catch (fallbackError) {
+        console.warn('Steam catalog fallback failed:', fallbackError)
+      }
     }
+    Object.assign(out, resolved)
+    if (onBatch && Object.keys(resolved).length) onBatch(resolved)
   }
   return out
 }

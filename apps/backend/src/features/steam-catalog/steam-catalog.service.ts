@@ -286,8 +286,9 @@ export class SteamCatalogService {
      * Returns the catalog documents (appid, poster_image, header_image) for the given apps,
      * fetching Steam assets first when they are missing or older than a week.
      * Only URLs actually reported by Steam are stored, never guessed ones.
+     * With `rethrow`, a Steam failure is propagated so callers can avoid caching an incomplete result.
      */
-    static async ensureAssets(appids: number[]): Promise<Map<number, { poster_image?: string; header_image?: string }>> {
+    static async ensureAssets(appids: number[], options: { rethrow?: boolean } = {}): Promise<Map<number, { poster_image?: string; header_image?: string }>> {
         const ids = [...new Set(appids)].filter(n => Number.isInteger(n) && n > 0).slice(0, 100);
         const WEEK = 7 * 24 * 3600 * 1000;
         const projection = 'appid poster_image header_image assets_fetched_at';
@@ -311,6 +312,7 @@ export class SteamCatalogService {
                 docs = await SteamApp.find({ appid: { $in: ids } }).select(projection).lean();
             } catch (e: any) {
                 console.warn(`[SteamCatalog] ensureAssets: ${e.message}`);
+                if (options.rethrow) throw e;
             }
         }
         return new Map(docs.map(d => [d.appid, { poster_image: d.poster_image || undefined, header_image: d.header_image || undefined }]));
