@@ -8,3 +8,4 @@ export * from './models/QrDeviceKey';
 export * from './models/EmailVerificationLink';
 
 export * from './push';
+export * from './models/Notification';

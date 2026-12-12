@@ -1,6 +1,76 @@
 import { defineStore } from 'pinia'
 import axios from 'axios'
 import tauriAPI from '../tauri-adapter'
+import { coverPlaceholder, resolveCovers, type CoverRequest, type CoverResult } from '../utils/gameCover'
+
+type CoverMap = Record<string, CoverResult>
+type PendingCoverMap = Record<string, true>
+
+const COVER_CACHE_STORAGE_KEY = 'vext:cover-cache:v1'
+/** Resolved covers are reused across app launches for this long. */
+export const COVER_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000
+
+interface StoredCoverCache {
+    savedAt: number
+    covers: CoverMap
+}
+
+/** Reads the covers resolved during previous sessions, so the right artwork shows on first paint. */
+export function loadCoverCache(now: number = Date.now()): CoverMap {
+    try {
+        const raw = localStorage.getItem(COVER_CACHE_STORAGE_KEY)
+        if (!raw) return {}
+        const parsed = JSON.parse(raw) as StoredCoverCache
+        if (!parsed || typeof parsed.savedAt !== 'number' || !parsed.covers || now - parsed.savedAt > COVER_CACHE_TTL_MS) {
+            localStorage.removeItem(COVER_CACHE_STORAGE_KEY)
+            return {}
+        }
+        return parsed.covers
+    } catch {
+        return {}
+    }
+}
+
+/** Saves resolved covers, keeping the original save time so entries still expire after the TTL. */
+export function saveCoverCache(covers: CoverMap, now: number = Date.now()) {
+    try {
+        let savedAt = now
+        const raw = localStorage.getItem(COVER_CACHE_STORAGE_KEY)
+        if (raw) {
+            const previous = JSON.parse(raw) as Partial<StoredCoverCache>
+            if (typeof previous?.savedAt === 'number' && now - previous.savedAt <= COVER_CACHE_TTL_MS) savedAt = previous.savedAt
+        }
+        const payload: StoredCoverCache = { savedAt, covers }
+        localStorage.setItem(COVER_CACHE_STORAGE_KEY, JSON.stringify(payload))
+    } catch {
+        // Storage full or unavailable: covers are simply resolved again next launch
+    }
+}
+
+const steamCoverKey = (g: any) => `steam:${g.app_id}`
+const epicCoverKey = (g: any) => `epic:${g.app_name || g.name}`
+const eaCoverKey = (g: any) => `ea:${g.folder_name || g.name}`
+
+/**
+ * Picks the image to display for a third-party game: resolved poster, then the
+ * landscape header, then the platform-provided image, then a generated placeholder.
+ * While the cover is being resolved, no image is chosen (`cover_pending`), so the
+ * card never shows a first image that is then swapped for another one.
+ */
+export function coverFields(covers: CoverMap, pending: PendingCoverMap, key: string, name: string, platformImage?: string) {
+    const cover = covers[key]
+    if (cover) {
+        return {
+            image_url: cover.poster || cover.header || coverPlaceholder(name),
+            fallback_header_url: cover.poster ? cover.header : null,
+            cover_pending: false
+        }
+    }
+    if (pending[key]) {
+        return { image_url: null, fallback_header_url: null, cover_pending: true }
+    }
+    return { image_url: platformImage || coverPlaceholder(name), fallback_header_url: null, cover_pending: false }
+}
 
 export const useGameStore = defineStore('game', {
     state: () => ({
@@ -13,7 +83,9 @@ export const useGameStore = defineStore('game', {
         featuredGames: [] as any[],
         isLoading: false,
         isScanningSteam: false,
-        isScanningEpic: false
+        isScanningEpic: false,
+        covers: loadCoverCache() as CoverMap,
+        pendingCovers: {} as PendingCoverMap
     }),
     getters: {
         getFilteredGames: (state) => (category: string) => {
@@ -26,7 +98,7 @@ export const useGameStore = defineStore('game', {
             const mappedSteam = state.steamGames.map(sg => ({
                 _id: sg.id,
                 game_name: sg.name,
-                image_url: sg.image_url,
+                ...coverFields(state.covers, state.pendingCovers, steamCoverKey(sg), sg.name, sg.image_url),
                 hero_url: sg.hero_url,
                 fallback_logo_url: sg.fallback_logo_url,
                 installed: sg.installed ?? false,
@@ -42,7 +114,8 @@ export const useGameStore = defineStore('game', {
             const mappedEpic = state.epicGames.map(eg => ({
                 _id: eg.id,
                 game_name: eg.name,
-                image_url: eg.image_url,
+                // The Epic scanner only provides a generic store banner: never show it as a cover
+                ...coverFields(state.covers, state.pendingCovers, epicCoverKey(eg), eg.name),
                 hero_url: eg.hero_url,
                 installed: eg.installed ?? false,
                 platform: 'epic',
@@ -56,6 +129,7 @@ export const useGameStore = defineStore('game', {
             const mappedEa = state.eaGames.map(ea => ({
                 _id: ea.id,
                 game_name: ea.name,
+                ...coverFields(state.covers, state.pendingCovers, eaCoverKey(ea), ea.name),
                 installed: ea.installed ?? true,
                 platform: 'ea',
                 folder_name: ea.folder_name,
@@ -114,27 +188,29 @@ export const useGameStore = defineStore('game', {
                 const merged = Array.from(mergedMap.values())
                 merged.sort((a, b) => (a.name || '').toLowerCase().localeCompare((b.name || '').toLowerCase()))
                 this.steamGames = merged
-                // Les vrais posters portrait viennent du catalogue (les jeux récents ont des images à chemin à hash)
-                if (token) void this.applySteamPosters()
+                if (token) void this.applyCovers(this.steamGames.map((g: any) => ({ key: steamCoverKey(g), appid: Number(g.app_id) || undefined, name: g.name })))
             } catch (error) {
                 console.error('Failed to scan Steam games:', error)
             } finally {
                 this.isScanningSteam = false
             }
         },
-        async applySteamPosters() {
-            const ids = this.steamGames.map((g: any) => Number(g.app_id)).filter((n: number) => Number.isInteger(n) && n > 0)
-            for (let i = 0; i < ids.length; i += 100) {
-                try {
-                    const res = await axios.post('/steam-catalog/images', { appids: ids.slice(i, i + 100) })
-                    const map = res.data || {}
-                    this.steamGames = this.steamGames.map((g: any) => {
-                        const img = map[String(g.app_id)]
-                        return img ? { ...g, image_url: img.poster, fallback_header_url: img.header } : g
-                    })
-                } catch {
-                    /* catalogue indisponible : on garde les images par défaut */
+        /** Resolves covers server-side (Steam, SteamGridDB, cached) for games not resolved yet. */
+        async applyCovers(requests: CoverRequest[]) {
+            const pending = requests.filter(r => r.key && !this.covers[r.key] && !this.pendingCovers[r.key])
+            if (pending.length === 0) return
+            this.pendingCovers = { ...this.pendingCovers, ...Object.fromEntries(pending.map(r => [r.key, true as const])) }
+            try {
+                const resolved = await resolveCovers(pending)
+                if (Object.keys(resolved).length) {
+                    this.covers = { ...this.covers, ...resolved }
+                    saveCoverCache(this.covers)
                 }
+            } finally {
+                // Unresolved keys fall back to the platform image or the generated cover
+                const remaining = { ...this.pendingCovers }
+                for (const r of pending) delete remaining[r.key]
+                this.pendingCovers = remaining
             }
         },
         async scanEpicGames() {
@@ -142,6 +218,7 @@ export const useGameStore = defineStore('game', {
             try {
                 const results = await tauriAPI.scanEpicGames()
                 this.epicGames = results || []
+                void this.applyCovers(this.epicGames.map((g: any) => ({ key: epicCoverKey(g), name: g.name })))
             } catch (error) {
                 console.error('Failed to scan Epic games:', error)
             } finally {
@@ -152,6 +229,7 @@ export const useGameStore = defineStore('game', {
             try {
                 const results = await tauriAPI.scanEaGames()
                 this.eaGames = results || []
+                void this.applyCovers(this.eaGames.map((g: any) => ({ key: eaCoverKey(g), name: g.name })))
             } catch (error) {
                 console.error('Failed to scan EA games:', error)
             }

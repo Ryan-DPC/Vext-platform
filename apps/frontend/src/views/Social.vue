@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { avatarSrc, onAvatarError } from '@/utils/avatar'
 import { ref, onMounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useFriendsStore } from '../stores/friendsStore'
@@ -170,14 +171,14 @@ const handleAddFriendFromGroup = async (_userId: string, username: string) => {
         <div class="list-content">
           <!-- Friends List -->
           <div v-if="activeTab === 'friends'" class="friends-list">
-            <div v-if="friendsStore.friends.length === 0" class="empty-state">
+            <div v-if="friendsStore.loaded && friendsStore.friends.length === 0" class="empty-state">
               <i class="fas fa-user-friends"></i>
               <p>No friends yet</p>
               <p class="hint-text">Add friends to see them here</p>
             </div>
             <div v-for="friend in filteredFriends" :key="friend.id" class="list-item">
               <div class="avatar-wrapper clickable-profile" @click="openProfile(friend)">
-                <img :src="friend.profile_pic || '/default-avatar.svg'" alt="Avatar">
+                <img :src="avatarSrc(friend.profile_pic)" :alt="friend.username" @error="onAvatarError">
                 <div class="status-indicator" :class="friend.status"></div>
               </div>
               <div class="item-info">
@@ -200,7 +201,7 @@ const handleAddFriendFromGroup = async (_userId: string, username: string) => {
               No pending requests
             </div>
             <div v-for="req in friendsStore.friendRequests" :key="req.request_id" class="list-item request-item">
-              <img :src="req.profile_pic || 'https://via.placeholder.com/40'" class="avatar-sm">
+              <img :src="avatarSrc(req.profile_pic)" class="avatar-sm" :alt="req.username" @error="onAvatarError">
               <div class="item-info">
                 <div class="item-name">{{ req.username }}</div>
                 <div class="item-status">Wants to be friends</div>
@@ -296,7 +297,7 @@ const handleAddFriendFromGroup = async (_userId: string, username: string) => {
             </div>
             <div class="chat-messages">
               <div v-for="msg in groupStore.activeMessages" :key="msg.id" class="message-item">
-                <img :src="msg.user.profile_pic || '/default-avatar.svg'" class="msg-avatar">
+                <img :src="avatarSrc(msg.user.profile_pic)" class="msg-avatar" alt="" @error="onAvatarError">
                 <div class="msg-content">
                   <div class="msg-header">
                     <span class="msg-username">{{ msg.user.username }}</span>

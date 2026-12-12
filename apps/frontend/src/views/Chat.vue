@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { avatarSrc, onAvatarError } from '@/utils/avatar'
 import { ref, computed, watch, onMounted, nextTick, onUnmounted } from 'vue'
 import { useRoute, RouterLink } from 'vue-router'
 import axios from 'axios'
@@ -269,7 +270,8 @@ const formatTime = (date: string) => {
       </RouterLink>
       <div v-if="user" class="friend-info">
         <img 
-          :src="user.profile_pic || '/assets/images/default-game.svg'" 
+          :src="avatarSrc(user.profile_pic)"
+          @error="onAvatarError"
           :alt="user.username"
           class="friend-avatar"
         >

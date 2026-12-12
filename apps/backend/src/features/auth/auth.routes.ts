@@ -3,6 +3,8 @@ import { t, Elysia } from 'elysia';
 import { jwt } from '@elysiajs/jwt';
 import { JWT_SECRET } from '../../config/jwt';
 import { Users, UserModel, sendPushToUsers } from '@vext/database';
+import { pickDefaultAvatarUrl } from '../users/defaultAvatar';
+import { sendWelcomeNotifications } from '../notifications/welcome';
 import { verifySubmittedCode } from '../../services/mailer.service';
 import {
     checkVerificationStatus,
@@ -88,11 +90,7 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
             return { success: false, message: 'Cette adresse e-mail est déjà utilisée.' };
         }
 
-        // Random avatar logic
-        const defaultAvatars = ['avatar_blue.svg', 'avatar_green.svg', 'avatar_red.svg'];
-        const randomAvatar = defaultAvatars[Math.floor(Math.random() * defaultAvatars.length)];
-        const backendUrl = process.env.BACKEND_URL || 'https://hoopslive.ch/vext/storage/avatars';
-        const profile_pic = `${backendUrl}/${randomAvatar}`;
+        const profile_pic = pickDefaultAvatarUrl();
 
         const hashedPassword = await Bun.password.hash(password, { algorithm: 'bcrypt', cost: 10 });
         const newUser = await Users.createUser({
@@ -102,6 +100,8 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
             profile_pic,
             is_verified: false
         } as any);
+
+        void sendWelcomeNotifications(String(newUser.id));
 
         // Lien « Confirmer mon adresse » par e-mail ; cet appareil attend le clic.
         const verification = await sendLinkFor({ id: newUser.id, email: cleanEmail, username: fullUsername });

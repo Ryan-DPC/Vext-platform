@@ -9,12 +9,17 @@ import GlassCard from '../components/ui/GlassCard.vue';
 import GlassButton from '../components/ui/GlassButton.vue';
 import PageHeader from '../components/ui/PageHeader.vue';
 import SkeletonCard from '../components/ui/SkeletonCard.vue';
+import FadeImage from '../components/ui/FadeImage.vue';
+import { useDelayedFlag } from '../composables/useDelayedFlag';
 
 const defaultGameImg = `${getApiUrl()}/public/default-game.svg`;
 import tauriAPI from '../tauri-adapter';
 
 const marketplaceStore = useMarketplaceStore()
 const alertStore = useAlertStore()
+
+// Skeletons only for a slow first load; fast responses go straight to the content
+const showSkeletons = useDelayedFlag(() => !marketplaceStore.loaded)
 
 const activeTab = ref('marketplace')
 const showSellModal = ref(false)
@@ -245,14 +250,14 @@ watch(selectedGameForSale, () => {
                 </div>
             </div>
 
-            <div v-if="marketplaceStore.isLoading" class="listings-grid">
+            <div v-if="showSkeletons" class="listings-grid">
                  <SkeletonCard v-for="n in 8" :key="n" />
             </div>
             
-            <div v-else class="listings-grid">
+            <div v-else-if="marketplaceStore.loaded" class="listings-grid">
                 <GlassCard v-for="game in marketplaceStore.usedGames" :key="game.ownership_token" class="listing-card" :hover-effect="true">
                     <div class="card-img">
-                        <img :src="game.image_url || defaultGameImg" loading="lazy" decoding="async">
+                        <FadeImage :src="game.image_url || defaultGameImg" :alt="game.game_name" loading="lazy" decoding="async" />
                         <div class="price-tag">{{ game.asking_price }} CHF</div>
                     </div>
                     <div class="card-body">
@@ -264,6 +269,9 @@ watch(selectedGameForSale, () => {
                     </div>
                 </GlassCard>
             </div>
+            <div v-if="marketplaceStore.loaded && marketplaceStore.usedGames.length === 0" class="empty-state">
+                No games for sale right now.
+            </div>
         </div>
 
         <!-- Selling Tab -->
@@ -271,7 +279,7 @@ watch(selectedGameForSale, () => {
             <div class="listings-grid">
                 <GlassCard v-for="sale in marketplaceStore.activeSales" :key="sale.ownership_token" class="listing-card my-listing" :hover-effect="true">
                     <div class="card-img">
-                        <img :src="sale.image_url || defaultGameImg" loading="lazy" decoding="async">
+                        <FadeImage :src="sale.image_url || defaultGameImg" :alt="sale.game_name" loading="lazy" decoding="async" />
                         <div class="price-tag">{{ sale.asking_price }} CHF</div>
                     </div>
                     <div class="card-body">
@@ -281,7 +289,7 @@ watch(selectedGameForSale, () => {
                     </div>
                 </GlassCard>
             </div>
-             <div v-if="marketplaceStore.activeSales.length === 0" class="empty-state">
+             <div v-if="marketplaceStore.activeSalesLoaded && marketplaceStore.activeSales.length === 0" class="empty-state">
                 You have no active listings.
             </div>
         </div>

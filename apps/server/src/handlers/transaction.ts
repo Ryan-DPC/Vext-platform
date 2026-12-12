@@ -1,4 +1,5 @@
 import { WebSocketService } from '../services/websocket.service';
+import { notifyUser } from '../services/notify.service';
 import Users from '../models/user.model.ts';
 import GameOwnership from '../models/game-ownership.model.ts';
 import BlockchainTx from '../models/blockchain-tx.model.ts';
@@ -121,6 +122,18 @@ const purchaseUsedGame = async (ws: any, payload: any) => {
             message: `Your copy of ${listing.game_name} was sold!`,
             amount: sellerReceives,
             gameName: listing.game_name
+        });
+        void notifyUser(String(sellerId), {
+            title: 'Vente réalisée',
+            message: `Votre copie de ${listing.game_name} a été vendue (${sellerReceives} CHF).`,
+            type: 'success',
+            actionUrl: '/wallet'
+        });
+        void notifyUser(String(buyerId), {
+            title: 'Achat confirmé',
+            message: `${listing.game_name} a été ajouté à votre bibliothèque.`,
+            type: 'success',
+            actionUrl: '/library'
         });
 
     } catch (error: any) {

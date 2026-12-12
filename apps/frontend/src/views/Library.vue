@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { avatarSrc, onAvatarError } from '@/utils/avatar'
 import { ref, onMounted, onUnmounted, computed, watch, nextTick } from 'vue'
 import { useGameStore } from '../stores/gameStore'
 import { useCategoryStore } from '../stores/categoryStore'
@@ -14,7 +15,9 @@ import { useRouter } from 'vue-router'
 import { useContextMenuStore, type ContextMenuItem } from '../stores/contextMenuStore'
 import { getLibraries, getDefaultLibrary, addLibrary } from '../utils/vextLibraries'
 import UserAutocomplete from '../components/UserAutocomplete.vue'
-import defaultGameImg from '@/assets/images/default-game.svg'
+import { coverPlaceholder } from '../utils/gameCover'
+import FadeImage from '../components/ui/FadeImage.vue'
+import { useDelayedFlag } from '../composables/useDelayedFlag'
 import tauriAPI from '../tauri-adapter';
 import { vextUpdates, checkVextUpdate, checkAllVextUpdates, hasVextUpdate } from '../utils/vextGameUpdates'
 
@@ -100,56 +103,34 @@ function onImageLoad(e: Event) {
   }
 }
 
+/**
+ * Cover failed to load: try the landscape header once, then the generated cover.
+ * The artwork fallback chain itself (Steam, SteamGridDB) runs server-side and is cached.
+ */
 function onImageError(e: Event, game: any) {
   const target = e.target as HTMLImageElement
   if (!target) return
-  const currentSrc = target.src || ''
-  const appId = game?.app_id
-
-  if (appId) {
-    const candidates = [
-      ...(game?.fallback_header_url ? [game.fallback_header_url] : []),
-      `https://cdn.akamai.steamstatic.com/steam/apps/${appId}/library_600x900.jpg`,
-      `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/header.jpg`,
-      `https://cdn.akamai.steamstatic.com/steam/apps/${appId}/header.jpg`,
-      `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${appId}/capsule_616x353.jpg`
-    ]
-    const tried = Number(target.dataset.fallbackStep || '0')
-    const nextSrc = candidates[tried]
-    if (nextSrc) {
-      target.dataset.fallbackStep = String(tried + 1)
-      if (currentSrc !== nextSrc) {
-        target.src = nextSrc
-        return
-      }
-    }
-  }
-  // Petite icône 32x32 de la communauté Steam, puis image par défaut (jamais avant l'URL exacte de Steam)
-  const useIconOrDefault = () => {
-    if (game?.fallback_logo_url && !target.dataset.iconTried) {
-      target.dataset.iconTried = '1'
-      target.src = game.fallback_logo_url
-    } else {
-      target.classList.remove('is-landscape')
-      target.src = defaultGameImg
-    }
-  }
-
-  // Dernier recours : l'URL d'image exacte donnée par Steam (jeux récents avec chemin à hash)
-  if (appId && !target.dataset.catalogTried) {
-    target.dataset.catalogTried = '1'
-    axios.get(`/steam-catalog/app/${appId}`)
-      .then((res) => {
-        const url = res.data?.image_url
-        if (url && url !== target.src) target.src = url
-        else useIconOrDefault()
-      })
-      .catch(() => useIconOrDefault())
+  const header = game?.fallback_header_url
+  if (header && !target.dataset.headerTried && target.src !== header) {
+    target.dataset.headerTried = '1'
+    target.src = header
     return
   }
+  const placeholder = coverPlaceholder(game?.game_name)
+  if (target.src === placeholder) return
   target.classList.remove('is-landscape')
-  target.src = defaultGameImg
+  target.parentElement?.style.setProperty('--poster-bg', 'none')
+  target.src = placeholder
 }
+
+/** Image to display for a game, or null while its artwork is still being resolved. */
+function gameCoverSrc(game: any): string | null {
+  if (game?.cover_pending) return null
+  return game?.image_url || coverPlaceholder(game?.game_name)
+}
+
+// The friends spinner only appears if the very first load is slow
+const showFriendsSpinner = useDelayedFlag(() => friendsStore.loading)
 
 onMounted(async () => {
   await Promise.allSettled([
@@ -895,9 +876,9 @@ const openGameMenu = (event: MouseEvent, game: any) => {
                 <h3><i class="fas fa-clock"></i> Recently Played</h3>
                 <div class="recent-row">
                     <div v-for="game in recentlyPlayed" :key="game._id || game.app_id" class="recent-card" @contextmenu="openGameMenu($event, game)">
-                        <div class="recent-bg" :style="{ backgroundImage: `url(${game.image_url || defaultGameImg})` }"></div>
+                        <div class="recent-bg" :style="gameCoverSrc(game) ? { backgroundImage: `url(${gameCoverSrc(game)})` } : {}"></div>
                         <div class="recent-content">
-                            <img :src="game.image_url || defaultGameImg" class="recent-logo" @error="(e: any) => onImageError(e, game)">
+                            <FadeImage :src="gameCoverSrc(game)" :alt="game.game_name" class="recent-logo" @error="(e: Event) => onImageError(e, game)" />
                             <div class="recent-info">
                                 <h4>{{ game.game_name }}</h4>
                                 <span class="status-text">
@@ -918,7 +899,7 @@ const openGameMenu = (event: MouseEvent, game: any) => {
                 <h3><i class="fas fa-star"></i> Featured</h3>
                 <div class="featured-row">
                     <div v-for="game in featuredLibrary" :key="game._id || game.app_id" class="feat-card" @contextmenu="openGameMenu($event, game)">
-                        <img :src="game.image_url || defaultGameImg" @error="(e: any) => onImageError(e, game)">
+                        <FadeImage :src="gameCoverSrc(game)" :alt="game.game_name" @error="(e: Event) => onImageError(e, game)" />
                         <div class="feat-overlay">
                             <h4>{{ game.game_name }}</h4>
                             <button v-if="game.installed" @click="launchGame(game)" class="btn-action">PLAY</button>
@@ -936,7 +917,7 @@ const openGameMenu = (event: MouseEvent, game: any) => {
                 <div class="games-grid">
                     <div v-for="game in section.games" :key="game._id || game.app_id" class="grid-card" @contextmenu="openGameMenu($event, game)">
                         <div class="card-poster">
-                            <img :src="game.image_url || defaultGameImg" :alt="game.game_name" loading="lazy" @load="onImageLoad" @error="(e: any) => onImageError(e, game)">
+                            <FadeImage :src="gameCoverSrc(game)" :alt="game.game_name" loading="lazy" @load="onImageLoad" @error="(e: Event) => onImageError(e, game)" />
                             <div
                               class="poster-overlay"
                               :class="{ active: downloadStore.isInstalling(String(game._id || game.folder_name)) || downloadStore.isQueued(String(game._id || game.folder_name)) || installingGameId === String(game._id || game.folder_name) || launchState?.key === String(game._id || game.folder_name) }"
@@ -1106,14 +1087,14 @@ const openGameMenu = (event: MouseEvent, game: any) => {
         </div>
 
         <div class="friends-list">
-            <div v-if="friendsStore.loading" class="loading-friends">
+            <div v-if="showFriendsSpinner" class="loading-friends">
                 <i class="fas fa-circle-notch fa-spin"></i>
             </div>
             
             <template v-else>
                 <div v-for="friend in filteredFriends" :key="friend.id" class="friend-item">
                     <div class="friend-avatar">
-                        <img :src="friend.profile_pic || '/default-avatar.svg'" alt="Avatar">
+                        <img :src="avatarSrc(friend.profile_pic)" :alt="friend.username" @error="onAvatarError">
                         <div class="status-dot" :class="friend.status"></div>
                     </div>
                     <div class="friend-info">
@@ -1123,7 +1104,7 @@ const openGameMenu = (event: MouseEvent, game: any) => {
                     <button class="btn-msg" @click.stop="chatStore.openChat(friend)"><i class="fas fa-comment"></i></button>
                 </div>
                 
-                <div v-if="friendsStore.friends.length === 0" class="empty-friends">
+                <div v-if="friendsStore.loaded && friendsStore.friends.length === 0" class="empty-friends">
                     No friends online
                 </div>
             </template>
