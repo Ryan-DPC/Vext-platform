@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { avatarSrc, onAvatarError } from '@/utils/avatar'
 import { ref, watch } from 'vue'
 import axios from 'axios'
 
@@ -100,7 +101,7 @@ const closeDropdown = () => {
             @mousedown.prevent="selectUser(user)"
         >
             <div class="user-avatar-container">
-                <img :src="user.profile_pic || '/default-avatar.svg'" class="user-pdp" alt="Avatar">
+                <img :src="avatarSrc(user.profile_pic)" class="user-pdp" :alt="user.username" @error="onAvatarError">
                 <!-- Frame placeholder - assumes 'frame_url' or similar if it exists, otherwise generic if implied -->
                 <img v-if="user.frame_url" :src="user.frame_url" class="user-frame" alt="Frame">
                 <!-- If no frame url but we want to show a default style for frame -->

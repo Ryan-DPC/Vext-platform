@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { avatarSrc, onAvatarError } from '@/utils/avatar'
 import { ref, onMounted, nextTick, onUnmounted, watch } from 'vue'
 import axios from 'axios'
 import { socketService } from '../services/socket'
@@ -244,7 +245,7 @@ watch(() => props.friend, () => {
   <div class="chat-popup" :style="{ right: position.right + 'px', bottom: position.bottom + 'px' }">
     <div class="popup-header" @mousedown="startDrag">
       <div class="header-info">
-        <img :src="friend.profile_pic || '/assets/images/default-game.svg'" class="avatar-small">
+        <img :src="avatarSrc(friend.profile_pic)" class="avatar-small" alt="" @error="onAvatarError">
         <div class="user-details">
             <span class="username">{{ friend.username }}</span>
             <span class="status" :class="friend.status">{{ friend.status }}</span>

@@ -1,6 +1,7 @@
 import cron from 'node-cron';
 import mongoose from 'mongoose';
 import { WebSocketService } from '../services/websocket.service';
+import { notifyUser } from '../services/notify.service';
 import { GameInstallationModel } from '@vext/database';
 
 export class VersionCheckerJob {
@@ -83,6 +84,13 @@ export class VersionCheckerJob {
                             gameName: game.game_name,
                             currentVersion: installation.version,
                             newVersion: manifest.version
+                        });
+                        void notifyUser(userIdStr, {
+                            title: 'Mise à jour disponible',
+                            message: `${game.game_name} ${manifest.version} est disponible (version installée : ${installation.version}).`,
+                            type: 'info',
+                            actionUrl: '/library',
+                            dedupeKey: `update:${gameId.toString()}:${manifest.version}`
                         });
 
                         updatesFound++;

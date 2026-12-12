@@ -5,6 +5,7 @@ import { JWT_SECRET } from '../../config/jwt';
 import { FriendsService } from './friends.service';
 import { sendPushToUsers } from '@vext/database';
 import { relayToUsers } from '../../services/wsRelay';
+import { notifyUser } from '../notifications/notifications.service';
 
 export const friendsRoutes = new Elysia({ prefix: '/api/friends' })
     .use(jwt({
@@ -47,6 +48,22 @@ export const friendsRoutes = new Elysia({ prefix: '/api/friends' })
                 result === 1 ? 'friend:request-accepted-notification' : 'friend:request-sent',
                 { fromUserId: String((user as any).id), fromUsername: String((user as any).username || '') }
             );
+            const senderName = String((user as any).username || '');
+            if (result === 1) {
+                void notifyUser(friendId, {
+                    title: 'Demande d\'ami acceptée',
+                    message: `${senderName} et vous êtes maintenant amis.`,
+                    type: 'success',
+                    actionUrl: '/social'
+                });
+            } else {
+                void notifyUser(friendId, {
+                    title: 'Nouvelle demande d\'ami',
+                    message: `${senderName} vous a envoyé une demande d'ami.`,
+                    type: 'invite',
+                    actionUrl: '/social'
+                });
+            }
             return { success: true, id: result };
         } catch (err: any) {
             set.status = 400;
@@ -65,6 +82,12 @@ export const friendsRoutes = new Elysia({ prefix: '/api/friends' })
                 void sendPushToUsers([requesterId], {
                     kind: 'friend-accepted',
                     fromUsername: String((user as any).username || '')
+                });
+                void notifyUser(requesterId, {
+                    title: 'Demande d\'ami acceptée',
+                    message: `${String((user as any).username || '')} a accepté votre demande d'ami.`,
+                    type: 'success',
+                    actionUrl: '/social'
                 });
                 void relayToUsers([requesterId, accepterId], 'friend:request-accepted-notification', {
                     fromUserId: accepterId,

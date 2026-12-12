@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import axios from 'axios'
 import tauriAPI from '../tauri-adapter'
 import { useGameStore } from './gameStore'
@@ -80,6 +80,15 @@ export const useDownloadStore = defineStore('download', () => {
     history.value = []
     try { localStorage.removeItem(HISTORY_KEY) } catch {}
   }
+
+  /** True while a download runs or waits in the queue; finished items only live in the history. */
+  const hasActivity = computed(() => active.value !== null || queue.value.length > 0)
+
+  /** Progress of the running download, clamped to 0..100 and rounded for display. */
+  const activeProgress = computed(() => {
+    const value = Number(active.value?.progress) || 0
+    return Math.round(Math.min(100, Math.max(0, value)))
+  })
 
   const setActiveCardVisible = (visible: boolean) => {
     activeCardVisible.value = visible
@@ -243,6 +252,7 @@ export const useDownloadStore = defineStore('download', () => {
         await runVextTask(next)
       }
       if (!cancelledIds.has(next.id)) {
+        next.progress = 100
         pushHistory({
           id: next.id,
           name: next.name,
@@ -303,6 +313,8 @@ export const useDownloadStore = defineStore('download', () => {
     active,
     queue,
     history,
+    hasActivity,
+    activeProgress,
     isPaused,
     activeCardVisible,
     setActiveCardVisible,
