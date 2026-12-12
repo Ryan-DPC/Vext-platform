@@ -23,21 +23,18 @@ const qrDataUrl = ref('')
 const qrFormattedCode = ref('')
 const qrChallengeId = ref('')
 const qrPollSecret = ref('')
-const qrSecondsLeft = ref(180)
 const qrError = ref('')
 
+const QR_POLL_INTERVAL_MS = 2000
+
 let pollIntervalId: ReturnType<typeof setInterval> | null = null
-let countdownIntervalId: ReturnType<typeof setInterval> | null = null
 let isPollingRequest = false
+let isRenewing = false
 
 const stopQrTimers = () => {
     if (pollIntervalId !== null) {
         clearInterval(pollIntervalId)
         pollIntervalId = null
-    }
-    if (countdownIntervalId !== null) {
-        clearInterval(countdownIntervalId)
-        countdownIntervalId = null
     }
 }
 
@@ -62,69 +59,33 @@ const qrStatusLabel = computed(() => {
     }
 })
 
-const qrCountdownFormatted = computed(() => {
-    const secs = Math.max(0, qrSecondsLeft.value)
-    const min = Math.floor(secs / 60)
-    const rem = secs % 60
-    return `${min}:${rem.toString().padStart(2, '0')}`
-})
-
-const pollQrStatus = async () => {
-    if (!qrChallengeId.value || !qrPollSecret.value || isPollingRequest) return
-    if (qrStatus.value === 'approved' || qrStatus.value === 'expired' || qrStatus.value === 'rejected') {
-        return
-    }
-
-    isPollingRequest = true
-    try {
-        const res = await axios.post('/auth/qr/poll', {
-            challengeId: qrChallengeId.value,
-            pollSecret: qrPollSecret.value
-        })
-
-        const status = res.data?.status as QrStatus | undefined
-        if (status === 'approved' && res.data?.token) {
-            qrStatus.value = 'approved'
-            stopQrTimers()
-            await userStore.loginWithToken(res.data.token, rememberMe.value, res.data.user)
-            router.push('/home')
-        } else if (status === 'scanned') {
-            // The code only exists once the phone has scanned the QR code.
-            qrStatus.value = 'scanned'
-            qrFormattedCode.value = res.data?.formattedCode || ''
-        } else if (status === 'rejected') {
-            qrStatus.value = 'rejected'
-            stopQrTimers()
-        } else if (status === 'expired') {
-            qrStatus.value = 'expired'
-            qrSecondsLeft.value = 0
-            stopQrTimers()
-        }
-    } catch (e: any) {
-        if (e.response?.status === 401 || e.response?.status === 404) {
-            qrStatus.value = 'expired'
-            stopQrTimers()
-        }
-    } finally {
-        isPollingRequest = false
+const startPolling = () => {
+    if (pollIntervalId === null) {
+        pollIntervalId = setInterval(() => {
+            void pollQrStatus()
+        }, QR_POLL_INTERVAL_MS)
     }
 }
 
-const initQrSession = async () => {
-    stopQrTimers()
-    qrStatus.value = 'loading'
-    qrError.value = ''
-    qrDataUrl.value = ''
-    qrFormattedCode.value = ''
+/**
+ * Creates a QR session. When silent, the current QR code stays on screen until the new one is
+ * ready, so the expiry-driven renewal is invisible to the user.
+ */
+const createQrSession = async (silent: boolean) => {
+    if (isRenewing) return
+    isRenewing = true
+    if (!silent) {
+        stopQrTimers()
+        qrStatus.value = 'loading'
+        qrError.value = ''
+        qrDataUrl.value = ''
+        qrFormattedCode.value = ''
+    }
 
     try {
         const meta = detectClientPlatform()
         const res = await axios.post('/auth/qr/session', meta)
         const data = res.data
-
-        qrChallengeId.value = data.challengeId
-        qrPollSecret.value = data.pollSecret
-        qrSecondsLeft.value = Number(data.expiresIn) || 180
 
         const svg = await QRCode.toString(data.qrPayload, {
             type: 'svg',
@@ -135,24 +96,61 @@ const initQrSession = async () => {
                 light: '#ffffff'
             }
         })
+
+        qrChallengeId.value = data.challengeId
+        qrPollSecret.value = data.pollSecret
         qrDataUrl.value = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
+        qrFormattedCode.value = ''
+        qrError.value = ''
         qrStatus.value = 'pending'
-
-        pollIntervalId = setInterval(() => {
-            void pollQrStatus()
-        }, 2000)
-
-        countdownIntervalId = setInterval(() => {
-            if (qrSecondsLeft.value > 0) {
-                qrSecondsLeft.value -= 1
-            } else if (qrStatus.value === 'pending' || qrStatus.value === 'scanned') {
-                qrStatus.value = 'expired'
-                stopQrTimers()
-            }
-        }, 1000)
+        startPolling()
     } catch (e: any) {
+        stopQrTimers()
         qrStatus.value = 'error'
         qrError.value = e.response?.data?.message || 'Impossible de contacter le serveur.'
+    } finally {
+        isRenewing = false
+    }
+}
+
+const initQrSession = () => createQrSession(false)
+
+const pollQrStatus = async () => {
+    if (!qrChallengeId.value || !qrPollSecret.value || isPollingRequest || isRenewing) return
+    if (qrStatus.value !== 'pending' && qrStatus.value !== 'scanned') return
+
+    isPollingRequest = true
+    const polledChallengeId = qrChallengeId.value
+    try {
+        const res = await axios.post('/auth/qr/poll', {
+            challengeId: polledChallengeId,
+            pollSecret: qrPollSecret.value
+        })
+        // A renewal may have replaced the session while this request was in flight.
+        if (polledChallengeId !== qrChallengeId.value) return
+
+        const status = res.data?.status as QrStatus | undefined
+        if (status === 'approved' && res.data?.token) {
+            qrStatus.value = 'approved'
+            stopQrTimers()
+            await userStore.loginWithToken(res.data.token, rememberMe.value, res.data.user)
+            router.push('/home')
+        } else if (status === 'scanned') {
+            // The number only exists once the phone has scanned the QR code.
+            qrStatus.value = 'scanned'
+            qrFormattedCode.value = res.data?.formattedCode || ''
+        } else if (status === 'rejected') {
+            qrStatus.value = 'rejected'
+            stopQrTimers()
+        } else if (status === 'expired') {
+            void createQrSession(true)
+        }
+    } catch (e: any) {
+        if (polledChallengeId === qrChallengeId.value && (e.response?.status === 401 || e.response?.status === 404)) {
+            void createQrSession(true)
+        }
+    } finally {
+        isPollingRequest = false
     }
 }
 
@@ -263,9 +261,6 @@ const handleLogin = async () => {
             <!-- Right Panel: Quick Auth (QR scan, then code or passkey confirmed on the phone) -->
             <div class="quick-auth-panel">
                 <div class="quick-auth-header">
-                    <span class="mobile-badge">
-                        <i class="fas fa-mobile-alt"></i> VEXT Mobile
-                    </span>
                     <h2>Connexion rapide</h2>
                 </div>
 
@@ -277,9 +272,16 @@ const handleLogin = async () => {
                         Dans <strong>VEXT Mobile → Connexion</strong>, scannez ce QR code.
                     </p>
                     <div v-if="qrStatus === 'scanned'" class="verification-code-box">
-                        <span class="pairing-label">Nombre à saisir sur le téléphone</span>
-                        <div class="pairing-code-value" data-testid="desktop-verification-code">
-                            {{ qrFormattedCode }}
+                        <template v-if="qrFormattedCode">
+                            <span class="pairing-label">Nombre à saisir sur le téléphone</span>
+                            <div class="pairing-code-value" data-testid="desktop-verification-code">
+                                {{ qrFormattedCode }}
+                            </div>
+                        </template>
+                        <!-- Servers without the scan-then-confirm flow send no number: never show an empty box. -->
+                        <div v-else class="qr-placeholder" data-testid="desktop-verification-pending">
+                            <i class="fas fa-mobile-alt"></i>
+                            <span class="pairing-label">Confirmez sur votre téléphone</span>
                         </div>
                     </div>
                     <div v-else class="qr-frame" :class="qrStatus">
@@ -312,12 +314,6 @@ const handleLogin = async () => {
                     <div class="qr-status-pill" :class="qrStatus">
                         <span class="status-dot"></span>
                         <span>{{ qrStatusLabel }}</span>
-                        <span
-                            v-if="qrStatus === 'pending' || qrStatus === 'scanned'"
-                            class="qr-timer"
-                        >
-                            {{ qrCountdownFormatted }}
-                        </span>
                     </div>
 
                 </div>
@@ -611,22 +607,6 @@ input::placeholder {
     margin-bottom: 14px;
 }
 
-.mobile-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 0.75rem;
-    font-weight: 700;
-    letter-spacing: 0.6px;
-    text-transform: uppercase;
-    color: #7afcff;
-    background: rgba(122, 252, 255, 0.1);
-    border: 1px solid rgba(122, 252, 255, 0.28);
-    padding: 4px 10px;
-    border-radius: 999px;
-    margin-bottom: 8px;
-}
-
 .quick-auth-header h2 {
     margin: 0;
     font-size: 1.2rem;
@@ -726,12 +706,6 @@ input::placeholder {
 .qr-status-pill.expired .status-dot {
     background: #ff4757;
     box-shadow: none;
-}
-
-.qr-timer {
-    color: #7afcff;
-    font-family: monospace;
-    font-weight: 700;
 }
 
 .verification-code-box {

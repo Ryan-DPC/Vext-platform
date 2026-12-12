@@ -115,6 +115,53 @@ describe('Login.vue (QR Quick Auth)', () => {
         expect(w.text()).toContain('passkey')
     })
 
+    it('silently renews an expired QR code without a countdown, badge or loading state', async () => {
+        vi.mocked(axios.post)
+            .mockResolvedValueOnce({
+                data: { success: true, challengeId: 'chal-a', pollSecret: 'sec-a', qrPayload: 'vext://qr-login?c=chal-a', expiresIn: 60 }
+            })
+            .mockResolvedValueOnce({ data: { success: true, status: 'expired' } })
+            .mockResolvedValueOnce({
+                data: { success: true, challengeId: 'chal-b', pollSecret: 'sec-b', qrPayload: 'vext://qr-login?c=chal-b', expiresIn: 60 }
+            })
+            .mockResolvedValue({ data: { success: true, status: 'pending' } })
+
+        const w = mountLogin()
+        await flushPromises()
+
+        expect(w.find('.mobile-badge').exists()).toBe(false)
+        expect(w.find('.qr-timer').exists()).toBe(false)
+        expect(w.text()).not.toMatch(/\d:\d{2}/)
+
+        await vi.advanceTimersByTimeAsync(2000)
+        await flushPromises()
+
+        expect(axios.post).toHaveBeenNthCalledWith(3, '/auth/qr/session', expect.any(Object))
+        expect(QRCode.toString).toHaveBeenLastCalledWith('vext://qr-login?c=chal-b', expect.any(Object))
+        expect(w.find('img.qr-image').exists()).toBe(true)
+        expect(w.find('.btn-refresh-qr').exists()).toBe(false)
+
+        await vi.advanceTimersByTimeAsync(2000)
+        await flushPromises()
+        expect(axios.post).toHaveBeenLastCalledWith('/auth/qr/poll', { challengeId: 'chal-b', pollSecret: 'sec-b' })
+    })
+
+    it('never shows an empty number box when the server sends no number', async () => {
+        vi.mocked(axios.post)
+            .mockResolvedValueOnce({
+                data: { success: true, challengeId: 'chal-6', pollSecret: 'sec-6', qrPayload: 'vext://qr-login?c=chal-6', expiresIn: 60 }
+            })
+            .mockResolvedValueOnce({ data: { success: true, status: 'scanned' } })
+
+        const w = mountLogin()
+        await flushPromises()
+        await vi.advanceTimersByTimeAsync(2000)
+        await flushPromises()
+
+        expect(w.find('[data-testid="desktop-verification-code"]').exists()).toBe(false)
+        expect(w.find('[data-testid="desktop-verification-pending"]').exists()).toBe(true)
+    })
+
     it('polls QR status and logs in + redirects to /home when approved', async () => {
         const userStore = useUserStore()
         const loginWithTokenSpy = vi.spyOn(userStore, 'loginWithToken').mockResolvedValue(undefined)
