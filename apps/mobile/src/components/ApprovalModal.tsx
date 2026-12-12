@@ -3,9 +3,13 @@ import {
   ActivityIndicator,
   Animated,
   Easing,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
+  ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View
 } from 'react-native';
@@ -14,13 +18,23 @@ import * as Haptics from 'expo-haptics';
 import { createThemedStyles, usePrefs } from '../context/PreferencesContext';
 import { fonts } from '../theme/typography';
 import { QrInspectedSession } from '../types/vext';
+import { isCompleteSixDigitCode } from '../utils/qrAuth';
+import { SixDigitCodeInput } from './SixDigitCodeInput';
+
+/** ready: a passkey is enrolled; setup: it can be enrolled; unsupported: no biometrics on this phone. */
+export type PasskeyState = 'ready' | 'setup' | 'unsupported';
 
 interface ApprovalModalProps {
   visible: boolean;
   session: QrInspectedSession | null;
   loading: boolean;
   error?: string | null;
-  onApprove: () => void;
+  passkeyState: PasskeyState;
+  /** Called with the number shown on the desktop after the QR scan. */
+  onSubmitCode: (code: string) => void;
+  onUsePasskey: () => void;
+  /** Enrolls a passkey (the account password is re-checked by the server), then approves with it. */
+  onEnrollPasskey: (password: string) => void;
   onReject: () => void;
   /** Called once when the request reaches its expiry time. */
   onExpired: () => void;
@@ -39,18 +53,32 @@ const platformIcon = (platform: string): keyof typeof Ionicons.glyphMap => {
   return 'desktop-outline';
 };
 
+const tapFeedback = () => {
+  try {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+  } catch {
+    // Haptics optional
+  }
+};
+
 export const ApprovalModal: React.FC<ApprovalModalProps> = ({
   visible,
   session,
   loading,
   error,
-  onApprove,
+  passkeyState,
+  onSubmitCode,
+  onUsePasskey,
+  onEnrollPasskey,
   onReject,
   onExpired
 }) => {
   const styles = useStyles();
   const { colors, t } = usePrefs();
   const [secondsLeft, setSecondsLeft] = useState(0);
+  const [code, setCode] = useState('');
+  const [passwordStep, setPasswordStep] = useState(false);
+  const [password, setPassword] = useState('');
   const translateY = useRef(new Animated.Value(400)).current;
   const onExpiredRef = useRef(onExpired);
   onExpiredRef.current = onExpired;
@@ -66,6 +94,18 @@ export const ApprovalModal: React.FC<ApprovalModalProps> = ({
       useNativeDriver: true
     }).start();
   }, [visible, translateY]);
+
+  // Each new request starts from an empty code and without the password step.
+  useEffect(() => {
+    setCode('');
+    setPassword('');
+    setPasswordStep(false);
+  }, [session?.challengeId]);
+
+  // A wrong code is cleared so the next attempt starts fresh.
+  useEffect(() => {
+    if (error) setCode('');
+  }, [error]);
 
   // Live countdown to the request's expiry; closes the sheet when it runs out.
   useEffect(() => {
@@ -87,106 +127,204 @@ export const ApprovalModal: React.FC<ApprovalModalProps> = ({
   const timerColor =
     secondsLeft <= 10 ? colors.red : secondsLeft <= 20 ? colors.amber : colors.textMuted;
 
-  const handleApprove = () => {
-    try {
-      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    } catch {
-      // Haptics optional
+  const submitCode = (value: string) => {
+    if (loading || !isCompleteSixDigitCode(value)) return;
+    tapFeedback();
+    onSubmitCode(value);
+  };
+
+  const handlePasskeyPress = () => {
+    if (loading) return;
+    tapFeedback();
+    if (passkeyState === 'ready') {
+      onUsePasskey();
+    } else if (passkeyState === 'setup') {
+      setPasswordStep(true);
     }
-    onApprove();
+  };
+
+  const submitPassword = () => {
+    if (loading || !password) return;
+    tapFeedback();
+    onEnrollPasskey(password);
   };
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onReject}>
-      <View style={styles.backdrop}>
+      <KeyboardAvoidingView
+        style={styles.backdrop}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
         <Animated.View style={[styles.sheet, { transform: [{ translateY }] }]}>
-          <View style={styles.headerRow}>
-            <View style={styles.iconCircle}>
-              <Ionicons name={platformIcon(session.platform)} size={26} color={colors.cyan} />
+          <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+            <View style={styles.headerRow}>
+              <View style={styles.iconCircle}>
+                <Ionicons name={platformIcon(session.platform)} size={26} color={colors.cyan} />
+              </View>
+              <View style={styles.headerText}>
+                <Text style={styles.title}>{t.approval.title}</Text>
+                <Text style={styles.subtitle}>{t.approval.subtitle}</Text>
+              </View>
             </View>
-            <View style={styles.headerText}>
-              <Text style={styles.title}>{t.approval.title}</Text>
-              <Text style={styles.subtitle}>{t.approval.subtitle}</Text>
-            </View>
-          </View>
 
-          {/* Pairing code first: matching it against the PC is the anti-phishing check. */}
-          <View style={styles.codeCard}>
-            <Text style={styles.codeValue} accessibilityLabel={session.formattedCode.split('').join(' ')}>
-              {session.formattedCode}
-            </Text>
-            <Text style={styles.codeHint}>{t.approval.matchCode}</Text>
-            <View style={styles.timerRow}>
-              <Ionicons name="time-outline" size={14} color={timerColor} />
-              <Text style={[styles.timerText, { color: timerColor }]}>
-                {t.approval.expiresIn(secondsLeft)}
-              </Text>
+            <View style={styles.metaCard}>
+              <View style={styles.metaRow}>
+                <Text style={styles.metaLabel}>{t.approval.device}</Text>
+                <Text style={styles.metaValue} numberOfLines={1}>
+                  {session.deviceName}
+                </Text>
+              </View>
+              <View style={styles.divider} />
+              <View style={styles.metaRow}>
+                <Text style={styles.metaLabel}>{t.approval.platform}</Text>
+                <Text style={styles.metaValue} numberOfLines={1}>
+                  {session.platform}
+                </Text>
+              </View>
+              <View style={styles.divider} />
+              <View style={styles.metaRow}>
+                <Text style={styles.metaLabel}>{t.approval.ip}</Text>
+                <Text style={styles.metaValue} numberOfLines={1}>
+                  {session.ipAddress}
+                </Text>
+              </View>
             </View>
-          </View>
 
-          <View style={styles.metaCard}>
-            <View style={styles.metaRow}>
-              <Text style={styles.metaLabel}>{t.approval.device}</Text>
-              <Text style={styles.metaValue} numberOfLines={1}>
-                {session.deviceName}
-              </Text>
-            </View>
-            <View style={styles.divider} />
-            <View style={styles.metaRow}>
-              <Text style={styles.metaLabel}>{t.approval.platform}</Text>
-              <Text style={styles.metaValue} numberOfLines={1}>
-                {session.platform}
-              </Text>
-            </View>
-            <View style={styles.divider} />
-            <View style={styles.metaRow}>
-              <Text style={styles.metaLabel}>{t.approval.ip}</Text>
-              <Text style={styles.metaValue} numberOfLines={1}>
-                {session.ipAddress}
-              </Text>
-            </View>
-          </View>
+            {passwordStep ? (
+              <View style={styles.codeCard}>
+                <Text style={styles.sectionTitle}>{t.approval.passkeyPasswordTitle}</Text>
+                <Text style={styles.codeHint}>{t.approval.passkeyPasswordHint}</Text>
+                <TextInput
+                  style={styles.passwordInput}
+                  value={password}
+                  onChangeText={setPassword}
+                  placeholder={t.approval.passwordPlaceholder}
+                  placeholderTextColor={colors.textMuted}
+                  secureTextEntry
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  autoComplete="current-password"
+                  textContentType="password"
+                  returnKeyType="done"
+                  onSubmitEditing={submitPassword}
+                  editable={!loading}
+                />
+              </View>
+            ) : (
+              <View style={styles.codeCard}>
+                <Text style={styles.codeHint}>{t.approval.enterCode}</Text>
+                <View style={styles.codeInputWrap}>
+                  <SixDigitCodeInput
+                    value={code}
+                    onChange={setCode}
+                    onComplete={submitCode}
+                    disabled={loading}
+                    accent="pink"
+                    invalid={Boolean(error)}
+                  />
+                </View>
+                <View style={styles.timerRow}>
+                  <Ionicons name="time-outline" size={14} color={timerColor} />
+                  <Text style={[styles.timerText, { color: timerColor }]}>
+                    {t.approval.expiresIn(secondsLeft)} · {t.approval.attemptsLeft(session.attemptsLeft)}
+                  </Text>
+                </View>
+              </View>
+            )}
 
-          <View style={styles.noticeBox}>
-            <Ionicons name="shield-checkmark-outline" size={18} color={colors.pink} />
-            <Text style={styles.noticeText}>{t.approval.notice}</Text>
-          </View>
+            {error ? (
+              <View style={styles.errorBox}>
+                <Ionicons name="alert-circle" size={16} color={colors.red} />
+                <Text style={styles.errorText}>{error}</Text>
+              </View>
+            ) : null}
 
-          {error ? (
-            <View style={styles.errorBox}>
-              <Ionicons name="alert-circle" size={16} color={colors.red} />
-              <Text style={styles.errorText}>{error}</Text>
-            </View>
-          ) : null}
-
-          <View style={styles.actions}>
-            <TouchableOpacity
-              style={[styles.btnApprove, loading && styles.btnDisabled]}
-              onPress={handleApprove}
-              disabled={loading}
-              activeOpacity={0.85}
-            >
-              {loading ? (
-                <ActivityIndicator color={colors.onAccent} />
+            <View style={styles.actions}>
+              {passwordStep ? (
+                <>
+                  <TouchableOpacity
+                    style={[styles.btnApprove, (loading || !password) && styles.btnDisabled]}
+                    onPress={submitPassword}
+                    disabled={loading || !password}
+                    activeOpacity={0.85}
+                  >
+                    {loading ? (
+                      <ActivityIndicator color={colors.onAccent} />
+                    ) : (
+                      <>
+                        <Ionicons name="finger-print" size={20} color={colors.onAccent} />
+                        <Text style={styles.btnApproveText}>{t.approval.passkeyEnroll}</Text>
+                      </>
+                    )}
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.btnReject, loading && styles.btnDisabled]}
+                    onPress={() => setPasswordStep(false)}
+                    disabled={loading}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={styles.btnRejectText}>{t.approval.cancel}</Text>
+                  </TouchableOpacity>
+                </>
               ) : (
                 <>
-                  <Ionicons name="checkmark-circle" size={20} color={colors.onAccent} />
-                  <Text style={styles.btnApproveText}>{t.approval.approve}</Text>
+                  <TouchableOpacity
+                    style={[styles.btnApprove, (loading || !isCompleteSixDigitCode(code)) && styles.btnDisabled]}
+                    onPress={() => submitCode(code)}
+                    disabled={loading || !isCompleteSixDigitCode(code)}
+                    activeOpacity={0.85}
+                  >
+                    {loading ? (
+                      <ActivityIndicator color={colors.onAccent} />
+                    ) : (
+                      <>
+                        <Ionicons name="checkmark-circle" size={20} color={colors.onAccent} />
+                        <Text style={styles.btnApproveText}>{t.approval.confirmCode}</Text>
+                      </>
+                    )}
+                  </TouchableOpacity>
+
+                  <View style={styles.orRow}>
+                    <View style={styles.orLine} />
+                    <Text style={styles.orText}>{t.approval.or}</Text>
+                    <View style={styles.orLine} />
+                  </View>
+
+                  {passkeyState === 'unsupported' ? (
+                    <Text style={styles.passkeyHint}>{t.approval.passkeyUnavailable}</Text>
+                  ) : (
+                    <TouchableOpacity
+                      style={[styles.btnPasskey, loading && styles.btnDisabled]}
+                      onPress={handlePasskeyPress}
+                      disabled={loading}
+                      activeOpacity={0.8}
+                    >
+                      <Ionicons name="finger-print" size={20} color={colors.cyan} />
+                      <Text style={styles.btnPasskeyText}>
+                        {passkeyState === 'ready' ? t.approval.usePasskey : t.approval.setupPasskey}
+                      </Text>
+                    </TouchableOpacity>
+                  )}
+
+                  <TouchableOpacity
+                    style={[styles.btnReject, loading && styles.btnDisabled]}
+                    onPress={onReject}
+                    disabled={loading}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={styles.btnRejectText}>{t.approval.decline}</Text>
+                  </TouchableOpacity>
                 </>
               )}
-            </TouchableOpacity>
+            </View>
 
-            <TouchableOpacity
-              style={[styles.btnReject, loading && styles.btnDisabled]}
-              onPress={onReject}
-              disabled={loading}
-              activeOpacity={0.7}
-            >
-              <Text style={styles.btnRejectText}>{t.approval.decline}</Text>
-            </TouchableOpacity>
-          </View>
+            <View style={styles.noticeBox}>
+              <Ionicons name="shield-checkmark-outline" size={18} color={colors.pink} />
+              <Text style={styles.noticeText}>{t.approval.notice}</Text>
+            </View>
+          </ScrollView>
         </Animated.View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 };
@@ -199,6 +337,7 @@ const useStyles = createThemedStyles((colors) =>
       justifyContent: 'flex-end'
     },
     sheet: {
+      maxHeight: '92%',
       backgroundColor: colors.bgCard,
       borderTopLeftRadius: 28,
       borderTopRightRadius: 28,
@@ -249,20 +388,34 @@ const useStyles = createThemedStyles((colors) =>
       paddingHorizontal: 16,
       marginBottom: 12
     },
-    codeValue: {
-      fontSize: 36,
+    sectionTitle: {
+      fontSize: 16,
       fontFamily: fonts.bold,
-      letterSpacing: 2,
       color: colors.textPrimary,
-      fontVariant: ['tabular-nums']
+      marginBottom: 6
     },
     codeHint: {
-      marginTop: 6,
       fontFamily: fonts.regular,
       fontSize: 13,
       lineHeight: 18,
       color: colors.textSecondary,
       textAlign: 'center'
+    },
+    codeInputWrap: {
+      marginTop: 12
+    },
+    passwordInput: {
+      width: '100%',
+      marginTop: 12,
+      backgroundColor: colors.bgPrimary,
+      borderWidth: 1,
+      borderColor: colors.borderStrong,
+      borderRadius: 12,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      fontFamily: fonts.regular,
+      fontSize: 15,
+      color: colors.textPrimary
     },
     timerRow: {
       flexDirection: 'row',
@@ -312,7 +465,7 @@ const useStyles = createThemedStyles((colors) =>
       alignItems: 'center',
       gap: 10,
       paddingHorizontal: 4,
-      marginBottom: 16
+      marginTop: 16
     },
     noticeText: {
       flex: 1,
@@ -352,6 +505,45 @@ const useStyles = createThemedStyles((colors) =>
       color: colors.onAccent,
       fontFamily: fonts.bold,
       fontSize: 15
+    },
+    orRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      marginVertical: 2
+    },
+    orLine: {
+      flex: 1,
+      height: StyleSheet.hairlineWidth,
+      backgroundColor: colors.borderStrong
+    },
+    orText: {
+      fontFamily: fonts.medium,
+      fontSize: 12,
+      color: colors.textMuted
+    },
+    btnPasskey: {
+      borderRadius: 14,
+      paddingVertical: 14,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      borderWidth: 1,
+      borderColor: colors.borderCyan,
+      backgroundColor: colors.accentSecondarySoft
+    },
+    btnPasskeyText: {
+      color: colors.textPrimary,
+      fontFamily: fonts.semiBold,
+      fontSize: 15
+    },
+    passkeyHint: {
+      fontFamily: fonts.regular,
+      fontSize: 12,
+      color: colors.textMuted,
+      textAlign: 'center',
+      paddingVertical: 6
     },
     btnReject: {
       borderRadius: 14,

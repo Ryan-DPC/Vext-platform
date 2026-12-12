@@ -48,7 +48,7 @@ const qrStatusLabel = computed(() => {
         case 'pending':
             return 'En attente de VEXT Mobile'
         case 'scanned':
-            return 'Confirmez sur votre téléphone...'
+            return 'Confirmez sur votre téléphone'
         case 'approved':
             return 'Connexion autorisée ! Redirection...'
         case 'rejected':
@@ -89,7 +89,9 @@ const pollQrStatus = async () => {
             await userStore.loginWithToken(res.data.token, rememberMe.value, res.data.user)
             router.push('/home')
         } else if (status === 'scanned') {
+            // The code only exists once the phone has scanned the QR code.
             qrStatus.value = 'scanned'
+            qrFormattedCode.value = res.data?.formattedCode || ''
         } else if (status === 'rejected') {
             qrStatus.value = 'rejected'
             stopQrTimers()
@@ -122,7 +124,6 @@ const initQrSession = async () => {
 
         qrChallengeId.value = data.challengeId
         qrPollSecret.value = data.pollSecret
-        qrFormattedCode.value = data.formattedCode
         qrSecondsLeft.value = Number(data.expiresIn) || 180
 
         const svg = await QRCode.toString(data.qrPayload, {
@@ -259,7 +260,7 @@ const handleLogin = async () => {
                 </form>
             </div>
 
-            <!-- Right Panel: Quick Auth (QR or code typed on the phone) -->
+            <!-- Right Panel: Quick Auth (QR scan, then code or passkey confirmed on the phone) -->
             <div class="quick-auth-panel">
                 <div class="quick-auth-header">
                     <span class="mobile-badge">
@@ -269,10 +270,19 @@ const handleLogin = async () => {
                 </div>
 
                 <div class="qr-panel-body">
-                    <p class="quick-auth-hint">
-                        Dans <strong>VEXT Mobile → Connexion</strong>, scannez le QR code ou tapez le code ci-dessous.
+                    <p v-if="qrStatus === 'scanned'" class="quick-auth-hint">
+                        Saisissez ce nombre dans <strong>VEXT Mobile</strong>, ou validez avec votre passkey.
                     </p>
-                    <div class="qr-frame" :class="qrStatus">
+                    <p v-else class="quick-auth-hint">
+                        Dans <strong>VEXT Mobile → Connexion</strong>, scannez ce QR code.
+                    </p>
+                    <div v-if="qrStatus === 'scanned'" class="verification-code-box">
+                        <span class="pairing-label">Nombre à saisir sur le téléphone</span>
+                        <div class="pairing-code-value" data-testid="desktop-verification-code">
+                            {{ qrFormattedCode }}
+                        </div>
+                    </div>
+                    <div v-else class="qr-frame" :class="qrStatus">
                         <img
                             v-if="qrDataUrl && qrStatus !== 'expired' && qrStatus !== 'rejected' && qrStatus !== 'error'"
                             :src="qrDataUrl"
@@ -297,10 +307,6 @@ const handleLogin = async () => {
                             </button>
                         </div>
 
-                        <div v-if="qrStatus === 'scanned'" class="qr-scanned-overlay">
-                            <i class="fas fa-mobile-alt"></i>
-                            <span>Confirmez sur votre téléphone...</span>
-                        </div>
                     </div>
 
                     <div class="qr-status-pill" :class="qrStatus">
@@ -314,12 +320,6 @@ const handleLogin = async () => {
                         </span>
                     </div>
 
-                    <div v-if="qrFormattedCode" class="pairing-code-box">
-                        <span class="pairing-label">Code à saisir sur le téléphone</span>
-                        <div class="pairing-code-value" data-testid="desktop-pairing-code">
-                            {{ qrFormattedCode }}
-                        </div>
-                    </div>
                 </div>
 
             </div>
@@ -657,11 +657,6 @@ input::placeholder {
     overflow: hidden;
 }
 
-.qr-frame.scanned {
-    border-color: #ff7eb3;
-    box-shadow: 0 0 28px rgba(255, 126, 179, 0.35);
-}
-
 .qr-frame.expired,
 .qr-frame.rejected,
 .qr-frame.error {
@@ -684,26 +679,6 @@ input::placeholder {
     gap: 10px;
     color: #b0b9c3;
     font-size: 1.5rem;
-}
-
-.qr-scanned-overlay {
-    position: absolute;
-    inset: 0;
-    background: rgba(15, 10, 21, 0.88);
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    color: #ff7eb3;
-    font-size: 0.85rem;
-    font-weight: 700;
-    text-align: center;
-    padding: 12px;
-}
-
-.qr-scanned-overlay i {
-    font-size: 1.8rem;
 }
 
 .btn-refresh-qr {
@@ -759,12 +734,18 @@ input::placeholder {
     font-weight: 700;
 }
 
-.pairing-code-box {
+.verification-code-box {
     width: 100%;
-    background: rgba(255, 255, 255, 0.04);
-    border: 1px solid rgba(255, 255, 255, 0.09);
-    border-radius: 14px;
-    padding: 10px 14px;
+    min-height: 208px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: rgba(255, 126, 179, 0.06);
+    border: 1px solid #ff7eb3;
+    border-radius: 18px;
+    box-shadow: 0 0 28px rgba(255, 126, 179, 0.25);
+    padding: 16px;
     text-align: center;
 }
 
@@ -777,7 +758,7 @@ input::placeholder {
 
 .pairing-code-value {
     font-family: monospace;
-    font-size: 2rem;
+    font-size: 2.6rem;
     font-weight: 800;
     letter-spacing: 4px;
     color: #ff7eb3;

@@ -55,8 +55,6 @@ const fr = {
     create: 'Créer'
   },
   auth: {
-    scanQr: 'Scanner QR',
-    code: 'Code',
     notVextQr: "Ce QR code n'est pas un QR code de connexion VEXT.",
     invalidQr: 'QR code invalide ou expiré.',
     approved: 'Connexion approuvée ! Votre appareil est maintenant connecté.',
@@ -67,20 +65,14 @@ const fr = {
       "Autorisez la caméra pour scanner le QR code affiché sur l'ordinateur.",
     openSettings: 'Ouvrir les réglages',
     allowCamera: 'Autoriser la caméra',
-    useCodeInstead: 'Taper le code à la place',
     readingSession: 'Lecture de la session...',
     torch: 'Lampe torche',
     connectTitle: 'Se connecter sur un ordinateur',
     steps: [
       "Ouvrez la page de connexion VEXT sur l'ordinateur.",
       'Visez le QR code avec la caméra.',
-      "Ou tapez le code à 6 chiffres dans l'onglet Code."
-    ],
-    codeTitle: "Code affiché sur l'ordinateur",
-    codeIdle: "Tapez le code à 6 chiffres affiché sous le QR code, sur la page de connexion de l'ordinateur.",
-    codeInvalid: "Code inconnu ou expiré. Vérifiez le code affiché sur l'ordinateur.",
-    checkingCode: 'Vérification...',
-    submitCode: 'Continuer'
+      "Saisissez le nombre qui s'affiche sur l'ordinateur, ou validez avec votre passkey."
+    ]
   },
   approval: {
     title: 'Autoriser la connexion ?',
@@ -88,11 +80,24 @@ const fr = {
     device: 'Appareil',
     platform: 'Plateforme',
     ip: 'Adresse IP',
-    code: 'Code',
     notice: "N'approuvez cette demande que si vous êtes bien à l'origine de cette connexion.",
-    approve: 'Autoriser la connexion',
+    enterCode: "Saisissez le nombre affiché sur l'ordinateur.",
+    confirmCode: 'Valider le code',
+    or: 'ou',
+    usePasskey: 'Valider avec mon passkey',
+    setupPasskey: 'Activer le passkey sur ce téléphone',
+    passkeyUnavailable: 'Activez Face ID ou l’empreinte digitale pour utiliser un passkey.',
+    passkeyPasswordTitle: 'Confirmez votre mot de passe',
+    passkeyPasswordHint:
+      'Votre mot de passe VEXT est demandé une seule fois, pour lier le passkey à ce téléphone.',
+    passwordPlaceholder: 'Mot de passe',
+    passkeyEnroll: 'Activer et valider',
+    passkeyPrompt: 'Confirmez la connexion à VEXT',
+    passkeyCancelled: 'Validation biométrique annulée.',
+    passkeyInvalidated: 'Le passkey a été réinitialisé. Activez-le de nouveau.',
+    cancel: 'Annuler',
     decline: 'Refuser',
-    matchCode: 'Vérifiez que ce code correspond à celui affiché sur votre PC.',
+    attemptsLeft: (n: number) => `${n} essai(s) restant(s)`,
     expiresIn: (s: number) => `Expire dans ${s} s`,
     expired: 'Demande de connexion expirée.'
   },
@@ -267,8 +272,6 @@ const en: Strings = {
     create: 'Create'
   },
   auth: {
-    scanQr: 'Scan QR',
-    code: 'Code',
     notVextQr: 'This is not a VEXT sign-in QR code.',
     invalidQr: 'Invalid or expired QR code.',
     approved: 'Sign-in approved! Your device is now connected.',
@@ -278,20 +281,14 @@ const en: Strings = {
     cameraDescription: 'Allow the camera to scan the QR code shown on the computer.',
     openSettings: 'Open Settings',
     allowCamera: 'Allow camera',
-    useCodeInstead: 'Type the code instead',
     readingSession: 'Reading session...',
     torch: 'Flashlight',
     connectTitle: 'Sign in on a computer',
     steps: [
       'Open the VEXT sign-in page on the computer.',
       'Point the camera at the QR code.',
-      'Or type the 6-digit code in the Code tab.'
-    ],
-    codeTitle: 'Code shown on the computer',
-    codeIdle: "Type the 6-digit code shown under the QR code on the computer's sign-in page.",
-    codeInvalid: 'Unknown or expired code. Check the code shown on the computer.',
-    checkingCode: 'Checking...',
-    submitCode: 'Continue'
+      'Type the number shown on the computer, or confirm with your passkey.'
+    ]
   },
   approval: {
     title: 'Allow this sign-in?',
@@ -299,11 +296,23 @@ const en: Strings = {
     device: 'Device',
     platform: 'Platform',
     ip: 'IP address',
-    code: 'Code',
     notice: 'Only approve this request if you started this sign-in yourself.',
-    approve: 'Allow sign-in',
+    enterCode: 'Type the number shown on the computer.',
+    confirmCode: 'Confirm code',
+    or: 'or',
+    usePasskey: 'Confirm with my passkey',
+    setupPasskey: 'Set up a passkey on this phone',
+    passkeyUnavailable: 'Turn on Face ID or fingerprint to use a passkey.',
+    passkeyPasswordTitle: 'Confirm your password',
+    passkeyPasswordHint: 'Your VEXT password is asked once, to bind the passkey to this phone.',
+    passwordPlaceholder: 'Password',
+    passkeyEnroll: 'Set up and confirm',
+    passkeyPrompt: 'Confirm your VEXT sign-in',
+    passkeyCancelled: 'Biometric check cancelled.',
+    passkeyInvalidated: 'The passkey was reset. Set it up again.',
+    cancel: 'Cancel',
     decline: 'Decline',
-    matchCode: 'Check that this code matches the one shown on your PC.',
+    attemptsLeft: (n: number) => `${n} attempt(s) left`,
     expiresIn: (s: number) => `Expires in ${s} s`,
     expired: 'Sign-in request expired.'
   },

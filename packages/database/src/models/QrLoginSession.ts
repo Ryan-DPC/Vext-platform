@@ -1,11 +1,15 @@
 import mongoose, { Document, Schema, Model } from 'mongoose';
 
 export type QrLoginStatus = 'pending' | 'scanned' | 'approved' | 'rejected' | 'consumed';
+export type QrApprovalMethod = 'code' | 'passkey';
 
 export interface IQrLoginSession extends Document {
     challengeId: string;
     pollSecretHash: string;
-    pairingCode: string;
+    /** Generated only once the QR code is scanned; shown on the desktop, typed on the phone. */
+    verificationCode?: string | null;
+    verificationAttempts: number;
+    approvalMethod?: QrApprovalMethod | null;
     status: QrLoginStatus;
     deviceName: string;
     platform: string;
@@ -24,7 +28,9 @@ const qrLoginSessionSchema = new Schema<IQrLoginSession>(
     {
         challengeId: { type: String, required: true, unique: true, index: true },
         pollSecretHash: { type: String, required: true },
-        pairingCode: { type: String, required: true, index: true },
+        verificationCode: { type: String, default: null },
+        verificationAttempts: { type: Number, default: 0 },
+        approvalMethod: { type: String, enum: ['code', 'passkey', null], default: null },
         status: {
             type: String,
             enum: ['pending', 'scanned', 'approved', 'rejected', 'consumed'],
