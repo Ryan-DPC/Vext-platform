@@ -1617,4 +1617,30 @@ input:checked + .slider::before {
     justify-content: flex-end;
   }
 }
+:global(.light-mode) .settings-sidebar,
+:global(.light-mode) .settings-card {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.1);
+  color: #0f172a;
+}
+
+:global(.light-mode) .nav-item {
+  color: #475569;
+}
+
+:global(.light-mode) .nav-item:hover,
+:global(.light-mode) .nav-item.active {
+  background: rgba(99, 91, 255, 0.1);
+  color: #0f172a;
+}
+
+:global(.light-mode) .setting-row {
+  border-color: rgba(15, 23, 42, 0.08);
+}
+
+:global(.light-mode) .btn-secondary {
+  background: #f1f5f9;
+  color: #0f172a;
+  border-color: rgba(15, 23, 42, 0.12);
+}
 </style>

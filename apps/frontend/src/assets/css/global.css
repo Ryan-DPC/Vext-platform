@@ -91,6 +91,29 @@
     --accent-glow: rgba(255, 42, 109, 0.5);
 }
 
+:root.theme-synthwave {
+    --bg-primary: #140b29;
+    --bg-secondary: rgba(28, 16, 56, 0.88);
+    --bg-tertiary: rgba(255, 79, 216, 0.16);
+    --glass-bg: rgba(28, 16, 56, 0.82);
+    --glass-border: rgba(255, 79, 216, 0.32);
+    --border-color: rgba(255, 79, 216, 0.35);
+    --text-primary: #f8eaff;
+    --text-secondary: #c7a6ff;
+    --accent-primary: #ff4fd8;
+    --accent-secondary: #2de2e6;
+    --accent-color: #ff4fd8;
+    --accent-hover: #e036bc;
+    --accent-glow: rgba(255, 79, 216, 0.45);
+}
+
+:root.light-mode .glass-panel {
+    background: rgba(255, 255, 255, 0.88);
+    border-color: rgba(15, 23, 42, 0.1);
+    color: var(--text-primary);
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+}
+
 :root.theme-minimal {
     --bg-primary: #ffffff;
     --bg-secondary: #f8f8f8;

@@ -43,7 +43,7 @@ export const useThemeStore = defineStore('theme', () => {
         const root = document.documentElement
 
         // Reset classes
-        root.classList.remove('theme-cyberpunk', 'theme-minimal', 'theme-retro', 'light-mode', 'dark-mode')
+        root.classList.remove('theme-cyberpunk', 'theme-synthwave', 'theme-minimal', 'theme-retro', 'light-mode', 'dark-mode')
 
         // Apply Mode
         if (darkMode.value) {

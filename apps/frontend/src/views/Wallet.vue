@@ -1160,4 +1160,31 @@ onUnmounted(() => {
 .deposit-modal-close:hover {
   background: #222632;
 }
+:global(.light-mode) .wallet-page {
+  color: #0f172a;
+}
+
+:global(.light-mode) .balance-card,
+:global(.light-mode) .panel-card,
+:global(.light-mode) .modal-card {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.12);
+  color: #0f172a;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+}
+
+:global(.light-mode) .amount-chip,
+:global(.light-mode) .tab-btn,
+:global(.light-mode) .field-input {
+  background: #f1f5f9;
+  border-color: rgba(15, 23, 42, 0.12);
+  color: #0f172a;
+}
+
+:global(.light-mode) .tab-btn.active,
+:global(.light-mode) .amount-chip.active {
+  background: #635bff;
+  color: #ffffff;
+  border-color: #635bff;
+}
 </style>
