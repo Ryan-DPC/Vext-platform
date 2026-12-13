@@ -199,7 +199,7 @@ export class SteamService {
         const apiKey = process.env.STEAM_API_KEY;
         if (apiKey) {
             try {
-                const url = `https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?key=${encodeURIComponent(apiKey)}&steamid=${encodeURIComponent(steamId)}&include_appinfo=1&include_played_free_games=1&format=json`;
+                const url = `https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?key=${encodeURIComponent(apiKey)}&steamid=${encodeURIComponent(steamId)}&include_appinfo=1&include_played_free_games=1&include_free_sub=1&format=json`;
                 const res = await fetch(url);
                 if (res.ok) {
                     const data: any = await res.json();

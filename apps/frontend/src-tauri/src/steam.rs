@@ -1319,7 +1319,7 @@ struct ApiGameRaw {
 pub fn fetch_steam_owned_games(steam_id: String, api_key: String) -> Result<Vec<SteamGame>, String> {
     let url = format!(
         "https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/\
-        ?key={}&steamid={}&include_appinfo=1&include_played_free_games=1&format=json",
+        ?key={}&steamid={}&include_appinfo=1&include_played_free_games=1&include_free_sub=1&format=json",
         api_key, steam_id
     );
 

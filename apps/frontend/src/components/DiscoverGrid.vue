@@ -47,9 +47,21 @@ const loading = ref(false)
 const error = ref('')
 const gridRef = ref<HTMLElement | null>(null)
 
+const CLAIMED_KEY = 'vextClaimedSteamGames'
+const loadClaimed = (): string[] => {
+  try {
+    const raw = localStorage.getItem(CLAIMED_KEY)
+    const parsed = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed) ? parsed.map(String) : []
+  } catch {
+    return []
+  }
+}
+const claimedSteamIds = ref<string[]>(loadClaimed())
+
 const isSearching = computed(() => props.query.trim().length >= 2)
 const ownedIds = computed(() => {
-  const ids = new Set<string>()
+  const ids = new Set<string>(claimedSteamIds.value)
   for (const g of (gameStore.steamGames || []) as any[]) {
     const id = g.app_id ?? g.appId ?? g.id
     if (id != null) ids.add(String(id))
@@ -212,6 +224,10 @@ onMounted(() => {
 function claimFreeSteamGame(c: Card) {
   if (!c.appid) return
   const appIdStr = String(c.appid)
+  if (!claimedSteamIds.value.includes(appIdStr)) {
+    claimedSteamIds.value.push(appIdStr)
+    try { localStorage.setItem(CLAIMED_KEY, JSON.stringify(claimedSteamIds.value)) } catch {}
+  }
   if (!ownedIds.value.has(appIdStr)) {
     gameStore.steamGames.push({
       id: appIdStr,
