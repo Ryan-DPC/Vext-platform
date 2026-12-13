@@ -229,7 +229,7 @@ function claimFreeSteamGame(c: Card) {
     try { localStorage.setItem(CLAIMED_KEY, JSON.stringify(claimedSteamIds.value)) } catch {}
   }
   if (!ownedIds.value.has(appIdStr)) {
-    gameStore.steamGames.push({
+    gameStore.claimFreeSteamGame({
       id: appIdStr,
       app_id: appIdStr,
       name: c.title,

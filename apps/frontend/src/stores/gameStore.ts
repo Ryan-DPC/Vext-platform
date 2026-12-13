@@ -9,6 +9,26 @@ type PendingCoverMap = Record<string, true>
 // v2: v1 could hold misses resolved before server-side fixes, which kept generated covers for a week
 const COVER_CACHE_STORAGE_KEY = 'vext:cover-cache:v2'
 const LEGACY_COVER_CACHE_KEYS = ['vext:cover-cache:v1']
+const CLAIMED_STEAM_KEY = 'vextClaimedSteamGameItems'
+
+function loadClaimedSteamGames(): any[] {
+    try {
+        const raw = localStorage.getItem(CLAIMED_STEAM_KEY)
+        if (!raw) return []
+        const parsed = JSON.parse(raw)
+        return Array.isArray(parsed) ? parsed : []
+    } catch {
+        return []
+    }
+}
+
+function saveClaimedSteamGames(items: any[]) {
+    try {
+        localStorage.setItem(CLAIMED_STEAM_KEY, JSON.stringify(items))
+    } catch {
+        // Ignore storage quota errors
+    }
+}
 /** Resolved covers are reused across app launches for this long. */
 export const COVER_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000
 
@@ -192,6 +212,13 @@ export const useGameStore = defineStore('game', {
                     }
                 }
 
+                for (const claimed of loadClaimedSteamGames()) {
+                    const key = String(claimed.app_id || claimed.id || '')
+                    if (key && !mergedMap.has(key)) {
+                        mergedMap.set(key, { ...claimed, installed: false })
+                    }
+                }
+
                 const merged = Array.from(mergedMap.values())
                 merged.sort((a, b) => (a.name || '').toLowerCase().localeCompare((b.name || '').toLowerCase()))
                 this.steamGames = merged
@@ -200,6 +227,18 @@ export const useGameStore = defineStore('game', {
                 console.error('Failed to scan Steam games:', error)
             } finally {
                 this.isScanningSteam = false
+            }
+        },
+        claimFreeSteamGame(game: any) {
+            const key = String(game?.app_id || game?.id || '')
+            if (!key) return
+            const existing = loadClaimedSteamGames()
+            if (!existing.some((g: any) => String(g?.app_id || g?.id || '') === key)) {
+                saveClaimedSteamGames([...existing, { ...game, installed: false }])
+            }
+            if (!this.steamGames.some((g: any) => String(g?.app_id || g?.id || '') === key)) {
+                this.steamGames = [...this.steamGames, { ...game, installed: false }]
+                    .sort((a, b) => (a.name || '').toLowerCase().localeCompare((b.name || '').toLowerCase()))
             }
         },
         /** Resolves covers server-side (Steam, SteamGridDB, cached) for games not resolved yet. */
