@@ -1,7 +1,4 @@
 
-import { WebSocketService } from '../../services/websocket.service';
-import { stickArenaStatsService } from './stick-arena-stats.service';
-
 interface Player {
     userId: string;
     ws: any; // WebSocket instance
@@ -35,21 +32,8 @@ class GameRoom {
 const rooms = new Map<string, GameRoom>();
 const waitingPlayers = new Map<string, any>(); // userId -> ws
 
-// Helper to find room by socket
-const findRoomBySocket = (ws: any): GameRoom | undefined => {
-    // This is O(N), inefficient but fine for now. Better to store roomId in ws.data
-    // But ws.data access here depends on how we pass it.
-    // If we can rely on ws.data.roomId, simpler.
-    // Let's implement storing roomId in ws.data in the main handler.
-    if (ws.data.stickArenaRoomId) {
-        return rooms.get(ws.data.stickArenaRoomId);
-    }
-    return undefined;
-};
-
 export const handleStickArenaMessage = async (ws: any, event: string, payload: any) => {
     const userId = ws.data.userId;
-    const username = ws.data.username;
 
     switch (event) {
         case 'stick-arena:join':
@@ -57,7 +41,7 @@ export const handleStickArenaMessage = async (ws: any, event: string, payload: a
             ws.send(JSON.stringify({ type: 'stick-arena:joined', data: { userId } }));
             break;
 
-        case 'stick-arena:findMatch':
+        case 'stick-arena:findMatch': {
             if (waitingPlayers.has(userId)) return;
 
             const waitingEntries = Array.from(waitingPlayers.entries());
@@ -115,6 +99,7 @@ export const handleStickArenaMessage = async (ws: any, event: string, payload: a
                 }));
             }
             break;
+        }
 
         // Relay Events (Forward to opponent via topic)
         case 'stick-arena:playerUpdate':
@@ -133,7 +118,7 @@ export const handleStickArenaMessage = async (ws: any, event: string, payload: a
             }
             break;
 
-        case 'stick-arena:roundEnd':
+        case 'stick-arena:roundEnd': {
             const room = rooms.get(ws.data.stickArenaRoomId);
             if (room) {
                 if (payload.winnerId === 1) room.player1.score++;
@@ -162,6 +147,7 @@ export const handleStickArenaMessage = async (ws: any, event: string, payload: a
                 // stickArenaStatsService.recordMatch(...)
             }
             break;
+        }
 
         case 'stick-arena:leaveMatch':
             handleStickArenaDisconnect(ws);

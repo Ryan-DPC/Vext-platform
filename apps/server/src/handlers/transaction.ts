@@ -57,9 +57,9 @@ const purchaseUsedGame = async (ws: any, payload: any) => {
         }
 
         // Transfer funds
-        // @ts-ignore
+        // @ts-expect-error - Static method defined on schema
         await Users.decrementBalanceIfSufficient(buyerId, 'CHF', salePrice, null);
-        // @ts-ignore
+        // @ts-expect-error - Static method defined on schema
         await Users.incrementBalance(sellerId, 'CHF', sellerReceives, null);
         // Note: Missing fee collection logic for platform/dev, assuming simple decrement/increment for users here.
 

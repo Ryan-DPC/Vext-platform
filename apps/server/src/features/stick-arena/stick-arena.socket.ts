@@ -1,5 +1,4 @@
 import type { TSchema } from 'elysia';
-import { WebSocketService } from '../../services/websocket.service';
 import { isValidPayload, isWithinRelayLimit, sendInvalidPayload, WsSchemas } from '../../utils/wsValidation';
 
 // Basic logger shim

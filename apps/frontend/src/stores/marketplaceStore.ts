@@ -148,24 +148,16 @@ export const useMarketplaceStore = defineStore('marketplace', {
             })
         },
         async sellGame(gameKey: string, askingPrice: number) {
-            try {
-                const response = await axios.post('/game-ownership/sell', {
-                    gameKey,
-                    askingPrice
-                })
-                await this.fetchActiveSales()
-                return response.data
-            } catch (error) {
-                throw error
-            }
+            const response = await axios.post('/game-ownership/sell', {
+                gameKey,
+                askingPrice
+            })
+            await this.fetchActiveSales()
+            return response.data
         },
         async cancelSale(ownershipToken: string) {
-            try {
-                await axios.post('/game-ownership/cancel-sale', { ownershipToken })
-                await this.fetchActiveSales()
-            } catch (error) {
-                throw error
-            }
+            await axios.post('/game-ownership/cancel-sale', { ownershipToken })
+            await this.fetchActiveSales()
         },
         async fetchGameStats(gameKey: string) {
             try {
@@ -177,12 +169,8 @@ export const useMarketplaceStore = defineStore('marketplace', {
             }
         },
         async deleteListing(ownershipToken: string) {
-            try {
-                await axios.delete(`/game-ownership/marketplace/${ownershipToken}`)
-                await this.fetchUsedGames({}, true)
-            } catch (error) {
-                throw error
-            }
+            await axios.delete(`/game-ownership/marketplace/${ownershipToken}`)
+            await this.fetchUsedGames({}, true)
         }
     }
 })

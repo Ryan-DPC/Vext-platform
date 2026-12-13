@@ -1,5 +1,4 @@
 import fs from 'fs';
-import path from 'path';
 
 const svgPath = 'C:\\Users\\Chino\\Documents\\Ether\\frontend\\public\\logo.svg';
 const outPath = 'C:\\Users\\Chino\\Documents\\Ether\\frontend\\src-tauri\\icons\\logo_source.jpg';

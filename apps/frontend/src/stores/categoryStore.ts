@@ -20,29 +20,17 @@ export const useCategoryStore = defineStore('category', {
             }
         },
         async createCategory(name: string, icon: string = '') {
-            try {
-                const response = await axios.post('/game-categories', { name, icon })
-                await this.fetchCategories()
-                return response.data
-            } catch (error) {
-                throw error
-            }
+            const response = await axios.post('/game-categories', { name, icon })
+            await this.fetchCategories()
+            return response.data
         },
         async deleteCategory(categoryId: string) {
-            try {
-                await axios.delete(`/game-categories/${categoryId}`)
-                await this.fetchCategories()
-            } catch (error) {
-                throw error
-            }
+            await axios.delete(`/game-categories/${categoryId}`)
+            await this.fetchCategories()
         },
         async assignGameToCategory(categoryId: string, gameKey: string) {
-            try {
-                await axios.post(`/game-categories/${categoryId}/assign`, { gameKey })
-                await this.fetchCategories()
-            } catch (error) {
-                throw error
-            }
+            await axios.post(`/game-categories/${categoryId}/assign`, { gameKey })
+            await this.fetchCategories()
         }
     }
 })

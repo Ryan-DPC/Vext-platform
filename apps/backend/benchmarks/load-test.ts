@@ -1,5 +1,3 @@
-import { describe, expect, test } from "bun:test";
-
 const BASE_URL = process.env.API_URL || "https://vext-backend.onrender.com";
 const CONCURRENCY = 50;
 const REQUESTS = 1000;

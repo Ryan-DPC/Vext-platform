@@ -1,6 +1,6 @@
 import nodemailer from 'nodemailer';
 import crypto from 'crypto';
-import { EmailVerificationCodeModel, UserModel } from '@vext/database';
+import { EmailVerificationCodeModel } from '@vext/database';
 
 const CODE_TTL_MS = 15 * 60 * 1000; // 15 minutes
 const MAX_ATTEMPTS = 5;

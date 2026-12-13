@@ -1,6 +1,5 @@
 
 import { GameCategory, IGameCategory } from './game-category.model';
-import mongoose from 'mongoose';
 
 export class GameCategoriesService {
     /**

@@ -1,6 +1,4 @@
 
-import { Elysia } from 'elysia';
-
 let elysiaServer: any = null;
 
 export const setWebSocketServer = (server: any) => {

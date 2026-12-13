@@ -3,7 +3,7 @@ import { UsersService } from '../services/users.service';
 
 export const handleFriendsMessage = async (ws: any, type: string, payload: any) => {
     switch (type) {
-        case 'status:update':
+        case 'status:update': {
             // Validation (simplified for now, ideally use schemas)
             const status = payload?.status;
             if (!status) return;
@@ -27,6 +27,7 @@ export const handleFriendsMessage = async (ws: any, type: string, payload: any) 
                 console.error('Error broadcasting status:', err);
             }
             break;
+        }
 
         case 'user:status-update': // Legacy support
             // Call status:update logic

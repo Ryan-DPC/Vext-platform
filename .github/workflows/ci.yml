@@ -34,6 +34,10 @@ jobs:
         working-directory: apps/server
         run: bunx tsc --noEmit
 
+      - name: Server tests
+        working-directory: apps/server
+        run: bun test
+
       - name: Backend bundle (compilation)
         working-directory: apps/backend
         run: bun build src/index.ts --outdir /tmp/backend-dist --target bun --external @aws-sdk/client-s3

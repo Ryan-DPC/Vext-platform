@@ -1,5 +1,4 @@
 import cron from 'node-cron';
-import mongoose from 'mongoose';
 import { WebSocketService } from '../services/websocket.service';
 import { notifyUser } from '../services/notify.service';
 import { GameInstallationModel } from '@vext/database';

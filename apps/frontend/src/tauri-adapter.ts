@@ -171,18 +171,14 @@ const tauriAPI: TauriAPI = {
 
     installGame: async (downloadUrl, installPath, folderName, gameId, gameName, version, _manifest) => {
         if (!(window as any).__TAURI_INTERNALS__) throw new Error('Not running in Tauri');
-        try {
-            return await invoke('install_game', {
-                downloadUrl,
-                installPath,
-                folderName,
-                gameId,
-                gameName,
-                version: version || null
-            });
-        } catch (e: any) {
-            throw e;
-        }
+        return await invoke('install_game', {
+            downloadUrl,
+            installPath,
+            folderName,
+            gameId,
+            gameName,
+            version: version || null
+        });
     },
 
     getInstalledVersion: (installPath: string, folderName: string): Promise<string | null> => {

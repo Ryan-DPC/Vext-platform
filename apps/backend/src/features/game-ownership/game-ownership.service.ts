@@ -1,20 +1,10 @@
 
 import { GameOwnershipModel, IGameOwnership } from './game-ownership.model';
 import { Users } from '@vext/database';
-import Games, { GameModel } from '../games/game.model';
-import mongoose from 'mongoose';
+import Games from '../games/game.model';
 import { BlockchainTxModel } from '../library/blockchainTx.model';
 import { ItemModel } from '../items/items.model';
 import crypto from 'crypto';
-
-interface GameDetails {
-    game_name: string;
-    genre: string;
-    image_url: string;
-    description: string;
-    game_id?: string;
-    status?: string;
-}
 
 export class GameOwnershipService {
     /**
@@ -238,7 +228,7 @@ export class GameOwnershipService {
      * Purchase a used game from marketplace
      * @deprecated Moved to WebSocket server
      */
-    static async purchaseUsedGame(buyerId: string, ownershipToken: string, sellerId: string): Promise<any> {
+    static async purchaseUsedGame(_buyerId: string, _ownershipToken: string, _sellerId: string): Promise<any> {
         throw new Error('This endpoint is deprecated. Please use WebSocket transaction:purchase event.');
     }
 

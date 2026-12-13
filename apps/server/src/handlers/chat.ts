@@ -6,7 +6,7 @@ import { isValidPayload, sendInvalidPayload, WsSchemas } from '../utils/wsValida
 export const handleChatMessage = async (ws: any, type: string, payload: any) => {
     switch (type) {
         case 'chat:send-message':
-        case 'chat:send':
+        case 'chat:send': {
             // Recipient must be an ObjectId and content a non-blank string of bounded length.
             if (!isValidPayload(WsSchemas.chatSend, payload) || !payload.content.trim()) {
                 ws.send(JSON.stringify({ type: 'error', data: { message: 'Message invalide' } }));
@@ -20,7 +20,6 @@ export const handleChatMessage = async (ws: any, type: string, payload: any) => 
 
             try {
                 // Save to DB
-                // @ts-ignore
                 const newMessage = await ChatModel.create({
                     from_user: fromUserId,
                     to_user: toUserId,
@@ -39,11 +38,6 @@ export const handleChatMessage = async (ws: any, type: string, payload: any) => 
                     is_from_me: false
                 };
 
-                const messageForSender = {
-                    ...messageForRecipient,
-                    is_from_me: true
-                };
-
                 // Emit to recipient
                 WebSocketService.publish(`user:${toUserId}`, 'chat:message-received', messageForRecipient);
                 void sendPushToUsers([toUserId], {
@@ -58,9 +52,10 @@ export const handleChatMessage = async (ws: any, type: string, payload: any) => 
                 ws.send(JSON.stringify({ type: 'error', data: { message: 'Failed to send message' } }));
             }
             break;
+        }
 
         case 'chat:broadcast':
-        case 'chat:global':
+        case 'chat:global': {
             // Un message à tous les utilisateurs connectés : réservé aux admins (sinon spam global)
             if (!ws.data.isAdmin) {
                 ws.send(JSON.stringify({ type: 'error', data: { message: 'Action réservée aux administrateurs' } }));
@@ -93,5 +88,6 @@ export const handleChatMessage = async (ws: any, type: string, payload: any) => 
                 ws.send(JSON.stringify({ type: 'error', data: { message: 'Failed to broadcast message' } }));
             }
             break;
+        }
     }
 };

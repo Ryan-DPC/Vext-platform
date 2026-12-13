@@ -7,12 +7,12 @@ import { beginTx } from '../../utils/mongoTx';
 
 import { Blockchain, Transaction } from '../../services/blockchain.service';
 import { generateGameKey, isValidKeyFormat } from '../../utils/gameKeys';
-import { GameModel as Games, IGame } from '../games/game.model';
-import { Users, type IUser } from '@vext/database';
-import GameOwnership, { IGameOwnership } from '../game-ownership/game-ownership.model';
+import { GameModel as Games } from '../games/game.model';
+import { Users } from '@vext/database';
+import GameOwnership from '../game-ownership/game-ownership.model';
 import Commission from './commissions.model';
 import BlockchainTx from './blockchainTx.model';
-import GameKey, { IGameKey } from './gameKeys.model';
+import GameKey from './gameKeys.model';
 
 import { NpmInstaller } from '../../utils/npmInstaller';
 
@@ -81,7 +81,7 @@ export class LibraryService {
         const session: mongoose.ClientSession | null = await beginTx();
 
         try {
-            let gameIdStr = String(gameId).trim();
+            const gameIdStr = String(gameId).trim();
             let folderName: string | null = null;
 
             if (!mongoose.Types.ObjectId.isValid(gameIdStr)) {

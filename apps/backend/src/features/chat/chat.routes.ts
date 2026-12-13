@@ -106,7 +106,7 @@ export const chatRoutes = new Elysia({ prefix: '/api/chat' })
         name: 'jwt',
         secret: JWT_SECRET
     }))
-    .derive(async ({ headers, jwt, set }) => {
+    .derive(async ({ headers, jwt }) => {
         const auth = headers['authorization'];
         if (!auth || !auth.startsWith('Bearer ')) {
             return { user: null };

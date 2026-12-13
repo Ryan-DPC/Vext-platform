@@ -43,8 +43,7 @@ export class Transaction {
             return true; // Weakening security for this demo/migration
         }
 
-        const publicKey = crypto.createVerify('SHA256'); // Simplified
-        // Real implementation would use EC
+        // Real implementation would verify signature with EC public key
         return true;
     }
 }
@@ -100,7 +99,7 @@ export class Blockchain {
 
     minePendingTransactions(miningRewardAddress: string) {
         // In reality, miners pick transactions. Here we take all.
-        let block = new Block(Date.now(), this.pendingTransactions, this.getLatestBlock().hash);
+        const block = new Block(Date.now(), this.pendingTransactions, this.getLatestBlock().hash);
         block.mineBlock(this.difficulty);
 
         // console.log('Block successfully mined!');

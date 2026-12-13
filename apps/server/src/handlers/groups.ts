@@ -8,7 +8,7 @@ export const handleGroupMessage = async (ws: any, type: string, payload: any) =>
     const username = ws.data.username;
 
     switch (type) {
-        case 'group:join':
+        case 'group:join': {
             const { groupId } = payload;
             console.log(`[group.handler] User ${username} joining group ${groupId}`);
 
@@ -38,8 +38,9 @@ export const handleGroupMessage = async (ws: any, type: string, payload: any) =>
                 }));
             }
             break;
+        }
 
-        case 'group:send-message':
+        case 'group:send-message': {
             const { groupId: msgGroupId, content } = payload;
 
             if (!content || !msgGroupId) {
@@ -97,8 +98,9 @@ export const handleGroupMessage = async (ws: any, type: string, payload: any) =>
                 }));
             }
             break;
+        }
 
-        case 'group:leave':
+        case 'group:leave': {
             const { groupId: leaveGroupId } = payload;
             console.log(`[group.handler] User ${username} leaving group ${leaveGroupId}`);
 
@@ -120,5 +122,6 @@ export const handleGroupMessage = async (ws: any, type: string, payload: any) =>
                 console.error('[group.handler] Leave error:', error);
             }
             break;
+        }
     }
 };

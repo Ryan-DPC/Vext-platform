@@ -71,7 +71,7 @@ if (process.env.NODE_ENV !== 'production') {
 }
 
 app
-    .onRequest(({ request, store }) => {
+    .onRequest(({ store }) => {
         (store as any).startTime = performance.now();
     })
     .onError(elysiaErrorHandler)

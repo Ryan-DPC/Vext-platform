@@ -73,46 +73,34 @@ export const useItemStore = defineStore('item', {
             }
         },
         async purchaseItem(itemId: string) {
-            try {
-                const response = await axios.post('/items/purchase', { itemId })
-                await this.fetchMyItems()
-                await this.fetchStoreItems({}, true) // Force refresh to update 'owned' status
+            const response = await axios.post('/items/purchase', { itemId })
+            await this.fetchMyItems()
+            await this.fetchStoreItems({}, true) // Force refresh to update 'owned' status
 
-                // Update user tokens immediately
-                const userStore = useUserStore()
-                if (response.data.remainingTokens !== undefined) {
-                    userStore.setTokens(response.data.remainingTokens)
-                }
-
-                return response.data
-            } catch (error) {
-                throw error
+            // Update user tokens immediately
+            const userStore = useUserStore()
+            if (response.data.remainingTokens !== undefined) {
+                userStore.setTokens(response.data.remainingTokens)
             }
+
+            return response.data
         },
         async equipItem(itemId: string) {
-            try {
-                const response = await axios.post('/items/equip', { itemId })
-                await this.fetchMyItems()
+            const response = await axios.post('/items/equip', { itemId })
+            await this.fetchMyItems()
 
-                // If profile picture was equipped, update user profile to sync avatar
-                if (response.data.profile_pic_url) {
-                    const userStore = useUserStore()
-                    await userStore.fetchProfile()
-                }
-
-                return response.data
-            } catch (error) {
-                throw error
+            // If profile picture was equipped, update user profile to sync avatar
+            if (response.data.profile_pic_url) {
+                const userStore = useUserStore()
+                await userStore.fetchProfile()
             }
+
+            return response.data
         },
         async unequipItem(itemId: string) {
-            try {
-                const response = await axios.post('/items/unequip', { itemId })
-                await this.fetchMyItems()
-                return response.data
-            } catch (error) {
-                throw error
-            }
+            const response = await axios.post('/items/unequip', { itemId })
+            await this.fetchMyItems()
+            return response.data
         }
     }
 })

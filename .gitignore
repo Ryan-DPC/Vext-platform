@@ -45,6 +45,10 @@ ssl/
 *.pem
 *.key
 
+# TypeScript incremental build info & local AI tooling
+*.tsbuildinfo
+.claude/
+
 # Expo / Mobile
 .expo/
 apps/mobile/.expo/

@@ -108,8 +108,7 @@ export class GitHubService {
 
             const fileStream = fs.createWriteStream(destPath);
             // Native fetch body is a ReadableStream (Web), convert if necessary or use pipeline
-            // @ts-ignore
-            await pipeline(Readable.fromWeb(response.body), fileStream);
+            await pipeline(Readable.fromWeb(response.body as any), fileStream);
 
             return destPath;
         } catch (error: any) {

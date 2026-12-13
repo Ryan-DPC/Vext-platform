@@ -2,9 +2,7 @@
 import { TransactionModel } from './transaction.model';
 import { InvoiceModel } from './invoice.model';
 import { Users } from '@vext/database';
-import mongoose from 'mongoose';
 import { beginTx } from '../../utils/mongoTx';
-import { v4 as uuidv4 } from 'uuid';
 import crypto from 'crypto';
 
 import { GameOwnershipModel as GameOwnership } from '../game-ownership/game-ownership.model';

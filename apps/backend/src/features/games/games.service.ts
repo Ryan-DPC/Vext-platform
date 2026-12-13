@@ -2,7 +2,7 @@
 import Games, { GameModel } from './game.model';
 import { GitHubService } from '../../services/github.service';
 import fs from 'fs/promises';
-import { createReadStream, createWriteStream } from 'fs';
+import { createReadStream } from 'fs';
 import path from 'path';
 import unzipper from 'unzipper';
 
@@ -10,9 +10,6 @@ import { redisService } from '../../services/redis.service';
 import { canServeFromR2, getR2PublicUrl, isR2Enabled } from '../../services/r2.service';
 import { GameInstallationModel } from '@vext/database';
 import { readHostedMeta } from './game-files.routes';
-
-// Using redisService instead of mock
-const logger = console;
 
 export interface GameSearchFilters {
     q?: string;
@@ -105,7 +102,7 @@ export class GamesService {
         return filterGames(allGames, filters);
     }
 
-    static async getGameDetails(folderName: string, userId: string | null = null) {
+    static async getGameDetails(folderName: string, _userId: string | null = null) {
         const cacheKey = `game:details:${folderName}`;
 
         // 1. Try Cache
@@ -124,7 +121,7 @@ export class GamesService {
         }
 
         // 2. Get Metadata
-        let game = await this.getGameByName(folderName);
+        const game = await this.getGameByName(folderName);
         if (!game) {
             throw new Error('Game not found.');
         }

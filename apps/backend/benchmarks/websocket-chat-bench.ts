@@ -17,7 +17,6 @@ async function benchmarkGlobalChat(): Promise<BenchmarkResult> {
 
     const connections: WebSocket[] = [];
     const latencies: number[] = [];
-    let messagesReceived = 0;
 
     // Create connections using Bun's native WebSocket
     for (let i = 0; i < NUM_CONNECTIONS; i++) {
@@ -30,7 +29,6 @@ async function benchmarkGlobalChat(): Promise<BenchmarkResult> {
                 if (message.type === 'chat:global-message') {
                     const latency = Date.now() - message.data.timestamp;
                     latencies.push(latency);
-                    messagesReceived++;
                 }
             } catch (e) {
                 // Ignore parse errors

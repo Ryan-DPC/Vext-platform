@@ -12,7 +12,7 @@ export const friendsRoutes = new Elysia({ prefix: '/api/friends' })
         name: 'jwt',
         secret: JWT_SECRET
     }))
-    .derive(async ({ headers, jwt, set }) => {
+    .derive(async ({ headers, jwt }) => {
         const auth = headers['authorization'];
         if (!auth || !auth.startsWith('Bearer ')) {
             return { user: null };

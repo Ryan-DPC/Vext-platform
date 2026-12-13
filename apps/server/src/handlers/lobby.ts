@@ -8,7 +8,7 @@ export const handleLobbyMessage = async (ws: any, type: string, payload: any) =>
     const wsServer = getWebSocketServer();
 
     switch (type) {
-        case 'createGame':
+        case 'createGame': {
             if (!ws.data.name && !ws.data.username) {
                 ws.send(JSON.stringify({ type: 'error', data: { message: 'You must set your name before creating a game.' } }));
                 return;
@@ -24,8 +24,9 @@ export const handleLobbyMessage = async (ws: any, type: string, payload: any) =>
                 data: { code, creator: creatorName, url: `/games/chessmulti/${code}` }
             }));
             break;
+        }
 
-        case 'joinGame':
+        case 'joinGame': {
             if (!isValidPayload(WsSchemas.lobbyCode, payload)) {
                 sendInvalidPayload(ws, type);
                 return;
@@ -57,8 +58,9 @@ export const handleLobbyMessage = async (ws: any, type: string, payload: any) =>
                 ws.send(JSON.stringify({ type: 'error', data: { message: 'Lobby is full or does not exist.' } }));
             }
             break;
+        }
 
-        case 'leaveGame':
+        case 'leaveGame': {
             const lobby = LobbyService.leaveLobby(ws.id);
             if (lobby) {
                 ws.unsubscribe(lobby);
@@ -71,8 +73,9 @@ export const handleLobbyMessage = async (ws: any, type: string, payload: any) =>
                 }));
             }
             break;
+        }
 
-        case 'lobby:invite':
+        case 'lobby:invite': {
             if (!isValidPayload(WsSchemas.lobbyInvite, payload) || !(payload.friendId || payload.userId)) {
                 sendInvalidPayload(ws, type);
                 return;
@@ -91,6 +94,7 @@ export const handleLobbyMessage = async (ws: any, type: string, payload: any) =>
                 fromUser
             });
             break;
+        }
     }
 };
 

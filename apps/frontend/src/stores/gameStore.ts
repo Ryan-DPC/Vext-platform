@@ -257,7 +257,7 @@ export const useGameStore = defineStore('game', {
                 this.newGames = response.data.newGames || []
 
                 // Populate featuredGames
-                let featured = [...this.games]
+                const featured = [...this.games]
                 this.featuredGames = featured.slice(0, 4)
             } catch (error) {
                 console.error('Failed to fetch home data:', error)
