@@ -25,8 +25,8 @@ function load(): Pending[] {
 }
 
 /**
- * Achat d'un jeu Steam : Vext ouvre la page Steam, l'utilisateur paie sur Steam,
- * puis on détecte l'achat en relisant sa bibliothèque Steam liée (aucune notification Steam n'existe).
+ * Steam game from the Vext store: Vext hands the purchase or the free install to the Steam client,
+ * then detects ownership by re-reading the linked Steam library (Steam sends no notification).
  */
 export const useSteamPurchaseStore = defineStore('steamPurchase', {
     state: () => ({
@@ -43,14 +43,34 @@ export const useSteamPurchaseStore = defineStore('steamPurchase', {
             } catch { /* stockage indisponible : on ignore */ }
         },
 
-        async buy(app: { appid: number; name: string; store_url: string }) {
+        /**
+         * Gets a Steam game from the Vext store. Free games open Steam's install dialog,
+         * which also adds them to the account; paid games open the store page inside the
+         * signed-in Steam client. The web page is only a fallback when Steam is missing.
+         */
+        async buy(app: { appid: number; name: string; store_url: string; is_free?: boolean }) {
             if (!this.pending.some(p => p.appid === app.appid)) {
                 this.pending.push({ appid: app.appid, name: app.name, since: Date.now() })
                 this.persist()
             }
-            await tauriAPI.openExternalUrl(app.store_url)
-            useToastStore().info(`Page Steam ouverte pour « ${app.name} ». Vext détectera l'achat automatiquement.`)
+            const toast = useToastStore()
+            try {
+                await tauriAPI.openSteamClient(String(app.appid), app.is_free ? 'install' : 'store')
+                toast.info(app.is_free
+                    ? `Steam ouvre l'installation de « ${app.name} ». Vext l'ajoutera à ta bibliothèque automatiquement.`
+                    : `« ${app.name} » est ouvert dans Steam. Vext détectera l'achat automatiquement.`)
+            } catch {
+                await tauriAPI.openExternalUrl(app.store_url)
+                toast.info(`Steam est introuvable : page Steam de « ${app.name} » ouverte dans le navigateur.`)
+            }
             this.startPolling()
+        },
+
+        /** Stops waiting for a purchase the user gave up on. */
+        cancel(appid: number) {
+            this.pending = this.pending.filter(p => p.appid !== appid)
+            this.persist()
+            if (this.pending.length === 0) this.stopPolling()
         },
 
         isPending(appid: number) {

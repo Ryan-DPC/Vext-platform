@@ -192,7 +192,10 @@ function openCardMenu(event: MouseEvent, c: Card) {
     const owned = ownedIds.value.has(String(c.appid))
     items.push(owned
       ? { label: 'Déjà dans ta bibliothèque Steam', icon: 'fas fa-check', disabled: true }
-      : { label: c.isFree ? 'Obtenir sur Steam' : 'Acheter sur Steam', icon: 'fas fa-shopping-cart', disabled: purchase.isPending(c.appid), action: () => purchase.buy({ appid: c.appid!, name: c.title, store_url: c.storeUrl! }) })
+      : { label: c.isFree ? 'Obtenir sur Steam' : 'Acheter sur Steam', icon: 'fas fa-shopping-cart', disabled: purchase.isPending(c.appid), action: () => purchase.buy({ appid: c.appid!, name: c.title, store_url: c.storeUrl!, is_free: c.isFree }) })
+    if (!owned && purchase.isPending(c.appid)) {
+      items.push({ label: 'Annuler l\'attente', icon: 'fas fa-times', action: () => purchase.cancel(c.appid!) })
+    }
     items.push({ label: 'Page du magasin Steam', icon: 'fab fa-steam', action: () => { void tauriAPI.openExternalUrl(c.storeUrl || `https://store.steampowered.com/app/${c.appid}/`) } })
   }
   items.push({ separator: true }, { label: 'Copier le nom', icon: 'fas fa-copy', action: () => navigator.clipboard.writeText(c.title) })
@@ -250,8 +253,13 @@ async function onImgError(e: Event, c: Card) {
             </template>
             <template v-else>
               <button v-if="ownedIds.has(String(c.appid))" class="dg-btn owned" disabled><i class="fas fa-check"></i> Possédé</button>
-              <button v-else-if="purchase.isPending(c.appid!)" class="dg-btn pending" disabled><i class="fas fa-spinner fa-spin"></i> En attente</button>
-              <button v-else class="dg-btn" @click.stop="purchase.buy({ appid: c.appid!, name: c.title, store_url: c.storeUrl! })">
+              <button
+                v-else-if="purchase.isPending(c.appid!)"
+                class="dg-btn pending"
+                title="Clic pour annuler l'attente"
+                @click.stop="purchase.cancel(c.appid!)"
+              ><i class="fas fa-spinner fa-spin"></i> En attente</button>
+              <button v-else class="dg-btn" @click.stop="purchase.buy({ appid: c.appid!, name: c.title, store_url: c.storeUrl!, is_free: c.isFree })">
                 <i class="fas fa-shopping-cart"></i> {{ c.isFree ? 'Obtenir' : 'Acheter' }}
               </button>
             </template>

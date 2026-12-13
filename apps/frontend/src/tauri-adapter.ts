@@ -77,6 +77,7 @@ interface TauriAPI {
     moveSteamGame: (appId: string, targetDrive: string) => Promise<string>;
     onSteamMoveProgress: (callback: (data: { app_id: string; progress: number; copied: number; total: number; status: string }) => void) => void;
     openExternalUrl: (url: string) => Promise<string>;
+    openSteamClient: (appId: string, action: 'install' | 'store') => Promise<string>;
     scanEpicGames: () => Promise<EpicGameItem[]>;
     scanEaGames: () => Promise<any[]>;
     launchEpicGame: (appName: string) => Promise<string>;
@@ -368,6 +369,11 @@ const tauriAPI: TauriAPI = {
             return `Triggered steam://uninstall/${appId}`;
         }
         return (await invoke('uninstall_steam_game', { appId, app_id: appId })) as string;
+    },
+
+    openSteamClient: async (appId: string, action: 'install' | 'store') => {
+        if (!(window as any).__TAURI_INTERNALS__) throw new Error('Steam client unavailable outside the desktop app');
+        return (await invoke('open_steam_client', { appId, app_id: appId, action })) as string;
     },
 
     openExternalUrl: async (url: string) => {

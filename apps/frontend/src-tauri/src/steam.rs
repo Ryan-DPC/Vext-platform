@@ -876,6 +876,69 @@ fn silent_uninstall(app_id: &str) -> Result<String, String> {
 
 /// Commande Tauri : Ouvre une URL externe (ex: Steam OpenID) dans le navigateur système
 /// Utilise rundll32 url.dll,FileProtocolHandler sous Windows pour éviter que cmd.exe ne tronque l'URL au premier '&'
+/// Steam client page opened for a store game: `install` adds a free game to the account and
+/// shows the install dialog, `store` opens the signed-in store page to buy a paid game.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SteamClientAction {
+    Install,
+    Store,
+}
+
+impl SteamClientAction {
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        match value {
+            "install" => Some(Self::Install),
+            "store" => Some(Self::Store),
+            _ => None,
+        }
+    }
+}
+
+/// Builds the `steam://` URL for an app, rejecting any non-numeric id.
+pub(crate) fn steam_client_url(app_id: &str, action: SteamClientAction) -> Result<String, String> {
+    if app_id.is_empty() || !app_id.chars().all(|c| c.is_ascii_digit()) {
+        return Err("Identifiant Steam invalide".to_string());
+    }
+    Ok(match action {
+        SteamClientAction::Install => format!("steam://install/{}", app_id),
+        SteamClientAction::Store => format!("steam://store/{}", app_id),
+    })
+}
+
+/// Tauri command: opens a store game in the Steam client instead of the web browser.
+/// Fails when Steam is not installed, so the caller can fall back to the web page.
+#[tauri::command]
+pub fn open_steam_client(app_id: String, action: String) -> Result<String, String> {
+    let action = SteamClientAction::parse(&action).ok_or("Action Steam invalide")?;
+    let url = steam_client_url(&app_id, action)?;
+    if find_steam_root().is_none() {
+        return Err("Steam est introuvable sur cet ordinateur".to_string());
+    }
+    launch_steam_protocol(&url)
+}
+
+#[cfg(test)]
+mod steam_client_tests {
+    use super::*;
+
+    #[test]
+    fn free_games_use_the_install_protocol() {
+        assert_eq!(steam_client_url("4262460", SteamClientAction::Install).unwrap(), "steam://install/4262460");
+    }
+
+    #[test]
+    fn paid_games_open_the_client_store_page() {
+        assert_eq!(steam_client_url("1245620", SteamClientAction::Store).unwrap(), "steam://store/1245620");
+    }
+
+    #[test]
+    fn rejects_injected_ids_and_unknown_actions() {
+        assert!(steam_client_url("123 && calc", SteamClientAction::Store).is_err());
+        assert!(steam_client_url("", SteamClientAction::Install).is_err());
+        assert!(SteamClientAction::parse("run").is_none());
+    }
+}
+
 #[tauri::command]
 pub fn open_external_url(url: String) -> Result<String, String> {
     if !url.starts_with("https://") && !url.starts_with("http://") {

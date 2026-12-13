@@ -15,7 +15,7 @@ use installation::{install_game, uninstall_game, is_game_installed, get_installe
 use launcher::launch_game;
 use steam::{
     scan_steam_games, launch_steam_game, install_steam_game, steam_install_progress, steam_running_app, uninstall_steam_game,
-    open_external_url, get_steam_api_key, set_steam_api_key, get_steam_account,
+    open_external_url, open_steam_client, get_steam_api_key, set_steam_api_key, get_steam_account,
     disconnect_steam_account, steam_openid_login, fetch_steam_owned_games,
 };
 use updater::{check_for_update, download_and_install_update};
@@ -220,6 +220,7 @@ fn main() {
             steam_move::move_steam_game,
             uninstall_steam_game,
             open_external_url,
+            open_steam_client,
             get_steam_api_key,
             set_steam_api_key,
             get_steam_account,
