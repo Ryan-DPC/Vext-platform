@@ -600,6 +600,13 @@ namespace Breachline.Combat
             // Silencieux : le tir s'entend comme un bruit de pas (portée bien plus courte)
             NoiseSystem.Emit(origin, _player.TeamId.Value, silenced ? NoiseKind.Footstep : NoiseKind.Shot);
             Breachline.Audio.Sfx.PlayAt(CurrentWeapon.Pellets > 1 ? Breachline.Audio.SfxId.ShotHeavy : Breachline.Audio.SfxId.Shot, origin);
+            if (_player != null && _player == Breachline.Player.NetworkPlayerController2D.Local)
+            {
+                float shake = CurrentWeapon.Category == WeaponCategory.Pompe || CurrentWeapon.Category == WeaponCategory.Precision
+                    ? 0.10f
+                    : CurrentWeapon.Category == WeaponCategory.Fusil ? 0.055f : 0.03f;
+                Breachline.UI.CameraFollow2D.Shake(shake);
+            }
         }
     }
 }

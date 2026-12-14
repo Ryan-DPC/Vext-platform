@@ -35,6 +35,12 @@ namespace Breachline.UI
         private Text _matchOverText;
         private Text _weaponLabel;
         private Text _skinLabel;
+        private Image _skinSwatch;
+        private int _selectedBotSize = 4;
+        private Text _playMainLabel;
+        private GameObject _missionStage;
+        private GameObject _lanStage;
+        private GameObject _vextStage;
         private Transform _cardsContainer;
         private Transform _friendsList;
         private Text _menuStatusText;
@@ -457,25 +463,77 @@ namespace Breachline.UI
         {
             _selectedSkinIdx = (_selectedSkinIdx + 1) % OperatorSkins.All.Count;
             PlayerPrefs.SetInt("vext_skin_idx", _selectedSkinIdx);
+            var skin = OperatorSkins.GetByIndex(_selectedSkinIdx);
             if (_skinLabel != null)
             {
-                _skinLabel.text = $"SKIN: {OperatorSkins.GetByIndex(_selectedSkinIdx).Name}";
+                _skinLabel.text = $"OPÉRATEUR : {skin.Name.ToUpper()}  ▸";
+            }
+            if (_skinSwatch != null)
+            {
+                _skinSwatch.color = skin.Team0Tint;
             }
         }
 
-        private void OnHostClicked()
+        private void SelectBotSize(int size)
+        {
+            _selectedBotSize = size;
+            if (_playMainLabel != null)
+            {
+                _playMainLabel.text = $"JOUER  ({size} v {size})";
+            }
+        }
+
+        private void SetRightStage(int tab)
+        {
+            if (_missionStage != null) _missionStage.SetActive(tab == 0);
+            if (_lanStage != null) _lanStage.SetActive(tab == 1);
+            if (_vextStage != null) _vextStage.SetActive(tab == 2);
+        }
+
+        private async void OnHostClicked()
         {
             var nm = NetworkManager.Singleton;
             if (nm == null) return;
             var transport = nm.GetComponent<UnityTransport>();
             if (transport != null) transport.SetConnectionData("0.0.0.0", 7777);
             nm.StartHost();
+            SetMenuStatus("Création du salon en ligne…");
+            var room = await VextBridge.CreateOnlineRoomAsync(7777);
+            if (room != null && !string.IsNullOrEmpty(room.code))
+            {
+                GUIUtility.systemCopyBuffer = room.code;
+                SetMenuStatus($"Salon prêt : {room.code} (copié dans le presse-papiers)");
+            }
+            else
+            {
+                SetMenuStatus("Hébergé en LAN sur le port 7777");
+            }
         }
 
-        private void OnJoinClicked()
+        private async void OnJoinClicked()
         {
-            string ip = string.IsNullOrWhiteSpace(_ipInput.text) ? "127.0.0.1" : _ipInput.text.Trim();
-            JoinAddress(ip, 1);
+            string raw = string.IsNullOrWhiteSpace(_ipInput.text) ? "127.0.0.1" : _ipInput.text.Trim();
+            if (!raw.Contains('.') && !raw.Contains(':') && raw.Length == 6)
+            {
+                SetMenuStatus($"Recherche du salon {raw.ToUpperInvariant()}…");
+                var room = await VextBridge.ResolveOnlineRoomAsync(raw);
+                if (room == null || string.IsNullOrEmpty(room.hostIp))
+                {
+                    SetMenuStatus($"Salon {raw.ToUpperInvariant()} introuvable ou expiré");
+                    return;
+                }
+                JoinAddress(room.hostIp, 1);
+                return;
+            }
+            JoinAddress(raw, 1);
+        }
+
+        private IEnumerator RestartMatchRoutine()
+        {
+            NetworkManager.Singleton?.Shutdown();
+            yield return null;
+            yield return null;
+            StartBotMatch(_selectedBotSize);
         }
 
         private void JoinAddress(string ip, int attempts)
@@ -717,98 +775,197 @@ namespace Breachline.UI
             _scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
             ApplyScalerForAspect();
 
-            // 1. Menu Panel
-            _menuPanel = CreatePanel(_canvas.transform, "MenuPanel", new Color(0.045f, 0.055f, 0.08f, 0.98f));
-            // Bandeau d'accent en haut
-            var accent = CreateRect(_menuPanel.transform, "Accent", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0, -2), new Vector2(0, 4));
-            accent.gameObject.AddComponent<Image>().color = new Color(0.96f, 0.62f, 0.04f, 0.9f);
-            _menuWrap = CreateVerticalGroup(_menuPanel.transform, "MenuWrap", 14);
-            var title = CreateText(_menuWrap.transform, "Title", "<b>BREACHLINE</b>", 58, TextAnchor.MiddleCenter, new Color(0.96f, 0.97f, 1f));
-            title.supportRichText = true;
-            title.rectTransform.sizeDelta = new Vector2(900, 70);
-            var sub = CreateText(_menuWrap.transform, "Subtitle", "OVERCLOCK  ·  tactique 2D en équipe  ·  posez la charge, tenez les angles", 15, TextAnchor.MiddleCenter, new Color(0.96f, 0.62f, 0.04f));
-            sub.rectTransform.sizeDelta = new Vector2(900, 26);
+            // 1. Menu Panel (Identité tactique AAA asymétrique)
+            _menuPanel = CreatePanel(_canvas.transform, "MenuPanel", new Color(0.024f, 0.035f, 0.059f, 0.99f));
+            var accent = CreateRect(_menuPanel.transform, "Accent", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0, -1.5f), new Vector2(0, 3));
+            accent.gameObject.AddComponent<Image>().color = new Color(0.96f, 0.62f, 0.04f, 0.95f);
+
+            // Top Bar (48px)
+            var topHeader = CreateRect(_menuPanel.transform, "MenuTopBar", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0, -27), new Vector2(0, 48));
+            topHeader.gameObject.AddComponent<Image>().color = new Color(0.035f, 0.048f, 0.08f, 0.92f);
+            var topDiv = CreateRect(topHeader, "TopBarDiv", new Vector2(0f, 0f), new Vector2(1f, 0f), Vector2.zero, new Vector2(0, 1));
+            topDiv.gameObject.AddComponent<Image>().color = new Color(0.24f, 0.30f, 0.42f, 0.45f);
+            var topLogo = CreateText(topHeader, "TopLogo", "<b>BREACHLINE</b> <color=#F59E0B>// OVERCLOCK</color>", 20, TextAnchor.MiddleLeft, new Color(0.96f, 0.97f, 1f));
+            topLogo.supportRichText = true;
+            topLogo.rectTransform.anchorMin = new Vector2(0f, 0f);
+            topLogo.rectTransform.anchorMax = new Vector2(0.55f, 1f);
+            topLogo.rectTransform.offsetMin = new Vector2(36, 0);
+            topLogo.rectTransform.offsetMax = new Vector2(0, 0);
+
+            _vextBadgeText = CreateText(topHeader, "VextBadge", "", 14, TextAnchor.MiddleRight, new Color(0.62f, 0.78f, 0.98f));
+            _vextBadgeText.rectTransform.anchorMin = new Vector2(0.45f, 0f);
+            _vextBadgeText.rectTransform.anchorMax = new Vector2(1f, 1f);
+            _vextBadgeText.rectTransform.offsetMin = new Vector2(0, 0);
+            _vextBadgeText.rectTransform.offsetMax = new Vector2(-180, 0);
+
+            var vextToggleWrap = CreateRect(topHeader, "VextToggleWrap", new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-96, 0), new Vector2(140, 36));
+            var vextDrawerBtn = CreateButton(vextToggleWrap, "VextDrawerBtn", "COMPTE VEXT", new Vector2(140, 36), new Color(0.14f, 0.20f, 0.30f), () =>
+            {
+                bool open = _vextStage != null && _vextStage.activeSelf;
+                SetRightStage(open ? 0 : 2);
+            });
+            vextDrawerBtn.GetComponentInChildren<Text>().fontSize = 13;
+
+            _menuWrap = CreateVerticalGroup(_menuPanel.transform, "MenuWrap", 12);
             var rowGo = new GameObject("MenuRow", typeof(RectTransform), typeof(HorizontalLayoutGroup), typeof(ContentSizeFitter));
             rowGo.transform.SetParent(_menuWrap.transform, false);
             var hl = rowGo.GetComponent<HorizontalLayoutGroup>();
             hl.spacing = 28; hl.childAlignment = TextAnchor.UpperCenter; hl.childControlWidth = false; hl.childControlHeight = false;
             var rcsf = rowGo.GetComponent<ContentSizeFitter>();
             rcsf.horizontalFit = ContentSizeFitter.FitMode.PreferredSize; rcsf.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+            // --- Rail Gauche : Navigation & Lancement ---
             var menuCol = CreateVerticalGroup(rowGo.transform, "PlayCol", 10);
-            var profileCol = CreateVerticalGroup(rowGo.transform, "ProfileCol", 8);
-            foreach (var col in new[] { menuCol, profileCol })
-            {
-                col.AddComponent<Image>().color = new Color(0.075f, 0.09f, 0.125f, 0.95f);
-                var vl = col.GetComponent<VerticalLayoutGroup>();
-                vl.padding = new RectOffset(18, 18, 14, 16);
-            }
-            _menuRow = rowGo.transform; _profileCol = profileCol.transform;
-            _layoutMode = -1; ApplyScalerForAspect();
-            var playHead = CreateText(menuCol.transform, "PlayHead", "<b>JOUER</b>", 18, TextAnchor.MiddleLeft, new Color(0.96f, 0.62f, 0.04f));
-            playHead.supportRichText = true; playHead.rectTransform.sizeDelta = new Vector2(420, 30);
-            var profHead = CreateText(profileCol.transform, "ProfileHead", "<b>PROFIL VEXT</b>", 18, TextAnchor.MiddleLeft, new Color(0.96f, 0.62f, 0.04f));
-            profHead.supportRichText = true; profHead.rectTransform.sizeDelta = new Vector2(340, 30);
-            _vextBadgeText = CreateText(profileCol.transform, "VextBadge", "", 14, TextAnchor.MiddleCenter, new Color(0.58f, 0.78f, 1f));
-            _vextBadgeText.rectTransform.sizeDelta = new Vector2(340, 32);
+            menuCol.AddComponent<Image>().color = new Color(0.055f, 0.072f, 0.11f, 0.94f);
+            var playBorder = menuCol.AddComponent<Outline>();
+            playBorder.effectColor = new Color(0.22f, 0.28f, 0.38f, 0.50f);
+            playBorder.effectDistance = new Vector2(1f, -1f);
+            menuCol.GetComponent<VerticalLayoutGroup>().padding = new RectOffset(20, 20, 18, 18);
+            var playLe = menuCol.AddComponent<LayoutElement>();
+            playLe.preferredWidth = 380;
 
-            _vextLoginBox = CreateVerticalGroup(profileCol.transform, "VextLoginBox", 6);
-            _vextEmailInput = CreateInputField(_vextLoginBox.transform, "Email Vext");
-            _vextPasswordInput = CreateInputField(_vextLoginBox.transform, "Mot de passe");
-            _vextPasswordInput.contentType = InputField.ContentType.Password;
-            CreateButton(_vextLoginBox.transform, "VextLoginBtn", "CONNEXION VEXT", new Vector2(260, 36), new Color(0.18f, 0.50f, 0.42f), OnVextLoginClicked);
-            RefreshVextBadge();
+            var playBtn = CreateButton(menuCol.transform, "PlayMainBtn", "JOUER  (4 v 4)", new Vector2(340, 52), new Color(0.90f, 0.55f, 0.05f), () => StartBotMatch(_selectedBotSize));
+            _playMainLabel = playBtn.GetComponentInChildren<Text>();
+            _playMainLabel.fontSize = 18;
+            _playMainLabel.fontStyle = FontStyle.Bold;
 
-            var friendsTitle = CreateText(profileCol.transform, "FriendsTitle", "AMIS VEXT", 13, TextAnchor.MiddleCenter, new Color(0.75f, 0.8f, 0.9f));
-            friendsTitle.rectTransform.sizeDelta = new Vector2(340, 22);
-            _friendsList = CreateVerticalGroup(profileCol.transform, "FriendsList", 2).transform;
-            RebuildFriendsList();
-
-            var skinBtn = CreateButton(profileCol.transform, "SkinBtn",
-                $"SKIN: {OperatorSkins.GetByIndex(_selectedSkinIdx).Name}",
-                new Vector2(260, 40), new Color(0.16f, 0.20f, 0.27f), CycleSkin);
-            _skinLabel = skinBtn.GetComponentInChildren<Text>();
-
-            CreateButton(menuCol.transform, "HostBtn", "HÉBERGER UNE PARTIE (LAN)", new Vector2(300, 44), new Color(0.145f, 0.388f, 0.922f), OnHostClicked);
-            var botLabel = CreateText(menuCol.transform, "BotLabel", "Jouer contre des bots :", 13, TextAnchor.MiddleCenter, new Color(0.6f, 0.65f, 0.75f));
-            botLabel.rectTransform.sizeDelta = new Vector2(420, 22);
             var botRow = new GameObject("BotRow", typeof(RectTransform), typeof(HorizontalLayoutGroup));
             botRow.transform.SetParent(menuCol.transform, false);
-            botRow.GetComponent<RectTransform>().sizeDelta = new Vector2(420, 40);
+            botRow.GetComponent<RectTransform>().sizeDelta = new Vector2(340, 36);
             var br = botRow.GetComponent<HorizontalLayoutGroup>();
-            br.spacing = 8;
-            br.childAlignment = TextAnchor.MiddleCenter;
-            br.childControlWidth = false;
-            br.childControlHeight = false;
+            br.spacing = 8; br.childAlignment = TextAnchor.MiddleCenter; br.childControlWidth = false; br.childControlHeight = false;
             foreach (int size in new[] { 3, 4, 5 })
             {
                 int n = size;
-                CreateButton(botRow.transform, $"Bot{n}v{n}", $"{n} v {n}", new Vector2(130, 40), new Color(0.42f, 0.25f, 0.70f), () => StartBotMatch(n));
+                CreateButton(botRow.transform, $"Bot{n}v{n}", $"{n} v {n}", new Vector2(108, 36), new Color(0.14f, 0.19f, 0.28f), () =>
+                {
+                    SelectBotSize(n);
+                    StartBotMatch(n);
+                });
             }
 
-            // Rejoindre en direct : l'adresse IP de l'ami qui héberge (même réseau / LAN)
-            var ipLabel = CreateText(menuCol.transform, "IpLabel", "Rejoindre un ami en LAN — adresse IP de l'hôte :", 13, TextAnchor.MiddleCenter, new Color(0.6f, 0.65f, 0.75f));
-            ipLabel.rectTransform.sizeDelta = new Vector2(420, 22);
-            var joinRow = new GameObject("JoinRow", typeof(RectTransform), typeof(HorizontalLayoutGroup));
-            joinRow.transform.SetParent(menuCol.transform, false);
-            joinRow.GetComponent<RectTransform>().sizeDelta = new Vector2(420, 40);
-            var jr = joinRow.GetComponent<HorizontalLayoutGroup>();
-            jr.spacing = 8;
-            jr.childAlignment = TextAnchor.MiddleCenter;
-            jr.childControlWidth = false;
-            jr.childControlHeight = false;
-            _ipInput = CreateInputField(joinRow.transform, "127.0.0.1");
-            _ipInput.GetComponent<RectTransform>().sizeDelta = new Vector2(200, 40);
-            CreateButton(joinRow.transform, "JoinBtn", "REJOINDRE", new Vector2(150, 40), new Color(0.20f, 0.255f, 0.333f), OnJoinClicked);
+            Text mapBtnLabel = null;
+            var mapBtn = CreateButton(menuCol.transform, "MapBtn",
+                ArenaLayout.SelectedMap == 1 ? "CARTE : MAISON (2 ÉTAGES)  ▸" : "CARTE : ARÈNE  ▸",
+                new Vector2(340, 36), new Color(0.14f, 0.19f, 0.28f), () =>
+                {
+                    ArenaLayout.SelectedMap = ArenaLayout.SelectedMap == 0 ? 1 : 0;
+                    if (mapBtnLabel != null)
+                        mapBtnLabel.text = ArenaLayout.SelectedMap == 1 ? "CARTE : MAISON (2 ÉTAGES)  ▸" : "CARTE : ARÈNE  ▸";
+                });
+            mapBtnLabel = mapBtn.GetComponentInChildren<Text>();
+            mapBtnLabel.fontSize = 14;
 
-            _menuStatusText = CreateText(menuCol.transform, "MenuStatus", "", 13, TextAnchor.MiddleCenter, new Color(1f, 0.75f, 0.4f));
-            _menuStatusText.rectTransform.sizeDelta = new Vector2(420, 22);
-            var sysRow = new GameObject("SysRow", typeof(RectTransform), typeof(HorizontalLayoutGroup));
-            sysRow.transform.SetParent(menuCol.transform, false);
-            sysRow.GetComponent<RectTransform>().sizeDelta = new Vector2(420, 40);
-            var sr2 = sysRow.GetComponent<HorizontalLayoutGroup>();
-            sr2.spacing = 8; sr2.childAlignment = TextAnchor.MiddleCenter; sr2.childControlWidth = false; sr2.childControlHeight = false;
-            CreateButton(sysRow.transform, "SettingsBtn", "PARAMÈTRES", new Vector2(200, 40), new Color(0.2f, 0.25f, 0.33f), () => SettingsMenu.Instance?.OpenSettings());
-            CreateButton(sysRow.transform, "QuitGameBtn", "QUITTER", new Vector2(130, 40), new Color(0.45f, 0.16f, 0.22f), Application.Quit);
+            var div1 = new GameObject("MenuDiv1", typeof(RectTransform), typeof(Image));
+            div1.transform.SetParent(menuCol.transform, false);
+            div1.GetComponent<RectTransform>().sizeDelta = new Vector2(340, 1);
+            div1.GetComponent<Image>().color = new Color(1f, 1f, 1f, 0.08f);
+
+            CreateButton(menuCol.transform, "LanTabBtn", "MULTIJOUEUR EN LIGNE / LAN  ▸", new Vector2(340, 40), new Color(0.12f, 0.17f, 0.25f), () =>
+            {
+                bool open = _lanStage != null && _lanStage.activeSelf;
+                SetRightStage(open ? 0 : 1);
+            });
+
+            var currentSkin = OperatorSkins.GetByIndex(_selectedSkinIdx);
+            var skinBtn = CreateButton(menuCol.transform, "SkinBtn",
+                $"OPÉRATEUR : {currentSkin.Name.ToUpper()}  ▸",
+                new Vector2(340, 40), new Color(0.12f, 0.17f, 0.25f), CycleSkin);
+            _skinLabel = skinBtn.GetComponentInChildren<Text>();
+
+            CreateButton(menuCol.transform, "SettingsBtn", "PARAMÈTRES", new Vector2(340, 40), new Color(0.12f, 0.17f, 0.25f), () => SettingsMenu.Instance?.OpenSettings());
+            CreateButton(menuCol.transform, "QuitGameBtn", "QUITTER", new Vector2(340, 38), new Color(0.36f, 0.13f, 0.18f), Application.Quit);
+
+            _menuStatusText = CreateText(menuCol.transform, "MenuStatus", "", 14, TextAnchor.MiddleCenter, new Color(1f, 0.75f, 0.4f));
+            _menuStatusText.rectTransform.sizeDelta = new Vector2(340, 22);
+
+            // --- Scène Droite : Brief Opération / LAN / Compte VEXT ---
+            var profileCol = CreateVerticalGroup(rowGo.transform, "ProfileCol", 12);
+            profileCol.AddComponent<Image>().color = new Color(0.055f, 0.072f, 0.11f, 0.94f);
+            var profBorder = profileCol.AddComponent<Outline>();
+            profBorder.effectColor = new Color(0.22f, 0.28f, 0.38f, 0.50f);
+            profBorder.effectDistance = new Vector2(1f, -1f);
+            profileCol.GetComponent<VerticalLayoutGroup>().padding = new RectOffset(24, 24, 20, 20);
+            var profLe = profileCol.AddComponent<LayoutElement>();
+            profLe.preferredWidth = 488;
+
+            _menuRow = rowGo.transform; _profileCol = profileCol.transform;
+            _layoutMode = -1; ApplyScalerForAspect();
+
+            // 1) Vue par défaut : Brief Opération & Opérateur
+            _missionStage = CreateVerticalGroup(profileCol.transform, "MissionStage", 12);
+            var opHead = CreateText(_missionStage.transform, "OpHead", "<b>OPÉRATION OVERCLOCK</b>", 18, TextAnchor.MiddleLeft, new Color(0.96f, 0.62f, 0.04f));
+            opHead.supportRichText = true; opHead.rectTransform.sizeDelta = new Vector2(440, 28);
+            var opTags = CreateText(_missionStage.transform, "OpTags", "5 MANCHES  ·  ÉCONOMIE TACTIQUE  ·  OVERCLOCK DRAFT", 14, TextAnchor.MiddleLeft, new Color(0.55f, 0.72f, 0.92f));
+            opTags.rectTransform.sizeDelta = new Vector2(440, 22);
+            var opDesc = CreateText(_missionStage.transform, "OpDesc", "Tactique 2D en équipe · Posez la charge sur A ou B (G) ou défendez les sites jusqu'à la fin du chrono.", 14, TextAnchor.UpperLeft, new Color(0.75f, 0.82f, 0.92f));
+            opDesc.rectTransform.sizeDelta = new Vector2(440, 44);
+
+            var skinCard = new GameObject("SkinCard", typeof(RectTransform), typeof(Image), typeof(Outline), typeof(HorizontalLayoutGroup));
+            skinCard.transform.SetParent(_missionStage.transform, false);
+            skinCard.GetComponent<RectTransform>().sizeDelta = new Vector2(440, 76);
+            skinCard.GetComponent<Image>().color = new Color(0.035f, 0.048f, 0.075f, 0.95f);
+            var scOutline = skinCard.GetComponent<Outline>();
+            scOutline.effectColor = new Color(0.24f, 0.30f, 0.42f, 0.60f);
+            scOutline.effectDistance = new Vector2(1f, -1f);
+            var spr = skinCard.GetComponent<HorizontalLayoutGroup>();
+            spr.padding = new RectOffset(12, 12, 10, 10);
+            spr.spacing = 14; spr.childAlignment = TextAnchor.MiddleLeft; spr.childControlWidth = false; spr.childControlHeight = false;
+            var swatchGo = new GameObject("SkinSwatch", typeof(RectTransform), typeof(Image), typeof(Outline));
+            swatchGo.transform.SetParent(skinCard.transform, false);
+            swatchGo.GetComponent<RectTransform>().sizeDelta = new Vector2(52, 52);
+            swatchGo.GetComponent<Outline>().effectColor = new Color(1f, 1f, 1f, 0.25f);
+            _skinSwatch = swatchGo.GetComponent<Image>();
+            _skinSwatch.color = currentSkin.Team0Tint;
+            var opMeta = CreateText(skinCard.transform, "OpMeta", $"TENUE ACTIVE : {currentSkin.Name}\nCliquez sur OPÉRATEUR à gauche pour changer", 14, TextAnchor.MiddleLeft, new Color(0.85f, 0.90f, 0.96f));
+            opMeta.rectTransform.sizeDelta = new Vector2(340, 48);
+
+            // 2) Vue En ligne / LAN (masquée par défaut)
+            _lanStage = CreateVerticalGroup(profileCol.transform, "LanStage", 10);
+            var lanHead = CreateText(_lanStage.transform, "LanHead", "<b>MULTIJOUEUR EN LIGNE / LAN</b>", 18, TextAnchor.MiddleLeft, new Color(0.58f, 0.78f, 1f));
+            lanHead.supportRichText = true; lanHead.rectTransform.sizeDelta = new Vector2(440, 28);
+            CreateButton(_lanStage.transform, "HostBtn", "CRÉER UN SALON (CODE + LAN)", new Vector2(440, 44), new Color(0.145f, 0.388f, 0.922f), OnHostClicked);
+            var ipLabel = CreateText(_lanStage.transform, "IpLabel", "Code salon (6 caractères) ou adresse IP :", 14, TextAnchor.MiddleLeft, new Color(0.70f, 0.76f, 0.86f));
+            ipLabel.rectTransform.sizeDelta = new Vector2(440, 22);
+            var joinRow = new GameObject("JoinRow", typeof(RectTransform), typeof(HorizontalLayoutGroup));
+            joinRow.transform.SetParent(_lanStage.transform, false);
+            joinRow.GetComponent<RectTransform>().sizeDelta = new Vector2(440, 42);
+            var jr = joinRow.GetComponent<HorizontalLayoutGroup>();
+            jr.spacing = 10; jr.childAlignment = TextAnchor.MiddleLeft; jr.childControlWidth = false; jr.childControlHeight = false;
+            _ipInput = CreateInputField(joinRow.transform, "Code ou 127.0.0.1");
+            _ipInput.GetComponent<RectTransform>().sizeDelta = new Vector2(270, 42);
+            CreateButton(joinRow.transform, "JoinBtn", "REJOINDRE", new Vector2(160, 42), new Color(0.20f, 0.255f, 0.333f), OnJoinClicked);
+            _lanStage.SetActive(false);
+
+            // 3) Vue Compte VEXT & Amis (masquée par défaut)
+            _vextStage = CreateVerticalGroup(profileCol.transform, "VextStage", 10);
+            var profHead = CreateText(_vextStage.transform, "ProfileHead", "<b>COMPTE &amp; AMIS VEXT</b>", 18, TextAnchor.MiddleLeft, new Color(0.96f, 0.62f, 0.04f));
+            profHead.supportRichText = true; profHead.rectTransform.sizeDelta = new Vector2(440, 28);
+            _vextLoginBox = CreateVerticalGroup(_vextStage.transform, "VextLoginBox", 6);
+            _vextEmailInput = CreateInputField(_vextLoginBox.transform, "Email Vext");
+            _vextEmailInput.GetComponent<RectTransform>().sizeDelta = new Vector2(440, 38);
+            _vextPasswordInput = CreateInputField(_vextLoginBox.transform, "Mot de passe");
+            _vextPasswordInput.GetComponent<RectTransform>().sizeDelta = new Vector2(440, 38);
+            _vextPasswordInput.contentType = InputField.ContentType.Password;
+            CreateButton(_vextLoginBox.transform, "VextLoginBtn", "CONNEXION VEXT", new Vector2(440, 38), new Color(0.18f, 0.50f, 0.42f), OnVextLoginClicked);
+            RefreshVextBadge();
+
+            var friendsTitle = CreateText(_vextStage.transform, "FriendsTitle", "AMIS VEXT", 14, TextAnchor.MiddleLeft, new Color(0.75f, 0.8f, 0.9f));
+            friendsTitle.rectTransform.sizeDelta = new Vector2(440, 22);
+            _friendsList = CreateVerticalGroup(_vextStage.transform, "FriendsList", 4).transform;
+            RebuildFriendsList();
+            _vextStage.SetActive(false);
+
+            // Bottom Bar (38px)
+            var bottomMenuBar = CreateRect(_menuPanel.transform, "MenuBottomBar", new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0, 19), new Vector2(0, 38));
+            bottomMenuBar.gameObject.AddComponent<Image>().color = new Color(0.035f, 0.048f, 0.08f, 0.90f);
+            var botDiv = CreateRect(bottomMenuBar, "BotBarDiv", new Vector2(0f, 1f), new Vector2(1f, 1f), Vector2.zero, new Vector2(0, 1));
+            botDiv.gameObject.AddComponent<Image>().color = new Color(0.24f, 0.30f, 0.42f, 0.45f);
+            var controlsHint = CreateText(bottomMenuBar, "ControlsHint", "ZQSD : Déplacer  ·  Clic G : Tirer  ·  G : Charge  ·  V : Ping  ·  B : Boutique  ·  Échap : Pause", 14, TextAnchor.MiddleCenter, new Color(0.62f, 0.70f, 0.80f));
+            controlsHint.rectTransform.anchorMin = Vector2.zero;
+            controlsHint.rectTransform.anchorMax = Vector2.one;
+            controlsHint.rectTransform.offsetMin = Vector2.zero;
+            controlsHint.rectTransform.offsetMax = Vector2.zero;
 
             // 2. HUD Panel
             _hudPanel = CreatePanel(_canvas.transform, "HudPanel", Color.clear);
@@ -876,7 +1033,16 @@ namespace Breachline.UI
             _matchOverText = CreateText(overCol.transform, "MatchOverText", "FIN DE PARTIE", 20, TextAnchor.MiddleCenter, new Color(0.85f, 0.88f, 0.95f));
             _matchOverText.rectTransform.sizeDelta = new Vector2(800, 170);
             _matchOverText.lineSpacing = 1.15f;
-            CreateButton(overCol.transform, "QuitBtn", "QUITTER LA PARTIE", new Vector2(240, 44), new Color(0.85f, 0.25f, 0.35f), () =>
+            var overRow = new GameObject("MatchOverRow", typeof(RectTransform), typeof(HorizontalLayoutGroup));
+            overRow.transform.SetParent(overCol.transform, false);
+            overRow.GetComponent<RectTransform>().sizeDelta = new Vector2(500, 44);
+            var orl = overRow.GetComponent<HorizontalLayoutGroup>();
+            orl.spacing = 16; orl.childAlignment = TextAnchor.MiddleCenter; orl.childControlWidth = false; orl.childControlHeight = false;
+            CreateButton(overRow.transform, "ReplayBtn", "REJOUER", new Vector2(220, 44), new Color(0.90f, 0.55f, 0.05f), () =>
+            {
+                StartCoroutine(RestartMatchRoutine());
+            });
+            CreateButton(overRow.transform, "QuitBtn", "MENU PRINCIPAL", new Vector2(220, 44), new Color(0.45f, 0.16f, 0.22f), () =>
             {
                 NetworkManager.Singleton?.Shutdown();
             });

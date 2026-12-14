@@ -313,6 +313,7 @@ namespace Breachline.UI
                 bool kill = NetworkPlayerController2D.LastHitKill;
                 _hitMarkerUntil = Time.unscaledTime + (kill ? 0.35f : 0.14f);
                 _hitColor = kill ? new Color(1f, 0.3f, 0.25f) : NetworkPlayerController2D.LastHitHead ? new Color(1f, 0.82f, 0.25f) : Color.white;
+                if (kill) CameraFollow2D.Shake(0.08f);
             }
             float since = Time.unscaledTime - NetworkPlayerController2D.LastHitTime;
             if (since < 0.9f && NetworkPlayerController2D.LastHitTime > 0f)

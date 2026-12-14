@@ -18,6 +18,8 @@ namespace Breachline.Game
         private static bool _captured;
 
         public static int AppliedFor { get; private set; } = -1;
+        public static int SelectedMap { get; set; }
+        private static int _appliedMap = -1;
         public static float ScaleX { get; private set; } = 1f;
         public static float ScaleY { get; private set; } = 1f;
         /// <summary>Demi-dimensions de la carte (caméra).</summary>
@@ -50,13 +52,45 @@ namespace Breachline.Game
 
         public static void Apply(int teamSize)
         {
-            if (teamSize <= 0 || teamSize == AppliedFor) return;
+            if (teamSize <= 0 || (teamSize == AppliedFor && SelectedMap == _appliedMap)) return;
             Capture();
+            _appliedMap = SelectedMap;
+            AppliedFor = teamSize;
+
+            if (SelectedMap == 1)
+            {
+                Transform wallTpl = null, crateTpl = null;
+                foreach (var o in Originals)
+                {
+                    if (o.T == null) continue;
+                    string n = o.T.name;
+                    bool keep = n.StartsWith("Site_") || n.StartsWith("Team");
+                    if (wallTpl == null && n.StartsWith("Wall_")) wallTpl = o.T;
+                    if (crateTpl == null && n.StartsWith("SiteA_Crate")) crateTpl = o.T;
+                    o.T.gameObject.SetActive(keep);
+                    if (n == "Team0Spawn") o.T.position = new Vector3(-27f, 0f, 0f);
+                    else if (n == "Team1Spawn") o.T.position = new Vector3(27f, 0f, 0f);
+                    else if (n == "Site_A") o.T.position = new Vector3(-6f, 2f, 0f);
+                    else if (n == "Site_B") o.T.position = new Vector3(6f, HouseMapBuilder.FloorOffsetY + 2f, 0f);
+                }
+                foreach (var e in Extras) if (e != null) Object.Destroy(e);
+                Extras.Clear();
+                if (_grid != null) _grid.size = new Vector2(HouseMapBuilder.MapW, HouseMapBuilder.MapH);
+                HouseMapBuilder.Build(wallTpl, crateTpl);
+                ScaleX = 1f; ScaleY = 1f; Label = "Maison (2 étages)";
+                HalfExtents = new Vector2(HouseMapBuilder.MapW * 0.5f + 1f, HouseMapBuilder.MapH * 0.5f + 1f);
+                Physics2D.SyncTransforms();
+                Debug.Log($"[Carte] {Label} : {HouseMapBuilder.MapW:0} × {HouseMapBuilder.MapH:0} (2 étages)");
+                return;
+            }
+
+            HouseMapBuilder.DestroyCurrent();
             var (sx, sy, label) = For(teamSize);
-            AppliedFor = teamSize; ScaleX = sx; ScaleY = sy; Label = label;
+            ScaleX = sx; ScaleY = sy; Label = label;
             foreach (var o in Originals)
             {
                 if (o.T == null) continue;
+                o.T.gameObject.SetActive(true);
                 o.T.position = new Vector3(o.Pos.x * sx, o.Pos.y * sy, o.Pos.z);
                 bool point = o.T.name.StartsWith("Site_") || o.T.name.StartsWith("Team");
                 if (!point) o.T.localScale = new Vector3(o.Scale.x * sx, o.Scale.y * sy, o.Scale.z);

@@ -159,5 +159,40 @@ export const gamesRoutes = new Elysia({ prefix: '/api/games' })
             set.status = 500;
             return errorResponse('ERR_INTERNAL', err.message);
         }
+    })
+    .post('/breachline/rooms', async ({ body, headers }) => {
+        const now = Date.now();
+        for (const [k, v] of breachlineRooms.entries()) {
+            if (now - v.createdAt > BREACHLINE_ROOM_TTL_MS) breachlineRooms.delete(k);
+        }
+        const rawFwd = headers['x-forwarded-for'] || headers['x-real-ip'] || '';
+        const clientIp = rawFwd.split(',')[0].trim();
+        const hostIp = (body?.hostIp && body.hostIp.trim()) || clientIp || '127.0.0.1';
+        const port = body?.port && body.port > 0 ? body.port : 7777;
+        let code = '';
+        for (let i = 0; i < 10; i++) {
+            code = Math.random().toString(36).slice(2, 8).toUpperCase();
+            if (code.length === 6 && !breachlineRooms.has(code)) break;
+        }
+        breachlineRooms.set(code, { code, hostIp, port, createdAt: now });
+        return { success: true, code, hostIp, port };
+    }, {
+        body: t.Optional(t.Object({
+            hostIp: t.Optional(t.String()),
+            port: t.Optional(t.Number())
+        }))
+    })
+    .get('/breachline/rooms/:code', ({ params: { code }, set }) => {
+        const clean = code.trim().toUpperCase();
+        const room = breachlineRooms.get(clean);
+        if (!room || Date.now() - room.createdAt > BREACHLINE_ROOM_TTL_MS) {
+            breachlineRooms.delete(clean);
+            set.status = 404;
+            return errorResponse('ERR_NOT_FOUND', 'Salon introuvable ou expiré');
+        }
+        return { success: true, code: room.code, hostIp: room.hostIp, port: room.port };
     });
+
+const BREACHLINE_ROOM_TTL_MS = 30 * 60 * 1000;
+const breachlineRooms = new Map<string, { code: string; hostIp: string; port: number; createdAt: number }>();
 

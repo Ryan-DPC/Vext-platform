@@ -178,8 +178,27 @@ namespace Breachline.UI
             Stepper(page, 3, "Images par seconde max", () => GameSettings.VSync ? "(VSync)" : GameSettings.FpsCap <= 0 ? "Illimité" : GameSettings.FpsCap.ToString(),
                 () => { CycleFps(-1); GameSettings.ApplyDisplayRates(); }, () => { CycleFps(1); GameSettings.ApplyDisplayRates(); });
             Button(page, "APPLIQUER L'AFFICHAGE", new Vector2(0, RowY(4) - 6), new Vector2(260, 38), ApplyDisplay, new Color(0.15f, 0.39f, 0.92f));
-            _displayNote = Label(page, "", 12, TextAnchor.MiddleCenter, new Vector2(0, RowY(5) - 10), new Vector2(680, 40), new Color(0.6f, 0.65f, 0.75f));
-            _refreshers.Add(() => _displayNote.text = $"Actuel : {GameSettings.DisplayModeLabels[ModeIndex(Screen.fullScreenMode)]}, {Screen.width} × {Screen.height}. Mémorisé pour le prochain lancement (taille de fenêtre comprise).");
+            Label(page, "Simulation réseau (Ping)", 15, TextAnchor.MiddleLeft, new Vector2(-200, RowY(5) - 6), new Vector2(260, 32), Color.white);
+            var simImgs = new Image[4];
+            for (int i = 0; i < 4; i++)
+            {
+                int idx = i;
+                var (_, img, txt) = Button(page, GameSettings.NetSimLabels[idx], new Vector2(18 + idx * 92, RowY(5) - 6), new Vector2(86, 32), () =>
+                {
+                    GameSettings.NetSimProfile = idx;
+                    GameSettings.Save();
+                    GameSettings.ApplyNetSim();
+                    RefreshAll();
+                });
+                txt.fontSize = 13;
+                simImgs[idx] = img;
+            }
+            _displayNote = Label(page, "", 12, TextAnchor.MiddleCenter, new Vector2(0, RowY(5) - 44), new Vector2(680, 36), new Color(0.6f, 0.65f, 0.75f));
+            _refreshers.Add(() =>
+            {
+                for (int i = 0; i < 4; i++) simImgs[i].color = GameSettings.NetSimProfile == i ? BtnOn : Btn;
+                _displayNote.text = $"Actuel : {GameSettings.DisplayModeLabels[ModeIndex(Screen.fullScreenMode)]}, {Screen.width} × {Screen.height}. Mémorisé pour le prochain lancement.";
+            });
         }
 
         private static int ModeIndex(FullScreenMode m) => m == FullScreenMode.ExclusiveFullScreen ? 0 : m == FullScreenMode.FullScreenWindow ? 1 : 2;

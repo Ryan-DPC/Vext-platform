@@ -129,6 +129,9 @@ namespace Breachline.UI
         public static bool VSync = true;
         public static int FpsCap = 144;
         public static readonly int[] FpsCaps = { 60, 120, 144, 240, 0 };
+        /// <summary>0 = Normal, 1 = Europe (40 ms), 2 = USA Est (115 ms), 3 = Asie (210 ms).</summary>
+        public static int NetSimProfile;
+        public static readonly string[] NetSimLabels = { "Normal", "EU 40ms", "US 115ms", "Asie 210ms" };
 
         private static bool _loaded;
         private static int _lastW, _lastH;
@@ -146,6 +149,7 @@ namespace Breachline.UI
             Height = PlayerPrefs.GetInt("set_h", 0);
             VSync = PlayerPrefs.GetInt("set_vsync", VSync ? 1 : 0) == 1;
             FpsCap = PlayerPrefs.GetInt("set_fps", FpsCap);
+            NetSimProfile = PlayerPrefs.GetInt("net_sim_profile", NetSimProfile);
         }
 
         public static void Save()
@@ -159,7 +163,30 @@ namespace Breachline.UI
             PlayerPrefs.SetInt("set_h", Height);
             PlayerPrefs.SetInt("set_vsync", VSync ? 1 : 0);
             PlayerPrefs.SetInt("set_fps", FpsCap);
+            PlayerPrefs.SetInt("net_sim_profile", NetSimProfile);
             PlayerPrefs.Save();
+        }
+
+        public static int SimulatedRttMs() => NetSimProfile switch
+        {
+            1 => 40,
+            2 => 115,
+            3 => 210,
+            _ => 0
+        };
+
+        public static void ApplyNetSim()
+        {
+            var nm = Unity.Netcode.NetworkManager.Singleton;
+            var transport = nm != null ? nm.GetComponent<Unity.Netcode.Transports.UTP.UnityTransport>() : null;
+            if (transport == null) return;
+            switch (NetSimProfile)
+            {
+                case 1: transport.SetDebugSimulatorParameters(20, 4, 0); break;
+                case 2: transport.SetDebugSimulatorParameters(58, 8, 0); break;
+                case 3: transport.SetDebugSimulatorParameters(105, 12, 1); break;
+                default: transport.SetDebugSimulatorParameters(0, 0, 0); break;
+            }
         }
 
         public static void ApplyAudio()

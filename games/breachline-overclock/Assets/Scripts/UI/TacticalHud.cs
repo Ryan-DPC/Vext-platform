@@ -43,6 +43,9 @@ namespace Breachline.UI
         public static int ScoreboardOpens { get; private set; }
         private RectTransform _scoreboard;
         private Text _scoreboardText;
+        private RectTransform _pingPill;
+        private Text _pingText;
+        private float _nextPingUpdate;
 
         public static TacticalHud Build(RectTransform hudPanel, Font font)
         {
@@ -97,11 +100,14 @@ namespace Breachline.UI
             _vitals = Rect(parent, "Vitals", Vector2.zero, Vector2.zero, new Vector2(18, 16), new Vector2(270, 78));
             var bg = _vitals.gameObject.AddComponent<Image>();
             bg.color = Panel; bg.raycastTarget = false;
+            var vOut = _vitals.gameObject.AddComponent<Outline>();
+            vOut.effectColor = new Color(0.24f, 0.30f, 0.42f, 0.65f);
+            vOut.effectDistance = new Vector2(1f, -1f);
             Img(_vitals, "Accent", new Vector2(0f, 0f), new Vector2(0f, 0f), Vector2.zero, new Vector2(4, 78), new Color(0.3f, 0.85f, 0.55f, 0.9f));
             _hpValue = Txt(_vitals, "Hp", 36, TextAnchor.MiddleLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(16, -2), new Vector2(110, 44), Color.white);
             _hpValue.fontStyle = FontStyle.Bold;
             Txt(_vitals, "HpLbl", 14, TextAnchor.MiddleLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(88, -16), new Vector2(40, 20), Muted).text = "PV";
-            _armorTag = Txt(_vitals, "Armor", 12, TextAnchor.MiddleRight, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-12, -6), new Vector2(120, 18), new Color(0.56f, 0.78f, 1f));
+            _armorTag = Txt(_vitals, "Armor", 14, TextAnchor.MiddleRight, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-12, -4), new Vector2(120, 22), new Color(0.56f, 0.78f, 1f));
             _goldText = Txt(_vitals, "Gold", 15, TextAnchor.MiddleRight, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-12, -24), new Vector2(120, 20), new Color(0.96f, 0.77f, 0.26f));
             var barBg = Img(_vitals, "HpBarBg", new Vector2(0f, 0f), new Vector2(0f, 0f), new Vector2(16, 22), new Vector2(240, 8), new Color(0.12f, 0.14f, 0.18f, 1f));
             _hpLag = Img(barBg.transform, "Lag", new Vector2(0f, 0.5f), new Vector2(0f, 0.5f), Vector2.zero, new Vector2(240, 8), new Color(1f, 0.9f, 0.6f, 0.8f));
@@ -114,6 +120,9 @@ namespace Breachline.UI
             _weaponBox = Rect(parent, "WeaponBox", new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-18, 16), new Vector2(330, 84));
             var bg = _weaponBox.gameObject.AddComponent<Image>();
             bg.color = Panel; bg.raycastTarget = false;
+            var wOut = _weaponBox.gameObject.AddComponent<Outline>();
+            wOut.effectColor = new Color(0.24f, 0.30f, 0.42f, 0.65f);
+            wOut.effectDistance = new Vector2(1f, -1f);
             Img(_weaponBox, "Accent", new Vector2(1f, 0f), new Vector2(1f, 0f), Vector2.zero, new Vector2(4, 78), new Color(0.96f, 0.62f, 0.04f, 0.9f));
             _ammoText = Txt(_weaponBox, "Ammo", 34, TextAnchor.MiddleRight, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-16, -2), new Vector2(150, 44), Color.white);
             _ammoText.fontStyle = FontStyle.Bold;
@@ -127,6 +136,9 @@ namespace Breachline.UI
             _map = Rect(parent, "Minimap", new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(14, -14), new Vector2(MapW + 8, _mapH + 8));
             var frame = _map.gameObject.AddComponent<Image>();
             frame.color = new Color(0.03f, 0.04f, 0.06f, 0.85f); frame.raycastTarget = false;
+            var mOut = _map.gameObject.AddComponent<Outline>();
+            mOut.effectColor = new Color(0.24f, 0.30f, 0.42f, 0.65f);
+            mOut.effectDistance = new Vector2(1f, -1f);
             _mapImage = Rect(_map, "MapImage", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(MapW, _mapH)).gameObject.AddComponent<RawImage>();
             _mapImage.raycastTarget = false;
             _bombDot = Img(_mapImage.transform, "Bomb", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(9, 9), new Color(1f, 0.35f, 0.25f));
@@ -269,10 +281,21 @@ namespace Breachline.UI
         {
             _scoreboard = Rect(parent, "Scoreboard", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(560, 320));
             var bg = _scoreboard.gameObject.AddComponent<Image>();
-            bg.color = new Color(0.04f, 0.05f, 0.075f, 0.92f);
+            bg.color = new Color(0.04f, 0.05f, 0.075f, 0.94f);
             bg.raycastTarget = false;
+            var sbOutline = _scoreboard.gameObject.AddComponent<Outline>();
+            sbOutline.effectColor = new Color(0.24f, 0.30f, 0.42f, 0.75f);
+            sbOutline.effectDistance = new Vector2(1f, -1f);
+            Img(_scoreboard, "ScoreboardAccent", new Vector2(0f, 1f), new Vector2(0f, 1f), Vector2.zero, new Vector2(560, 3), new Color(0.96f, 0.62f, 0.04f, 0.95f));
             _scoreboardText = Txt(_scoreboard, "Rows", 15, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(18, -16), new Vector2(524, 288), Color.white);
             _scoreboard.gameObject.SetActive(false);
+            _pingPill = Rect(parent, "PingPill", new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-18, -18), new Vector2(128, 28));
+            var pBg = _pingPill.gameObject.AddComponent<Image>();
+            pBg.color = new Color(0.04f, 0.05f, 0.075f, 0.80f); pBg.raycastTarget = false;
+            var pOut = _pingPill.gameObject.AddComponent<Outline>();
+            pOut.effectColor = new Color(0.24f, 0.30f, 0.42f, 0.60f); pOut.effectDistance = new Vector2(1f, -1f);
+            _pingText = Txt(_pingPill, "PingText", 14, TextAnchor.MiddleCenter, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(124, 24), new Color(0.35f, 0.90f, 0.55f));
+            _pingPill.gameObject.SetActive(false);
         }
 
         // ---------- mise à jour ----------
@@ -285,6 +308,35 @@ namespace Breachline.UI
             _map.gameObject.SetActive(inGame && !BreachlineHudAndDraftUI.ShopVisible);
             _vitals.gameObject.SetActive(alive);
             _weaponBox.gameObject.SetActive(alive);
+            if (_pingPill != null && _pingText != null)
+            {
+                _pingPill.gameObject.SetActive(inGame);
+                if (inGame && Time.unscaledTime >= _nextPingUpdate)
+                {
+                    _nextPingUpdate = Time.unscaledTime + 0.5f;
+                    var nm = Unity.Netcode.NetworkManager.Singleton;
+                    var utp = nm != null ? nm.GetComponent<Unity.Netcode.Transports.UTP.UnityTransport>() : null;
+                    int rtt = 0;
+                    if (utp != null && nm != null && nm.IsClient && !nm.IsHost)
+                        rtt = (int)utp.GetCurrentRtt(Unity.Netcode.NetworkManager.ServerClientId);
+                    if (rtt <= 0) rtt = GameSettings.SimulatedRttMs();
+                    string pingStr = rtt > 0 ? $"PING {rtt} ms" : "PING < 1 ms";
+                    if (ArenaLayout.SelectedMap == 1 && local != null)
+                    {
+                        string floor = HouseMapBuilder.FloorOf(local.transform.position) == 1 ? "1er ÉTAGE" : "RDC";
+                        _pingPill.sizeDelta = new Vector2(215, 28);
+                        _pingText.rectTransform.sizeDelta = new Vector2(210, 24);
+                        _pingText.text = $"{floor}  ·  {pingStr}";
+                    }
+                    else
+                    {
+                        _pingPill.sizeDelta = new Vector2(128, 28);
+                        _pingText.rectTransform.sizeDelta = new Vector2(124, 24);
+                        _pingText.text = pingStr;
+                    }
+                    _pingText.color = rtt <= 70 ? new Color(0.35f, 0.90f, 0.55f) : rtt <= 140 ? new Color(0.96f, 0.72f, 0.22f) : new Color(1f, 0.35f, 0.35f);
+                }
+            }
             bool tabHeld = inGame && Keyboard.current != null && Keyboard.current.tabKey.isPressed;
             if (tabHeld && !ScoreboardVisible) ScoreboardOpens++;
             ScoreboardVisible = tabHeld;

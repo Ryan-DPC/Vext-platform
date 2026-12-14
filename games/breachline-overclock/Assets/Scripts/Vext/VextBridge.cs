@@ -428,5 +428,39 @@ namespace Breachline.Vext
 
             return req.result == UnityWebRequest.Result.Success;
         }
+
+        [Serializable]
+        public class BreachlineRoomInfo
+        {
+            public bool success;
+            public string code;
+            public string hostIp;
+            public int port;
+        }
+
+        public static async Task<BreachlineRoomInfo> CreateOnlineRoomAsync(ushort port = 7777)
+        {
+            string url = $"{Config.ApiBaseUrl}/api/games/breachline/rooms";
+            string json = $"{{\"port\":{port}}}";
+            using var req = new UnityWebRequest(url, "POST");
+            req.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(json));
+            req.downloadHandler = new DownloadHandlerBuffer();
+            req.SetRequestHeader("Content-Type", "application/json");
+            var op = req.SendWebRequest();
+            while (!op.isDone) await Task.Yield();
+            if (req.result != UnityWebRequest.Result.Success) return null;
+            return JsonUtility.FromJson<BreachlineRoomInfo>(req.downloadHandler.text);
+        }
+
+        public static async Task<BreachlineRoomInfo> ResolveOnlineRoomAsync(string code)
+        {
+            string clean = UnityWebRequest.EscapeURL((code ?? string.Empty).Trim().ToUpperInvariant());
+            string url = $"{Config.ApiBaseUrl}/api/games/breachline/rooms/{clean}";
+            using var req = UnityWebRequest.Get(url);
+            var op = req.SendWebRequest();
+            while (!op.isDone) await Task.Yield();
+            if (req.result != UnityWebRequest.Result.Success) return null;
+            return JsonUtility.FromJson<BreachlineRoomInfo>(req.downloadHandler.text);
+        }
     }
 }
