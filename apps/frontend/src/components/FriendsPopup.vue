@@ -5,6 +5,8 @@ import { useFriendsStore } from '../stores/friendsStore'
 import { useLobbyStore } from '../stores/lobbyStore'
 import { useUserStore } from '../stores/userStore'
 import { useGameStore } from '../stores/gameStore'
+import { useToastStore } from '../stores/toastStore'
+import { useAlertStore } from '../stores/alertStore'
 import { socketService } from '../services/socket'
 import tauriAPI from '../tauri-adapter'
 import { RouterLink, useRouter } from 'vue-router'
@@ -14,6 +16,8 @@ const friendsStore = useFriendsStore()
 const lobbyStore = useLobbyStore()
 const userStore = useUserStore()
 const gameStore = useGameStore()
+const toastStore = useToastStore()
+const alertStore = useAlertStore()
 
 const activeTab = ref<'friends' | 'requests'>('friends')
 const newFriendUsername = ref('')
@@ -71,7 +75,7 @@ async function addFriend() {
   try {
     await friendsStore.sendFriendRequest(newFriendUsername.value.trim())
     newFriendUsername.value = ''
-    alert('Demande d\'ami envoyée !')
+    toastStore.success("Demande d'ami envoyée !")
     showAddFriendInput.value = false
   } catch (error: any) {
     errorMessage.value = error.message || 'Erreur lors de l\'envoi'
@@ -84,7 +88,7 @@ async function acceptRequest(requestId: string) {
   try {
     await friendsStore.acceptFriendRequest(requestId)
   } catch (error) {
-    alert('Erreur lors de l\'acceptation')
+    toastStore.error("Erreur lors de l'acceptation")
   }
 }
 
@@ -92,16 +96,23 @@ async function rejectRequest(requestId: string) {
   try {
     await friendsStore.rejectFriendRequest(requestId)
   } catch (error) {
-    alert('Erreur lors du refus')
+    toastStore.error('Erreur lors du refus')
   }
 }
 
 async function removeFriend(friendId: string, friendName: string) {
-  if (confirm(`Supprimer ${friendName} de vos amis ?`)) {
+  const confirmed = await alertStore.showConfirm({
+    title: 'Supprimer un ami',
+    message: `Supprimer ${friendName} de vos amis ?`,
+    type: 'warning',
+    confirmText: 'Supprimer',
+    cancelText: 'Annuler'
+  })
+  if (confirmed) {
     try {
       await friendsStore.removeFriend(friendId)
     } catch (error) {
-      alert('Erreur lors de la suppression')
+      toastStore.error('Erreur lors de la suppression')
     }
   }
 }
@@ -138,7 +149,7 @@ function joinLobby(lobbyId: string, friend?: any) {
 function inviteToLobby(friendId: string) {
   if (!lobbyStore.currentLobby) return
   socketService.sendLobbyInvite(friendId, lobbyStore.currentLobby.id)
-  alert('Invitation envoyée !')
+  toastStore.success('Invitation envoyée !')
 }
 
 function getStatusColor(status: string) {

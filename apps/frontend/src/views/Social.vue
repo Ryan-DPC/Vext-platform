@@ -1,14 +1,13 @@
 <script setup lang="ts">
 import { avatarSrc, onAvatarError } from '@/utils/avatar'
 import { ref, onMounted, computed } from 'vue'
-import { useRouter } from 'vue-router'
 import { useFriendsStore } from '../stores/friendsStore'
 import { useToastStore } from '../stores/toastStore'
 import { useGroupStore } from '../stores/groupStore'
 import { useChatStore } from '../stores/chatStore'
 import UserAutocomplete from '../components/UserAutocomplete.vue'
+import FriendProfileModal from '../components/FriendProfileModal.vue'
 
-const router = useRouter()
 const friendsStore = useFriendsStore()
 const toastStore = useToastStore()
 const groupStore = useGroupStore()
@@ -22,6 +21,7 @@ const newGroupName = ref('')
 const newGroupDescription = ref('')
 const groupMessage = ref('')
 const showGroupSidebar = ref(false)
+const selectedFriendProfile = ref<any | null>(null)
 
 const filteredGroups = computed(() => {
   if (!searchQuery.value) return groupStore.myGroups
@@ -48,7 +48,7 @@ const handleInvite = (friend: any) => {
 }
 
 const openProfile = (friend: any) => {
-  router.push(`/profile/${friend.id}`)
+  selectedFriendProfile.value = friend
 }
 
 onMounted(async () => {
@@ -387,6 +387,7 @@ const handleAddFriendFromGroup = async (_userId: string, username: string) => {
       </div>
     </transition>
   </teleport>
+  <FriendProfileModal :friend="selectedFriendProfile" @close="selectedFriendProfile = null" />
 </template>
 
 <style scoped>

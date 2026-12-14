@@ -1,12 +1,24 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { useDownloadStore } from '@/stores/downloadStore'
+import { useDownloadStore, type DownloadHistoryItem } from '@/stores/downloadStore'
+import tauriAPI from '@/tauri-adapter'
 
 defineProps<{ expanded?: boolean }>()
 
 const downloadStore = useDownloadStore()
 const showQueue = ref(false)
 const showHistory = ref(false)
+
+const openInstallFolder = (item?: DownloadHistoryItem) => {
+  const base = item?.installPath || localStorage.getItem('vextInstallPath') || localStorage.getItem('etherInstallPath') || ''
+  if (!base) return
+  const cleanBase = base.replace(/[\\/]+$/, '')
+  const target = item?.folderName ? `${cleanBase}\\${item.folderName}` : cleanBase
+  void tauriAPI.openFolder(target)
+}
+
+const historyStatusLabel = (status: DownloadHistoryItem['status']) =>
+  status === 'completed' ? 'Terminé' : status === 'cancelled' ? 'Annulé' : 'Échec'
 </script>
 
 <template>
@@ -51,6 +63,9 @@ const showHistory = ref(false)
         <div class="queue-header">
           <span>Historique ({{ downloadStore.history.length }})</span>
           <div class="queue-header-actions">
+            <button type="button" class="queue-folder-btn" title="Ouvrir le dossier d'installation" @click="openInstallFolder()">
+              <i class="fas fa-folder-open"></i>
+            </button>
             <button type="button" class="queue-clear" @click="downloadStore.clearHistory()">Vider</button>
             <button type="button" class="queue-close" @click="showHistory = false">&times;</button>
           </div>
@@ -61,6 +76,16 @@ const showHistory = ref(false)
             :class="item.status === 'completed' ? 'fa-check-circle text-ok' : item.status === 'cancelled' ? 'fa-ban text-muted' : 'fa-exclamation-circle text-err'"
           ></i>
           <span class="queue-name" :title="item.error || item.name">{{ item.name }}</span>
+          <span class="queue-status-tag">{{ historyStatusLabel(item.status) }}</span>
+          <button
+            v-if="item.status === 'completed' && (item.installPath || item.folderName)"
+            type="button"
+            class="queue-folder-btn"
+            title="Ouvrir le dossier"
+            @click="openInstallFolder(item)"
+          >
+            <i class="fas fa-folder-open"></i>
+          </button>
         </div>
       </div>
 
@@ -311,6 +336,25 @@ const showHistory = ref(false)
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.queue-status-tag {
+  font-size: 0.65rem;
+  color: #94a3b8;
+  flex-shrink: 0;
+}
+
+.queue-folder-btn {
+  background: none;
+  border: none;
+  color: #94a3b8;
+  cursor: pointer;
+  font-size: 0.72rem;
+  padding: 0 3px;
+}
+
+.queue-folder-btn:hover {
+  color: #fff;
 }
 
 .dl-pulse {

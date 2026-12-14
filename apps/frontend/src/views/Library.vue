@@ -15,6 +15,7 @@ import { useRouter } from 'vue-router'
 import { useContextMenuStore, type ContextMenuItem } from '../stores/contextMenuStore'
 import { getLibraries, getDefaultLibrary, addLibrary } from '../utils/vextLibraries'
 import UserAutocomplete from '../components/UserAutocomplete.vue'
+import FriendProfileModal from '../components/FriendProfileModal.vue'
 import { coverPlaceholder } from '../utils/gameCover'
 import FadeImage from '../components/ui/FadeImage.vue'
 import { useDelayedFlag } from '../composables/useDelayedFlag'
@@ -28,6 +29,7 @@ const userStore = useUserStore()
 const alertStore = useAlertStore()
 const groupStore = useGroupStore()
 const downloadStore = useDownloadStore()
+const selectedFriendProfile = ref<any | null>(null)
 
 const showAddGameModal = ref(false)
 const newGameKey = ref('')
@@ -232,11 +234,11 @@ const filteredGames = computed(() => {
 const gridSections = computed(() => {
   const games = filteredGames.value
   if (showAllGames.value) {
-    return [{ key: 'all', title: 'All Games', icon: 'fa-th', games }]
+    return [{ key: 'all', title: 'Tous les jeux', icon: 'fa-th', games }]
   }
   return [
-    { key: 'installed', title: 'Installed', icon: 'fa-check-circle', games: games.filter((g: any) => g.installed) },
-    { key: 'uninstalled', title: 'Not Installed', icon: 'fa-download', games: games.filter((g: any) => !g.installed) }
+    { key: 'installed', title: 'Installés', icon: 'fa-check-circle', games: games.filter((g: any) => g.installed) },
+    { key: 'uninstalled', title: 'Non installés', icon: 'fa-download', games: games.filter((g: any) => !g.installed) }
   ].filter(section => section.games.length > 0)
 })
 
@@ -859,13 +861,13 @@ const openGameMenu = (event: MouseEvent, game: any) => {
         <div class="library-header">
             <div class="search-bar">
                 <i class="fas fa-search"></i>
-                <input v-model="searchQuery" placeholder="Search your games...">
+                <input v-model="searchQuery" placeholder="Rechercher un jeu...">
             </div>
             <div class="filters">
                 <button :class="{ active: showAllGames }" @click="showAllGames = !showAllGames" title="Afficher tous les jeux dans une seule liste">
-                    <i class="fas fa-th"></i> All Games ({{ gameStore.allUnifiedGames.length }})
+                    <i class="fas fa-th"></i> Tous les jeux ({{ gameStore.allUnifiedGames.length }})
                 </button>
-                <button class="btn-icon" @click="showAddGameModal = true" title="Redeem Key"><i class="fas fa-key"></i></button>
+                <button class="btn-icon" @click="showAddGameModal = true" title="Activer une clé"><i class="fas fa-key"></i></button>
             </div>
         </div>
 
@@ -873,7 +875,7 @@ const openGameMenu = (event: MouseEvent, game: any) => {
             
             <!-- Recently Played -->
             <section v-if="recentlyPlayed.length > 0" class="section">
-                <h3><i class="fas fa-clock"></i> Recently Played</h3>
+                <h3><i class="fas fa-clock"></i> Joués récemment</h3>
                 <div class="recent-row">
                     <div v-for="game in recentlyPlayed" :key="game._id || game.app_id" class="recent-card" @contextmenu="openGameMenu($event, game)">
                         <div class="recent-bg" :style="gameCoverSrc(game) ? { backgroundImage: `url(${gameCoverSrc(game)})` } : {}"></div>
@@ -883,10 +885,10 @@ const openGameMenu = (event: MouseEvent, game: any) => {
                                 <h4>{{ game.game_name }}</h4>
                                 <span class="status-text">
                                     <i v-if="game.platform === 'steam'" class="fab fa-steam"></i>
-                                    {{ game.platform === 'steam' ? 'Steam' : 'Ready to Play' }}
+                                    {{ game.platform === 'steam' ? 'Steam' : 'Prêt à jouer' }}
                                 </span>
                             </div>
-                            <button @click="launchGame(game)" class="btn-play-sm" :title="'Play ' + game.game_name">
+                            <button @click="launchGame(game)" class="btn-play-sm" :title="'Jouer à ' + game.game_name">
                                 <i class="fas fa-play"></i>
                             </button>
                         </div>
@@ -896,14 +898,14 @@ const openGameMenu = (event: MouseEvent, game: any) => {
 
             <!-- Featured / Favorites -->
             <section v-if="featuredLibrary.length > 0" class="section">
-                <h3><i class="fas fa-star"></i> Featured</h3>
+                <h3><i class="fas fa-star"></i> Favoris</h3>
                 <div class="featured-row">
                     <div v-for="game in featuredLibrary" :key="game._id || game.app_id" class="feat-card" @contextmenu="openGameMenu($event, game)">
                         <FadeImage :src="gameCoverSrc(game)" :alt="game.game_name" @error="(e: Event) => onImageError(e, game)" />
                         <div class="feat-overlay">
                             <h4>{{ game.game_name }}</h4>
-                            <button v-if="game.installed" @click="launchGame(game)" class="btn-action">PLAY</button>
-                            <button v-else @click="installGame(game)" class="btn-action install-icon" title="Install">
+                            <button v-if="game.installed" @click="launchGame(game)" class="btn-action">JOUER</button>
+                            <button v-else @click="installGame(game)" class="btn-action install-icon" title="Installer">
                                 <i class="fas fa-download"></i>
                             </button>
                         </div>
@@ -947,12 +949,12 @@ const openGameMenu = (event: MouseEvent, game: any) => {
                                     <!-- Mise à jour requise : le bouton Mettre à jour remplace Play (on ne peut pas jouer sans la faire) -->
                                     <button v-if="game.platform === 'steam' && game.update_available" @click.stop="installSteamGame(game)" class="btn-grid-play btn-grid-update" title="Mettre à jour"><i class="fas fa-sync-alt"></i></button>
                                     <button v-else-if="vextUpdateFor(game)" @click.stop="updateVextGame(game)" class="btn-grid-play btn-grid-update" :title="`Mettre à jour : v${vextUpdates[game.folder_name]?.installed} → v${vextUpdates[game.folder_name]?.latest}`"><i class="fas fa-sync-alt"></i></button>
-                                    <button v-else @click="launchGame(game)" class="btn-grid-play" :title="game.platform === 'steam' ? 'Play on Steam' : game.platform === 'epic' ? 'Play on Epic Games' : 'Play'"><i class="fas fa-play"></i></button>
+                                    <button v-else @click="launchGame(game)" class="btn-grid-play" :title="game.platform === 'steam' ? 'Jouer sur Steam' : game.platform === 'epic' ? 'Jouer sur Epic Games' : 'Jouer'"><i class="fas fa-play"></i></button>
                                 </template>
                                 <template v-else>
                                     <button v-if="game.platform === 'steam'" @click="installSteamGame(game)" class="btn-grid-install" title="Installer via Steam"><i class="fas fa-download"></i></button>
                                     <button v-else-if="game.platform === 'epic'" @click="installEpicGame(game)" class="btn-grid-install" title="Installer via Epic Games"><i class="fas fa-download"></i></button>
-                                    <button v-else @click="installGame(game)" class="btn-grid-install" title="Install"><i class="fas fa-download"></i></button>
+                                    <button v-else @click="installGame(game)" class="btn-grid-install" title="Installer"><i class="fas fa-download"></i></button>
                                 </template>
                             </div>
                         </div>
@@ -961,9 +963,9 @@ const openGameMenu = (event: MouseEvent, game: any) => {
                             <div class="card-badges">
                                 <span v-if="game.platform === 'steam'" class="badge-steam"><i class="fab fa-steam"></i> STEAM</span>
                                 <span v-else-if="game.platform === 'epic'" class="badge-epic"><i class="fas fa-bolt"></i> EPIC</span>
-                                <span v-if="game.installed" class="badge-installed">INSTALLED</span>
-                                <span v-else class="badge-not-installed">NOT INSTALLED</span>
-                                <span v-if="game.update_available || vextUpdateFor(game)" class="badge-update" :title="vextUpdateFor(game) ? `v${vextUpdates[game.folder_name]?.latest} disponible` : ''"><i class="fas fa-arrow-up"></i> UPDATE</span>
+                                <span v-if="game.installed" class="badge-installed">INSTALLÉ</span>
+                                <span v-else class="badge-not-installed">NON INSTALLÉ</span>
+                                <span v-if="game.update_available || vextUpdateFor(game)" class="badge-update" :title="vextUpdateFor(game) ? `v${vextUpdates[game.folder_name]?.latest} disponible` : ''"><i class="fas fa-arrow-up"></i> MAJ</span>
                                 <span v-if="game.genre && game.genre !== 'Steam Game' && game.genre !== 'Epic Game'" class="badge-genre">{{ game.genre }}</span>
                             </div>
                         </div>
@@ -982,7 +984,7 @@ const openGameMenu = (event: MouseEvent, game: any) => {
                   class="icon-btn" 
                   :class="{ active: showGroupsPanel }"
                   @click="toggleGroupsPanel" 
-                  title="Groups"
+                  title="Groupes"
                 >
                   <i class="fas fa-users"></i>
                 </button>
@@ -1092,7 +1094,7 @@ const openGameMenu = (event: MouseEvent, game: any) => {
             </div>
             
             <template v-else>
-                <div v-for="friend in filteredFriends" :key="friend.id" class="friend-item">
+                <div v-for="friend in filteredFriends" :key="friend.id" class="friend-item" style="cursor: pointer" @click="selectedFriendProfile = friend">
                     <div class="friend-avatar">
                         <img :src="avatarSrc(friend.profile_pic)" :alt="friend.username" @error="onAvatarError">
                         <div class="status-dot" :class="friend.status"></div>
@@ -1112,6 +1114,7 @@ const openGameMenu = (event: MouseEvent, game: any) => {
     </div>
 
     <!-- Modals -->
+    <FriendProfileModal :friend="selectedFriendProfile" @close="selectedFriendProfile = null" />
     <div v-if="showAddGameModal" class="modal-overlay" @click.self="showAddGameModal = false">
       <div class="modal-glass">
         <button type="button" class="modal-close-btn" aria-label="Fermer" @click="showAddGameModal = false">&times;</button>

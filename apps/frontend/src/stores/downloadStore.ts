@@ -35,6 +35,8 @@ export interface DownloadHistoryItem {
   status: 'completed' | 'failed' | 'cancelled'
   timestamp: number
   error?: string
+  installPath?: string
+  folderName?: string
 }
 
 export type EnqueueInput = Pick<DownloadTask, 'id' | 'name' | 'platform'> &
@@ -258,7 +260,9 @@ export const useDownloadStore = defineStore('download', () => {
           name: next.name,
           platform: next.platform,
           status: 'completed',
-          timestamp: Date.now()
+          timestamp: Date.now(),
+          installPath: next.installPath,
+          folderName: next.folderName
         })
       }
     } catch (error: any) {

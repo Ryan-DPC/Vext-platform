@@ -55,22 +55,22 @@ const { handleConfirm, handleCancel } = store
 .alert-modal {
     width: 90%;
     max-width: 450px;
-    background: #1a1a1a;
+    background: var(--bg-secondary, #1a1a1a);
     border-radius: 16px;
     padding: 24px;
     box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    border: 1px solid var(--glass-border, rgba(255, 255, 255, 0.1));
     transform: translateY(0);
 }
 
 .alert-header h3 {
     margin: 0 0 16px 0;
     font-size: 1.5rem;
-    color: #fff;
+    color: var(--text-primary, #fff);
 }
 
 .alert-body p {
-    color: #ccc;
+    color: var(--text-secondary, #ccc);
     font-size: 1.1rem;
     line-height: 1.5;
     margin-bottom: 24px;

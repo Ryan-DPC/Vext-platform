@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { useUserStore } from '../stores/userStore'
+import { useToastStore } from '../stores/toastStore'
+import { useAlertStore } from '../stores/alertStore'
 import { useRouter } from 'vue-router'
 import axios from 'axios'
 
 const userStore = useUserStore()
+const toastStore = useToastStore()
+const alertStore = useAlertStore()
 const router = useRouter()
 
 const syncStatus = ref<any>(null)
@@ -38,7 +42,14 @@ const toggleR2Overage = async () => {
   const msg = nextValue
     ? 'Autoriser le dépassement payant du palier gratuit Cloudflare R2 ?'
     : 'Rebloquer automatiquement R2 si le palier gratuit est atteint (repli sur le VPS) ?'
-  if (!confirm(msg)) return
+  const confirmed = await alertStore.showConfirm({
+    title: 'Quota Cloudflare R2',
+    message: msg,
+    type: 'warning',
+    confirmText: 'Confirmer',
+    cancelText: 'Annuler'
+  })
+  if (!confirmed) return
 
   isUpdatingR2.value = true
   try {
@@ -48,7 +59,7 @@ const toggleR2Overage = async () => {
     }
   } catch (error) {
     console.error('Failed to toggle R2 overage:', error)
-    alert('Erreur lors de la mise à jour du quota R2')
+    toastStore.error('Erreur lors de la mise à jour du quota R2')
   } finally {
     isUpdatingR2.value = false
   }
@@ -67,14 +78,21 @@ const fetchSyncStatus = async () => {
     syncStatus.value = response.data
   } catch (error) {
     console.error('Failed to fetch sync status:', error)
-    alert('Erreur lors de la récupération du statut')
+    toastStore.error('Erreur lors de la récupération du statut')
   } finally {
     isLoading.value = false
   }
 }
 
 const syncGames = async (force: boolean = false) => {
-  if (!confirm(force ? 'Force sync ALL games?' : 'Sync changed games?')) {
+  const confirmed = await alertStore.showConfirm({
+    title: 'Synchronisation des jeux',
+    message: force ? 'Forcer la synchronisation complète de tous les jeux ?' : 'Synchroniser les jeux modifiés ?',
+    type: 'warning',
+    confirmText: 'Synchroniser',
+    cancelText: 'Annuler'
+  })
+  if (!confirmed) {
     return
   }
 
@@ -90,21 +108,28 @@ const syncGames = async (force: boolean = false) => {
       const skipped = data.results.filter((r: any) => r.skipped).length
       const failed = data.results.filter((r: any) => !r.success).length
       
-      alert(`Sync terminé!\nSynchronisés: ${synced}\nIgnorés: ${skipped}\nÉchecs: ${failed}`)
+      toastStore.success(`Sync terminé — Synchronisés : ${synced}, Ignorés : ${skipped}, Échecs : ${failed}`)
       await fetchSyncStatus()
     } else {
-      alert('Erreur: ' + data.error)
+      toastStore.error('Erreur : ' + data.error)
     }
   } catch (error) {
     console.error('Sync failed:', error)
-    alert('Erreur lors de la synchronisation')
+    toastStore.error('Erreur lors de la synchronisation')
   } finally {
     isSyncing.value = false
   }
 }
 
 const syncDB = async () => {
-  if (!confirm('Sync database? (Not implemented yet)')) {
+  const confirmed = await alertStore.showConfirm({
+    title: 'Synchronisation base de données',
+    message: 'Lancer la synchronisation de la base de données ?',
+    type: 'info',
+    confirmText: 'Lancer',
+    cancelText: 'Annuler'
+  })
+  if (!confirmed) {
     return
   }
 
@@ -112,10 +137,10 @@ const syncDB = async () => {
     const response = await axios.post('/admin/sync-db')
     
     const data = response.data
-    alert(data.message || 'DB sync complet')
+    toastStore.success(data.message || 'DB sync complet')
   } catch (error) {
     console.error('DB sync failed:', error)
-    alert('Erreur lors de la synchro DB')
+    toastStore.error('Erreur lors de la synchro DB')
   }
 }
 
