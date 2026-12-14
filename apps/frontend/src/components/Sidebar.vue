@@ -11,11 +11,11 @@ const updaterStore = useUpdaterStore()
 
 const isActive = (path: string) => route.path === path || route.path.startsWith(path + '/')
 
-const navItems = [
+const navItems: Array<{ name: string; path: string; icon: string; disabled?: boolean; badge?: string }> = [
   { name: 'Accueil', path: '/home', icon: 'fas fa-home' },
   { name: 'Bibliothèque', path: '/library', icon: 'fas fa-gamepad' },
-  { name: 'Boutique', path: '/store', icon: 'fas fa-shopping-bag' },
-  { name: 'Marketplace', path: '/marketplace', icon: 'fas fa-exchange-alt' },
+  { name: 'Boutique', path: '/store', icon: 'fas fa-shopping-bag', disabled: true, badge: 'Bientôt' },
+  { name: 'Marketplace', path: '/marketplace', icon: 'fas fa-exchange-alt', disabled: true, badge: 'Bientôt' },
   { name: 'Social', path: '/social', icon: 'fas fa-users' },
   { name: 'Paramètres', path: '/settings', icon: 'fas fa-cog' }
 ]
@@ -33,16 +33,20 @@ const isExpanded = ref(false)
     <div class="nav-columns">
       <!-- Icons Column -->
       <div class="icons-column">
-        <RouterLink 
+        <component
+          :is="item.disabled ? 'div' : RouterLink"
           v-for="(item, index) in navItems" 
           :key="item.path" 
-          :to="item.path" 
+          :to="item.disabled ? undefined : item.path" 
           class="icon-item"
           :class="{ 
-            active: isActive(item.path),
-            hovered: hoveredIndex === index
+            active: !item.disabled && isActive(item.path),
+            hovered: !item.disabled && hoveredIndex === index,
+            disabled: item.disabled
           }"
-          @mouseenter="hoveredIndex = index"
+          :aria-disabled="item.disabled ? 'true' : undefined"
+          :title="item.disabled ? 'En cours de développement' : undefined"
+          @mouseenter="!item.disabled && (hoveredIndex = index)"
         >
           <div class="icon">
               <i :class="item.icon"></i>
@@ -58,24 +62,34 @@ const isExpanded = ref(false)
                 title="Mise à jour disponible"
               />
           </div>
-          <div class="active-indicator" v-if="isActive(item.path)"></div>
-        </RouterLink>
+          <div class="active-indicator" v-if="!item.disabled && isActive(item.path)"></div>
+        </component>
       </div>
 
       <!-- Labels Column -->
       <div class="labels-column">
-        <RouterLink 
+        <component
+          :is="item.disabled ? 'div' : RouterLink"
           v-for="(item, index) in navItems" 
           :key="item.path" 
-          :to="item.path" 
+          :to="item.disabled ? undefined : item.path" 
           class="label-item"
           :class="{ 
-            active: isActive(item.path),
-            hovered: hoveredIndex === index
+            active: !item.disabled && isActive(item.path),
+            hovered: !item.disabled && hoveredIndex === index,
+            disabled: item.disabled
           }"
-          @mouseenter="hoveredIndex = index"
+          :aria-disabled="item.disabled ? 'true' : undefined"
+          :title="item.disabled ? 'En cours de développement' : undefined"
+          @mouseenter="!item.disabled && (hoveredIndex = index)"
         >
           <span class="label">{{ item.name }}</span>
+          <span
+            v-if="item.disabled && item.badge"
+            class="nav-wip-pill"
+          >
+            {{ item.badge }}
+          </span>
           <span
             v-if="item.path === '/social' && friendsStore.friendRequests.length > 0"
             class="nav-badge-pill"
@@ -88,7 +102,7 @@ const isExpanded = ref(false)
           >
             MAJ
           </span>
-        </RouterLink>
+        </component>
       </div>
     </div>
     
@@ -291,5 +305,28 @@ const isExpanded = ref(false)
   color: #a5b4fc;
   background: rgba(99, 102, 241, 0.18);
   border: 1px solid rgba(99, 102, 241, 0.35);
+}
+
+.icon-item.disabled, .label-item.disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.icon-item.disabled:hover, .label-item.disabled:hover {
+  color: var(--text-secondary);
+  background: transparent;
+}
+
+.nav-wip-pill {
+  margin-left: auto;
+  margin-right: 12px;
+  padding: 1px 7px;
+  border-radius: 9999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+  background: rgba(148, 163, 184, 0.16);
+  border: 1px solid rgba(148, 163, 184, 0.32);
 }
 </style>

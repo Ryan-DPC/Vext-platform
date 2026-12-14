@@ -24,7 +24,6 @@ const inputRef = ref<HTMLInputElement | null>(null)
 const quickRoutes: Omit<PaletteItem, 'action'>[] = [
   { id: 'route-home', label: 'Accueil', category: 'Navigation', subtitle: '/home' },
   { id: 'route-library', label: 'Bibliothèque', category: 'Navigation', subtitle: '/library' },
-  { id: 'route-store', label: 'Boutique', category: 'Navigation', subtitle: '/store' },
   { id: 'route-social', label: 'Social', category: 'Navigation', subtitle: '/social' },
   { id: 'route-settings', label: 'Paramètres', category: 'Navigation', subtitle: '/settings' }
 ]
