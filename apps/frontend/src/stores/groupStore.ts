@@ -2,17 +2,19 @@ import { defineStore } from 'pinia';
 import axios from 'axios';
 import { socketService } from '../services/socket';
 
-interface Group {
+export interface GroupMemberProfile {
+    id: string;
+    username: string;
+    profile_pic?: string;
+}
+
+export interface Group {
     id: string;
     name: string;
     description?: string;
     owner_id: string;
-    members: {
-        id: string;
-        username: string;
-        profile_pic?: string;
-        is_online?: boolean;
-    }[];
+    members: string[];
+    member_profiles?: GroupMemberProfile[];
     icon_url?: string;
     created_at: string;
     updated_at: string;
@@ -114,7 +116,13 @@ export const useGroupStore = defineStore('groups', {
 
         async inviteMember(groupId: string, friendId: string) {
             try {
-                await axios.post(`/groups/${groupId}/invite`, { friendId });
+                const response = await axios.post(`/groups/${groupId}/invite`, { friendId });
+                const updated: Group | undefined = response.data?.group;
+                if (updated) {
+                    this.myGroups = this.myGroups.map(g => (g.id === groupId ? updated : g));
+                } else {
+                    await this.fetchMyGroups();
+                }
                 return true;
             } catch (error: any) {
                 throw new Error(error.response?.data?.message || 'Failed to invite member');

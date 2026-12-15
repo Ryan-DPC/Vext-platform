@@ -1,7 +1,49 @@
 import GroupModel, { IGroup } from './group.model';
 import GroupMessageModel, { IGroupMessage } from './groupMessage.model';
-import { Users } from '@vext/database';
+import { UserModel } from '@vext/database';
 import mongoose from 'mongoose';
+import { FriendModel } from '../friends/friends.model';
+
+export interface GroupMemberProfile {
+    id: string;
+    username: string;
+    profile_pic?: string;
+}
+
+/**
+ * Loads the public profile of every member of the given groups in one query.
+ */
+async function loadMemberProfiles(groups: { members: any[] }[]): Promise<Map<string, GroupMemberProfile>> {
+    const ids = [...new Set(groups.flatMap((group) => group.members.map((m: any) => m.toString())))];
+    if (ids.length === 0) return new Map();
+
+    const users = await UserModel.find({ _id: { $in: ids } }, { username: 1, profile_pic: 1 }).lean();
+    return new Map(users.map((user: any) => [
+        user._id.toString(),
+        { id: user._id.toString(), username: user.username, profile_pic: user.profile_pic }
+    ]));
+}
+
+/**
+ * Shapes a group for the API: `members` stays a list of ids for existing clients,
+ * `member_profiles` carries what a client needs to display them.
+ */
+function toGroupDto(group: any, profiles: Map<string, GroupMemberProfile>) {
+    const memberIds: string[] = group.members.map((m: any) => m.toString());
+    return {
+        id: group._id.toString(),
+        name: group.name,
+        description: group.description,
+        owner_id: group.owner_id.toString(),
+        members: memberIds,
+        member_profiles: memberIds
+            .map((memberId) => profiles.get(memberId))
+            .filter((profile): profile is GroupMemberProfile => Boolean(profile)),
+        icon_url: group.icon_url,
+        created_at: group.created_at,
+        updated_at: group.updated_at
+    };
+}
 
 export class GroupsService {
     /**
@@ -29,16 +71,8 @@ export class GroupsService {
             .sort({ updated_at: -1 })
             .lean();
 
-        return groups.map(group => ({
-            id: group._id.toString(),
-            name: group.name,
-            description: group.description,
-            owner_id: group.owner_id.toString(),
-            members: group.members.map((m: any) => m.toString()),
-            icon_url: group.icon_url,
-            created_at: group.created_at,
-            updated_at: group.updated_at
-        }));
+        const profiles = await loadMemberProfiles(groups);
+        return groups.map((group) => toGroupDto(group, profiles));
     }
 
     /**
@@ -57,23 +91,18 @@ export class GroupsService {
             throw new Error('You are not a member of this group');
         }
 
-        return {
-            id: group._id.toString(),
-            name: group.name,
-            description: group.description,
-            owner_id: group.owner_id.toString(),
-            members: group.members.map((m: any) => m.toString()),
-            icon_url: group.icon_url,
-            created_at: group.created_at,
-            updated_at: group.updated_at
-        };
+        return toGroupDto(group, await loadMemberProfiles([group]));
     }
 
     /**
      * Invite a member to the group
      * Requirement: invitee must be friends with at least one existing member
      */
-    static async inviteMember(groupId: string, inviterId: string, inviteeId: string): Promise<IGroup> {
+    static async inviteMember(groupId: string, inviterId: string, inviteeId: string): Promise<any> {
+        if (!mongoose.Types.ObjectId.isValid(inviteeId)) {
+            throw new Error('User not found');
+        }
+
         const group = await GroupModel.findById(groupId);
 
         if (!group) {
@@ -92,26 +121,25 @@ export class GroupsService {
             throw new Error('User is already a member');
         }
 
-        // Verify invitee is friends with at least one member
-        const invitee = await Users.getUserById(inviteeId);
-        if (!invitee) {
+        const inviteeExists = await UserModel.exists({ _id: inviteeId });
+        if (!inviteeExists) {
             throw new Error('User not found');
         }
 
-        const inviteeFriends = invitee.friends.map((f: any) => f.toString());
-        const hasCommonFriend = group.members.some(memberId =>
-            inviteeFriends.includes(memberId.toString())
-        );
-
-        if (!hasCommonFriend) {
+        // Friendships live in the friends collection (one accepted row per direction).
+        const hasFriendInGroup = await FriendModel.exists({
+            user_id: inviteeId,
+            friend_id: { $in: group.members },
+            status: 'accepted'
+        });
+        if (!hasFriendInGroup) {
             throw new Error('User must be friends with at least one group member');
         }
 
-        // Add member
         group.members.push(new mongoose.Types.ObjectId(inviteeId));
         await group.save();
 
-        return group;
+        return toGroupDto(group.toObject(), await loadMemberProfiles([group]));
     }
 
     /**

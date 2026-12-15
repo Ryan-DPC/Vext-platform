@@ -74,8 +74,8 @@ export const groupsRoutes = new Elysia({ prefix: '/api/groups' })
         .post('/:groupId/invite', async ({ params: { groupId }, body, user, set }) => {
             const { friendId } = body;
             try {
-                await GroupsService.inviteMember(groupId, (user as any).id, friendId);
-                return { success: true, message: 'Member invited successfully' };
+                const group = await GroupsService.inviteMember(groupId, (user as any).id, friendId);
+                return { success: true, message: 'Member invited successfully', group };
             } catch (err: any) {
                 set.status = 400;
                 return { message: err.message };

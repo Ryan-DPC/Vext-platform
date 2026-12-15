@@ -1060,14 +1060,14 @@ const openGameMenu = (event: MouseEvent, game: any) => {
                                     <i class="fas fa-gamepad"></i> Invite All
                                 </button>
                             </div>
-                            <div v-for="member in group.members.slice(0, 8)" :key="member.id" class="group-member-mini">
+                            <div v-for="member in (group.member_profiles ?? []).slice(0, 8)" :key="member.id" class="group-member-mini">
                                 <div class="member-mini-avatar">
-                                    <div class="status-dot" :class="member.is_online ? 'online' : 'offline'"></div>
+                                    <img :src="avatarSrc(member.profile_pic)" :alt="member.username" @error="onAvatarError">
                                 </div>
-                                <span class="member-mini-name">{{ member.username || ('User ' + member.id.slice(0, 6)) }}</span>
+                                <span class="member-mini-name">{{ member.username }}</span>
                                 <button
-                                    v-if="String(member.id) !== String(userStore.user?.id || userStore.user?._id || '') && member.username !== userStore.user?.username"
-                                    @click="handleAddFriendFromGroup(member.username || ('user' + member.id.slice(0, 6)))"
+                                    v-if="String(member.id) !== String(userStore.user?.id || userStore.user?._id || '')"
+                                    @click="handleAddFriendFromGroup(member.username)"
                                     class="btn-add-mini"
                                     title="Add Friend"
                                 >
@@ -1790,6 +1790,12 @@ const openGameMenu = (event: MouseEvent, game: any) => {
   align-items: center; 
   justify-content: center;
   flex-shrink: 0;
+}
+.member-mini-avatar img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
 }
 .member-mini-name { 
   flex: 1; 
