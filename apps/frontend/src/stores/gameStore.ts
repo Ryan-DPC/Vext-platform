@@ -10,16 +10,32 @@ type PendingCoverMap = Record<string, true>
 // v2: v1 could hold misses resolved before server-side fixes, which kept generated covers for a week
 const COVER_CACHE_STORAGE_KEY = 'vext:cover-cache:v2'
 const LEGACY_COVER_CACHE_KEYS = ['vext:cover-cache:v1']
-// Before v0.2.49 "Get" on a free Steam game only saved it here, so it showed in Vext but never reached Steam
-const LEGACY_CLAIMED_STEAM_KEYS = ['vextClaimedSteamGameItems', 'vextClaimedSteamGames']
+// Steam games obtained in Vext ("Get"): they belong to the Vext library even before Steam grants the licence
+const CLAIMED_STEAM_KEY = 'vextClaimedSteamGameItems'
+// Before v0.2.45 only the app ids were saved, without the data needed to show the game
+const LEGACY_CLAIMED_ID_KEY = 'vextClaimedSteamGames'
 
-function purgeLegacyClaimedSteamGames() {
+const steamGameKey = (game: any) => String(game?.app_id || game?.id || '')
+
+export function loadClaimedSteamGames(): any[] {
     try {
-        for (const key of LEGACY_CLAIMED_STEAM_KEYS) localStorage.removeItem(key)
+        localStorage.removeItem(LEGACY_CLAIMED_ID_KEY)
+        const parsed = JSON.parse(localStorage.getItem(CLAIMED_STEAM_KEY) || '[]')
+        return Array.isArray(parsed) ? parsed.filter((g: any) => steamGameKey(g)) : []
     } catch {
-        // Storage unavailable: nothing to purge
+        return []
     }
 }
+
+function saveClaimedSteamGames(items: any[]) {
+    try {
+        localStorage.setItem(CLAIMED_STEAM_KEY, JSON.stringify(items))
+    } catch {
+        // Storage full or unavailable: the claim only lasts for this session
+    }
+}
+
+const byName = (a: any, b: any) => (a.name || '').toLowerCase().localeCompare((b.name || '').toLowerCase())
 
 /** Resolved covers are reused across app launches for this long. */
 export const COVER_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000
@@ -205,16 +221,36 @@ export const useGameStore = defineStore('game', {
                     }
                 }
 
-                purgeLegacyClaimedSteamGames()
+                for (const claimed of loadClaimedSteamGames()) {
+                    const key = steamGameKey(claimed)
+                    if (!mergedMap.has(key)) mergedMap.set(key, { ...claimed, installed: false, vext_claimed: true })
+                }
 
                 const merged = Array.from(mergedMap.values())
-                merged.sort((a, b) => (a.name || '').toLowerCase().localeCompare((b.name || '').toLowerCase()))
+                merged.sort(byName)
                 this.steamGames = merged
                 if (token) void this.applyCovers(this.steamGames.map((g: any) => ({ key: steamCoverKey(g), appid: Number(g.app_id) || undefined, name: g.name })))
             } catch (error) {
                 console.error('Failed to scan Steam games:', error)
             } finally {
                 this.isScanningSteam = false
+            }
+        },
+        /**
+         * Adds a free Steam game to the Vext library without opening Steam. The Steam licence is
+         * obtained later, when the game is installed from Vext.
+         */
+        claimFreeSteamGame(game: any) {
+            const key = steamGameKey(game)
+            if (!key) return
+            const claimed = { ...game, app_id: key, installed: false, vext_claimed: true }
+            const existing = loadClaimedSteamGames()
+            if (!existing.some((g: any) => steamGameKey(g) === key)) saveClaimedSteamGames([...existing, claimed])
+            if (!this.steamGames.some((g: any) => steamGameKey(g) === key)) {
+                this.steamGames = [...this.steamGames, claimed].sort(byName)
+            }
+            if (localStorage.getItem('token') || sessionStorage.getItem('token')) {
+                void this.applyCovers([{ key: steamCoverKey(claimed), appid: Number(key) || undefined, name: claimed.name }])
             }
         },
         /** Resolves covers server-side (Steam, SteamGridDB, cached) for games not resolved yet. */

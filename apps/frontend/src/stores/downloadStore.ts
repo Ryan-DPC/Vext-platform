@@ -4,6 +4,7 @@ import axios from 'axios'
 import tauriAPI from '../tauri-adapter'
 import { useGameStore } from './gameStore'
 import { useAlertStore } from './alertStore'
+import { useToastStore } from './toastStore'
 import { OneSignalService } from '../services/OneSignal'
 import { driveOf, getDefaultLibrary } from '../utils/vextLibraries'
 import { checkVextUpdate, vextUpdates } from '../utils/vextGameUpdates'
@@ -209,29 +210,51 @@ export const useDownloadStore = defineStore('download', () => {
     await checkVextUpdate(folder)
   }
 
+  /** Polls (2 s each) without download data before the install of a game Steam does not own yet falls back. */
+  const UNLICENSED_STALL_POLLS = 45
+
   const runSteamTask = async (task: DownloadTask) => {
     const gameStore = useGameStore()
+    const toastStore = useToastStore()
     if (!task.appId) return
+    const appId = String(task.appId)
+    // Free game obtained in Vext: Steam may not have granted its licence yet
+    const needsLicence = (gameStore.steamGames || []).some((g: any) => String(g.app_id) === appId && g.vext_claimed)
 
     task.statusText = 'Préparation de Steam…'
     // Nouveau jeu : dans la bibliothèque Steam du disque choisi dans Vext
-    await tauriAPI.installSteamGame(task.appId, task.name, driveOf(task.installPath || getDefaultLibrary()))
+    await tauriAPI.installSteamGame(appId, task.name, driveOf(task.installPath || getDefaultLibrary()))
     task.statusText = 'Téléchargement…'
 
     let missing = 0
+    let idle = 0
+    let fellBack = false
     for (let i = 0; i < 3600; i++) {
       if (cancelledIds.has(task.id)) return
       await new Promise((r) => setTimeout(r, 2000))
       if (cancelledIds.has(task.id)) return
-      const p = await tauriAPI.steamInstallProgress(String(task.appId))
+      const p = await tauriAPI.steamInstallProgress(appId)
       if (p.state === 'installed') break
       // Steam a mis le téléchargement en pause sur une erreur (disque plein…) : on l'affiche au lieu de rester à 0 %
-      if (p.state === 'error' && i >= 5) {
+      if (p.state === 'error' && i >= 5 && !(needsLicence && !fellBack)) {
         const hint = /espace disque/i.test(p.message || '') ? ' — libère de la place ou déplace le jeu vers un autre disque (bouton ⇄ sur sa carte).' : ''
         throw new Error(`${task.name} : ${p.message || 'téléchargement interrompu par Steam'}${hint}`)
       }
       missing = p.state === 'missing' ? missing + 1 : 0
+      idle = p.state === 'downloading' && p.total > 0 ? 0 : idle + 1
+      // Steam refuses to download a game without licence: its own install dialog requests the free licence
+      if (needsLicence && !fellBack && (idle > UNLICENSED_STALL_POLLS || p.state === 'error')) {
+        fellBack = true
+        idle = 0
+        missing = 0
+        task.statusText = 'Validation de la licence gratuite dans Steam…'
+        await tauriAPI.openSteamClient(appId, 'install')
+        toastStore.info(`Steam demande de confirmer l'ajout de « ${task.name} » : clique sur « Installer » dans sa fenêtre.`)
+        continue
+      }
       if (missing > 45) throw new Error("Steam n'a pas démarré le téléchargement")
+      if (fellBack && idle > 300) throw new Error(`${task.name} : Steam n'a pas validé la licence du jeu`)
+      task.statusText = 'Téléchargement…'
       task.progress = p.progress
       task.downloaded = p.total ? fmtMb(p.downloaded) : ''
       task.total = p.total ? fmtMb(p.total) : ''

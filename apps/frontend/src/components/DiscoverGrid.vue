@@ -9,6 +9,7 @@ import { useRouter } from 'vue-router'
 import { useGameStore } from '../stores/gameStore'
 import { useSteamPurchaseStore } from '../stores/steamPurchaseStore'
 import { useDownloadStore } from '../stores/downloadStore'
+import { useToastStore } from '../stores/toastStore'
 import { getApiUrl } from '../utils/url'
 import tauriAPI from '../tauri-adapter'
 import { useContextMenuStore, type ContextMenuItem } from '../stores/contextMenuStore'
@@ -34,6 +35,7 @@ const router = useRouter()
 const gameStore = useGameStore()
 const purchase = useSteamPurchaseStore()
 const downloadStore = useDownloadStore()
+const toastStore = useToastStore()
 const defaultImg = `${getApiUrl()}/public/default-game.svg`
 
 const steamItems = ref<Card[]>([])
@@ -208,17 +210,31 @@ onMounted(() => {
 })
 
 /**
- * Gets a Steam game through the signed-in Steam client. Free games open Steam's install dialog,
- * which adds the licence to the Steam account; the card stays "pending" until Steam reports ownership.
+ * Free games go straight into the Vext library, without opening Steam: the Steam licence is
+ * requested when the game is installed from Vext. Paid games open the store page in the Steam client.
  */
 function getSteamGame(c: Card) {
   if (!c.appid) return
-  void purchase.buy({
-    appid: c.appid,
-    name: c.title,
-    store_url: c.storeUrl || `https://store.steampowered.com/app/${c.appid}/`,
-    is_free: c.isFree
-  })
+  const appId = String(c.appid)
+  if (!c.isFree) {
+    void purchase.buy({ appid: c.appid, name: c.title, store_url: c.storeUrl || `https://store.steampowered.com/app/${appId}/` })
+    return
+  }
+  if (!ownedIds.value.has(appId)) {
+    gameStore.claimFreeSteamGame({
+      id: `steam_${appId}`,
+      app_id: appId,
+      name: c.title,
+      platform: 'steam',
+      folder_name: '',
+      install_path: '',
+      image_url: c.image,
+      hero_url: c.image,
+      launch_url: `steam://rungameid/${appId}`,
+      genre: 'Steam'
+    })
+  }
+  toastStore.success(`« ${c.title} » ajouté à ta bibliothèque Vext !`)
 }
 
 function installSteamFromGrid(c: Card) {
@@ -252,7 +268,7 @@ function openCardMenu(event: MouseEvent, c: Card) {
     const owned = ownedIds.value.has(String(c.appid))
     items.push(owned
       ? { label: 'Déjà dans ta bibliothèque Steam', icon: 'fas fa-check', disabled: true }
-      : { label: c.isFree ? 'Obtenir sur Steam' : 'Acheter sur Steam', icon: 'fas fa-shopping-cart', disabled: purchase.isPending(c.appid), action: () => getSteamGame(c) })
+      : { label: c.isFree ? 'Ajouter à ma bibliothèque' : 'Acheter sur Steam', icon: c.isFree ? 'fas fa-plus' : 'fas fa-shopping-cart', disabled: purchase.isPending(c.appid), action: () => getSteamGame(c) })
     items.push({ label: 'Page du magasin Steam', icon: 'fab fa-steam', action: () => { void tauriAPI.openExternalUrl(c.storeUrl || `https://store.steampowered.com/app/${c.appid}/`) } })
   }
   items.push({ separator: true }, { label: 'Copier le nom', icon: 'fas fa-copy', action: () => navigator.clipboard.writeText(c.title) })
