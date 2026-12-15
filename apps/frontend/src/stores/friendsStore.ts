@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import axios from 'axios'
 import { createInflightDeduper, createRequestSequence } from '../utils/requestCache'
+import { pickSearchMatch, searchUsers } from '../utils/userSearch'
 
 export interface Friend {
     id: string
@@ -94,21 +95,18 @@ export const useFriendsStore = defineStore('friends', {
         },
 
         async sendFriendRequest(username: string) {
+            const userNotFound = 'Utilisateur introuvable'
             try {
-                // First, search for the user by username to get their ID
-                const searchResponse = await axios.get(`/users/search?query=${encodeURIComponent(username)}`)
-
-                if (!searchResponse.data.users || searchResponse.data.users.length === 0) {
-                    throw new Error('Utilisateur introuvable')
+                const users = await searchUsers(username)
+                const targetUser = pickSearchMatch(username, users)
+                if (!targetUser) {
+                    throw new Error(userNotFound)
                 }
 
-                const targetUser = searchResponse.data.users[0]
-
-                // Then send friend request with the user ID
-                const response = await axios.post('/friends/add', { friendId: targetUser.id })
+                const response = await axios.post('/friends/add', { friendId: targetUser.id ?? targetUser._id })
                 return response.data
             } catch (error: any) {
-                if (error.message === 'Utilisateur introuvable') {
+                if (error.message === userNotFound) {
                     throw error
                 }
                 throw new Error(error.response?.data?.message || 'Failed to send friend request')
