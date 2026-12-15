@@ -249,7 +249,7 @@ export const useDownloadStore = defineStore('download', () => {
         missing = 0
         task.statusText = 'Validation de la licence gratuite dans Steam…'
         await tauriAPI.openSteamClient(appId, 'install')
-        toastStore.info(`Steam demande de confirmer l'ajout de « ${task.name} » : clique sur « Installer » dans sa fenêtre.`)
+        toastStore.info(`Steam (en arrière-plan) demande de valider la licence gratuite de « ${task.name} » : clique sur « Installer » dans sa petite fenêtre.`)
         continue
       }
       if (missing > 45) throw new Error("Steam n'a pas démarré le téléchargement")
