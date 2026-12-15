@@ -63,12 +63,21 @@ export interface UserSearchResult {
   frame_url?: string | null;
 }
 
+export interface GroupMember {
+  id: string;
+  username: string;
+  profile_pic?: string;
+  status?: 'online' | 'in-game' | 'offline';
+  current_game?: string | null;
+  is_online?: boolean;
+}
+
 export interface Group {
   id: string;
   name: string;
   description?: string;
   owner_id: string;
-  members: string[];
+  members: GroupMember[];
   icon_url?: string | null;
   created_at?: string;
   updated_at?: string;

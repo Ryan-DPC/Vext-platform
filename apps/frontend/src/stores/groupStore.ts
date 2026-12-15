@@ -2,17 +2,21 @@ import { defineStore } from 'pinia';
 import axios from 'axios';
 import { socketService } from '../services/socket';
 
-interface Group {
+export interface GroupMember {
+    id: string;
+    username: string;
+    profile_pic?: string;
+    status?: 'online' | 'in-game' | 'offline';
+    current_game?: string | null;
+    is_online?: boolean;
+}
+
+export interface Group {
     id: string;
     name: string;
     description?: string;
     owner_id: string;
-    members: {
-        id: string;
-        username: string;
-        profile_pic?: string;
-        is_online?: boolean;
-    }[];
+    members: GroupMember[];
     icon_url?: string;
     created_at: string;
     updated_at: string;

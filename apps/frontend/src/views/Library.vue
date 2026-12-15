@@ -1799,26 +1799,23 @@ const openGameMenu = (event: MouseEvent, game: any) => {
 }
 
 .btn-add-mini {
-  width: 26px; 
-  height: 26px; 
-  border-radius: 50%;
-  background: rgba(122, 252, 255, 0.15); 
-  border: 1px solid rgba(122, 252, 255, 0.3);
-  color: #7afcff;
-  cursor: pointer; 
-  display: flex; 
-  align-items: center; 
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: var(--glass-border);
+  border: none;
+  color: var(--text-primary);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
   justify-content: center;
-  font-size: 0.7rem; 
-  transition: all 0.3s;
+  font-size: 0.7rem;
+  transition: background 0.2s, color 0.2s;
   flex-shrink: 0;
 }
-.btn-add-mini:hover { 
-  background: #7afcff; 
-  color: #120c18;
-  border-color: #7afcff;
-  box-shadow: 0 0 12px rgba(122, 252, 255, 0.5);
-  transform: scale(1.15);
+.btn-add-mini:hover {
+  background: #ff7eb3;
+  color: white;
 }
 
 .more-members {
