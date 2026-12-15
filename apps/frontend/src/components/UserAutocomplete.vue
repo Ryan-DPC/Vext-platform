@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { avatarSrc, onAvatarError } from '@/utils/avatar'
 import { ref, watch } from 'vue'
-import axios from 'axios'
+import { searchUsers } from '@/utils/userSearch'
 
 
 const props = defineProps<{
@@ -34,9 +34,8 @@ const performSearch = async (query: string) => {
 
   loading.value = true
   try {
-    const response = await axios.get(`/users/search?query=${encodeURIComponent(query)}`)
     // Limit to 5 results as requested
-    results.value = (response.data.users || []).slice(0, 5)
+    results.value = (await searchUsers(query)).slice(0, 5)
     showDropdown.value = true
   } catch (error) {
     console.error('Search failed:', error)
