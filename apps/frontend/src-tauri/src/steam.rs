@@ -100,6 +100,14 @@ pub(crate) fn get_steam_libraries(steam_root: &Path) -> Vec<PathBuf> {
     libraries
 }
 
+/// StateFlags bit 4 (`FullyInstalled`): set once the game is playable, kept while an update is pending.
+/// A manifest without it is a download that never finished, so the game must not show as installed.
+const STATE_FULLY_INSTALLED: u64 = 4;
+
+fn is_fully_installed(state_flags: u64) -> bool {
+    state_flags & STATE_FULLY_INSTALLED != 0
+}
+
 /// Analyse un fichier appmanifest_<appid>.acf (jeux déjà installés)
 fn parse_acf_file(acf_path: &Path, library_root: &Path) -> Option<SteamGame> {
     let content = fs::read_to_string(acf_path).ok()?;
@@ -171,7 +179,7 @@ fn parse_acf_file(acf_path: &Path, library_root: &Path) -> Option<SteamGame> {
         image_url,
         hero_url,
         launch_url,
-        installed: true,
+        installed: is_fully_installed(state_flags),
         genre: "Steam".to_string(),
         update_available: (state_flags & (2 | 256 | 512 | 1024)) != 0,
     })
@@ -920,6 +928,15 @@ pub fn open_steam_client(app_id: String, action: String) -> Result<String, Strin
 #[cfg(test)]
 mod steam_client_tests {
     use super::*;
+
+    #[test]
+    fn only_fully_installed_manifests_count_as_installed() {
+        assert!(is_fully_installed(4));
+        assert!(is_fully_installed(6));
+        assert!(is_fully_installed(1030));
+        assert!(!is_fully_installed(1026));
+        assert!(!is_fully_installed(0));
+    }
 
     #[test]
     fn free_games_use_the_install_protocol() {

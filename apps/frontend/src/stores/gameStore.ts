@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import axios from 'axios'
 import tauriAPI from '../tauri-adapter'
+import { cleanSteamLibrary } from '../utils/steamLibrary'
 import { coverPlaceholder, resolveCovers, type CoverRequest, type CoverResult } from '../utils/gameCover'
 
 type CoverMap = Record<string, CoverResult>
@@ -9,26 +10,17 @@ type PendingCoverMap = Record<string, true>
 // v2: v1 could hold misses resolved before server-side fixes, which kept generated covers for a week
 const COVER_CACHE_STORAGE_KEY = 'vext:cover-cache:v2'
 const LEGACY_COVER_CACHE_KEYS = ['vext:cover-cache:v1']
-const CLAIMED_STEAM_KEY = 'vextClaimedSteamGameItems'
+// Before v0.2.49 "Get" on a free Steam game only saved it here, so it showed in Vext but never reached Steam
+const LEGACY_CLAIMED_STEAM_KEYS = ['vextClaimedSteamGameItems', 'vextClaimedSteamGames']
 
-function loadClaimedSteamGames(): any[] {
+function purgeLegacyClaimedSteamGames() {
     try {
-        const raw = localStorage.getItem(CLAIMED_STEAM_KEY)
-        if (!raw) return []
-        const parsed = JSON.parse(raw)
-        return Array.isArray(parsed) ? parsed : []
+        for (const key of LEGACY_CLAIMED_STEAM_KEYS) localStorage.removeItem(key)
     } catch {
-        return []
+        // Storage unavailable: nothing to purge
     }
 }
 
-function saveClaimedSteamGames(items: any[]) {
-    try {
-        localStorage.setItem(CLAIMED_STEAM_KEY, JSON.stringify(items))
-    } catch {
-        // Ignore storage quota errors
-    }
-}
 /** Resolved covers are reused across app launches for this long. */
 export const COVER_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000
 
@@ -122,7 +114,8 @@ export const useGameStore = defineStore('game', {
             return state.games.filter(g => g.genre?.toLowerCase() === category.toLowerCase())
         },
         allUnifiedGames: (state) => {
-            const mappedSteam = state.steamGames.map(sg => ({
+            // steamGames keeps every owned app (ownership checks); the library hides duplicates and test builds
+            const mappedSteam = cleanSteamLibrary(state.steamGames).map(sg => ({
                 _id: sg.id,
                 game_name: sg.name,
                 ...coverFields(state.covers, state.pendingCovers, steamCoverKey(sg), sg.name, sg.image_url),
@@ -212,12 +205,7 @@ export const useGameStore = defineStore('game', {
                     }
                 }
 
-                for (const claimed of loadClaimedSteamGames()) {
-                    const key = String(claimed.app_id || claimed.id || '')
-                    if (key && !mergedMap.has(key)) {
-                        mergedMap.set(key, { ...claimed, installed: false })
-                    }
-                }
+                purgeLegacyClaimedSteamGames()
 
                 const merged = Array.from(mergedMap.values())
                 merged.sort((a, b) => (a.name || '').toLowerCase().localeCompare((b.name || '').toLowerCase()))
@@ -227,18 +215,6 @@ export const useGameStore = defineStore('game', {
                 console.error('Failed to scan Steam games:', error)
             } finally {
                 this.isScanningSteam = false
-            }
-        },
-        claimFreeSteamGame(game: any) {
-            const key = String(game?.app_id || game?.id || '')
-            if (!key) return
-            const existing = loadClaimedSteamGames()
-            if (!existing.some((g: any) => String(g?.app_id || g?.id || '') === key)) {
-                saveClaimedSteamGames([...existing, { ...game, installed: false }])
-            }
-            if (!this.steamGames.some((g: any) => String(g?.app_id || g?.id || '') === key)) {
-                this.steamGames = [...this.steamGames, { ...game, installed: false }]
-                    .sort((a, b) => (a.name || '').toLowerCase().localeCompare((b.name || '').toLowerCase()))
             }
         },
         /** Resolves covers server-side (Steam, SteamGridDB, cached) for games not resolved yet. */

@@ -9,7 +9,6 @@ import { useRouter } from 'vue-router'
 import { useGameStore } from '../stores/gameStore'
 import { useSteamPurchaseStore } from '../stores/steamPurchaseStore'
 import { useDownloadStore } from '../stores/downloadStore'
-import { useToastStore } from '../stores/toastStore'
 import { getApiUrl } from '../utils/url'
 import tauriAPI from '../tauri-adapter'
 import { useContextMenuStore, type ContextMenuItem } from '../stores/contextMenuStore'
@@ -35,7 +34,6 @@ const router = useRouter()
 const gameStore = useGameStore()
 const purchase = useSteamPurchaseStore()
 const downloadStore = useDownloadStore()
-const toastStore = useToastStore()
 const defaultImg = `${getApiUrl()}/public/default-game.svg`
 
 const steamItems = ref<Card[]>([])
@@ -47,21 +45,9 @@ const loading = ref(false)
 const error = ref('')
 const gridRef = ref<HTMLElement | null>(null)
 
-const CLAIMED_KEY = 'vextClaimedSteamGames'
-const loadClaimed = (): string[] => {
-  try {
-    const raw = localStorage.getItem(CLAIMED_KEY)
-    const parsed = raw ? JSON.parse(raw) : []
-    return Array.isArray(parsed) ? parsed.map(String) : []
-  } catch {
-    return []
-  }
-}
-const claimedSteamIds = ref<string[]>(loadClaimed())
-
 const isSearching = computed(() => props.query.trim().length >= 2)
 const ownedIds = computed(() => {
-  const ids = new Set<string>(claimedSteamIds.value)
+  const ids = new Set<string>()
   for (const g of (gameStore.steamGames || []) as any[]) {
     const id = g.app_id ?? g.appId ?? g.id
     if (id != null) ids.add(String(id))
@@ -221,29 +207,18 @@ onMounted(() => {
   }
 })
 
-function claimFreeSteamGame(c: Card) {
+/**
+ * Gets a Steam game through the signed-in Steam client. Free games open Steam's install dialog,
+ * which adds the licence to the Steam account; the card stays "pending" until Steam reports ownership.
+ */
+function getSteamGame(c: Card) {
   if (!c.appid) return
-  const appIdStr = String(c.appid)
-  if (!claimedSteamIds.value.includes(appIdStr)) {
-    claimedSteamIds.value.push(appIdStr)
-    try { localStorage.setItem(CLAIMED_KEY, JSON.stringify(claimedSteamIds.value)) } catch {}
-  }
-  if (!ownedIds.value.has(appIdStr)) {
-    gameStore.claimFreeSteamGame({
-      id: appIdStr,
-      app_id: appIdStr,
-      name: c.title,
-      platform: 'steam',
-      folder_name: '',
-      install_path: '',
-      image_url: c.image,
-      hero_url: c.image,
-      launch_url: `steam://rungameid/${appIdStr}`,
-      installed: false,
-      genre: ''
-    })
-  }
-  toastStore.success(`« ${c.title} » ajouté à ta bibliothèque !`)
+  void purchase.buy({
+    appid: c.appid,
+    name: c.title,
+    store_url: c.storeUrl || `https://store.steampowered.com/app/${c.appid}/`,
+    is_free: c.isFree
+  })
 }
 
 function installSteamFromGrid(c: Card) {
@@ -277,7 +252,7 @@ function openCardMenu(event: MouseEvent, c: Card) {
     const owned = ownedIds.value.has(String(c.appid))
     items.push(owned
       ? { label: 'Déjà dans ta bibliothèque Steam', icon: 'fas fa-check', disabled: true }
-      : { label: c.isFree ? 'Obtenir sur Steam' : 'Acheter sur Steam', icon: 'fas fa-shopping-cart', disabled: purchase.isPending(c.appid), action: () => purchase.buy({ appid: c.appid!, name: c.title, store_url: c.storeUrl! }) })
+      : { label: c.isFree ? 'Obtenir sur Steam' : 'Acheter sur Steam', icon: 'fas fa-shopping-cart', disabled: purchase.isPending(c.appid), action: () => getSteamGame(c) })
     items.push({ label: 'Page du magasin Steam', icon: 'fab fa-steam', action: () => { void tauriAPI.openExternalUrl(c.storeUrl || `https://store.steampowered.com/app/${c.appid}/`) } })
   }
   items.push({ separator: true }, { label: 'Copier le nom', icon: 'fas fa-copy', action: () => navigator.clipboard.writeText(c.title) })
@@ -341,10 +316,10 @@ async function onImgError(e: Event, c: Card) {
                 <i class="fas fa-download"></i> Installer
               </button>
               <button v-else-if="purchase.isPending(c.appid!)" class="dg-btn pending" disabled><i class="fas fa-spinner fa-spin"></i> En attente</button>
-              <button v-else-if="c.isFree" class="dg-btn" @click.stop="claimFreeSteamGame(c)">
+              <button v-else-if="c.isFree" class="dg-btn" @click.stop="getSteamGame(c)">
                 <i class="fas fa-plus"></i> Obtenir
               </button>
-              <button v-else class="dg-btn" @click.stop="purchase.buy({ appid: c.appid!, name: c.title, store_url: c.storeUrl! })">
+              <button v-else class="dg-btn" @click.stop="getSteamGame(c)">
                 <i class="fas fa-shopping-cart"></i> Acheter
               </button>
             </template>
