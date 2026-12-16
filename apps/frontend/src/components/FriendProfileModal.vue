@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import axios from 'axios'
 import { avatarSrc, onAvatarError } from '@/utils/avatar'
 import { useLobbyStore } from '@/stores/lobbyStore'
 import { useToastStore } from '@/stores/toastStore'
+import { useUserStore } from '@/stores/userStore'
 
 const props = defineProps<{ friend: any | null }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
@@ -12,10 +13,17 @@ const emit = defineEmits<{ (e: 'close'): void }>()
 const router = useRouter()
 const lobbyStore = useLobbyStore()
 const toastStore = useToastStore()
+const userStore = useUserStore()
 
 const loading = ref(false)
 const profile = ref<any>(null)
 const badges = ref<any[]>([])
+
+const isSelf = computed(() => {
+  const me = String((userStore.user as any)?.id || (userStore.user as any)?._id || '')
+  const target = String(props.friend?.id || props.friend?._id || '')
+  return Boolean(me && target && me === target)
+})
 
 watch(
   () => props.friend,
@@ -49,7 +57,8 @@ watch(
 )
 
 const statusLabel = (f: any) => {
-  if (f?.status === 'in-game') return f.currentGame ? `En jeu · ${f.currentGame}` : 'En jeu'
+  const game = f?.currentGame || f?.current_game
+  if (f?.status === 'in-game') return game ? `En jeu · ${game}` : 'En jeu'
   if (f?.status === 'online') return 'En ligne'
   return 'Hors ligne'
 }
@@ -111,7 +120,7 @@ const joinGame = () => {
           <p v-else class="fp-bio muted">{{ loading ? 'Chargement...' : 'Aucun badge débloqué.' }}</p>
         </div>
 
-        <div class="fp-actions">
+        <div v-if="!isSelf" class="fp-actions">
           <button type="button" class="fp-btn fp-btn-primary" @click="sendMessage">
             <i class="fas fa-comment"></i>
             <span>Envoyer un message</span>

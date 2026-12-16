@@ -16,6 +16,7 @@ import { useContextMenuStore, type ContextMenuItem } from '../stores/contextMenu
 import { getLibraries, getDefaultLibrary, addLibrary } from '../utils/vextLibraries'
 import UserAutocomplete from '../components/UserAutocomplete.vue'
 import FriendProfileModal from '../components/FriendProfileModal.vue'
+import UsernameLabel from '../components/UsernameLabel.vue'
 import { coverPlaceholder } from '../utils/gameCover'
 import FadeImage from '../components/ui/FadeImage.vue'
 import { useDelayedFlag } from '../composables/useDelayedFlag'
@@ -1064,9 +1065,11 @@ const openGameMenu = (event: MouseEvent, game: any) => {
                                 <div class="member-mini-avatar">
                                     <div class="status-dot" :class="member.is_online ? 'online' : 'offline'"></div>
                                 </div>
-                                <span class="member-mini-name">{{ member.username || ('User ' + member.id.slice(0, 6)) }}</span>
+                                <span class="member-mini-name">
+                                    <UsernameLabel :username="member.username || ('User ' + member.id.slice(0, 6))" />
+                                </span>
                                 <button
-                                    v-if="String(member.id) !== String(userStore.user?.id || userStore.user?._id || '') && member.username !== userStore.user?.username"
+                                    v-if="String(member.id) !== String(userStore.user?.id || userStore.user?._id || '') && member.username !== userStore.user?.username && !friendsStore.friends.some((f: any) => String(f.id) === String(member.id))"
                                     @click="handleAddFriendFromGroup(member.username || ('user' + member.id.slice(0, 6)))"
                                     class="btn-add-mini"
                                     title="Add Friend"
@@ -1792,7 +1795,8 @@ const openGameMenu = (event: MouseEvent, game: any) => {
   flex-shrink: 0;
 }
 .member-mini-name { 
-  flex: 1; 
+  flex: 1;
+  min-width: 0;
   font-size: 0.82rem;
   color: var(--text-primary);
   font-weight: 500;

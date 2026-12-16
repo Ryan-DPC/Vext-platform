@@ -1,7 +1,8 @@
 import GroupModel, { IGroup } from './group.model';
 import GroupMessageModel, { IGroupMessage } from './groupMessage.model';
-import { Users } from '@vext/database';
+import { UserModel } from '@vext/database';
 import mongoose from 'mongoose';
+import { FriendModel } from '../friends/friends.model';
 import { computePresence, type PresenceStatus } from '../presence/presence.service';
 
 const MEMBER_FIELDS = { username: 1, profile_pic: 1, socket_id: 1, is_bot: 1, presence: 1 };
@@ -97,7 +98,11 @@ export class GroupsService {
      * Invite a member to the group
      * Requirement: invitee must be friends with at least one existing member
      */
-    static async inviteMember(groupId: string, inviterId: string, inviteeId: string): Promise<IGroup> {
+    static async inviteMember(groupId: string, inviterId: string, inviteeId: string): Promise<any> {
+        if (!mongoose.Types.ObjectId.isValid(inviteeId)) {
+            throw new Error('User not found');
+        }
+
         const group = await GroupModel.findById(groupId);
 
         if (!group) {
@@ -116,18 +121,18 @@ export class GroupsService {
             throw new Error('User is already a member');
         }
 
-        // Verify invitee is friends with at least one member
-        const invitee = await Users.getUserById(inviteeId);
-        if (!invitee) {
+        const inviteeExists = await UserModel.findById(inviteeId).select('_id').lean();
+        if (!inviteeExists) {
             throw new Error('User not found');
         }
 
-        const inviteeFriends = invitee.friends.map((f: any) => f.toString());
-        const hasCommonFriend = group.members.some(memberId =>
-            inviteeFriends.includes(memberId.toString())
-        );
-
-        if (!hasCommonFriend) {
+        // Friendships live in the friends collection (one accepted row per direction).
+        const hasFriendInGroup = await FriendModel.exists({
+            user_id: inviteeId,
+            friend_id: { $in: group.members },
+            status: 'accepted'
+        });
+        if (!hasFriendInGroup) {
             throw new Error('User must be friends with at least one group member');
         }
 
@@ -135,7 +140,7 @@ export class GroupsService {
         group.members.push(new mongoose.Types.ObjectId(inviteeId));
         await group.save();
 
-        return group;
+        return await GroupsService.getGroup(groupId, inviterId);
     }
 
     /**

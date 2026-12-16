@@ -118,7 +118,13 @@ export const useGroupStore = defineStore('groups', {
 
         async inviteMember(groupId: string, friendId: string) {
             try {
-                await axios.post(`/groups/${groupId}/invite`, { friendId });
+                const response = await axios.post(`/groups/${groupId}/invite`, { friendId });
+                const updated: Group | undefined = response.data?.group;
+                if (updated) {
+                    this.myGroups = this.myGroups.map(g => (g.id === groupId ? updated : g));
+                } else {
+                    await this.fetchMyGroups();
+                }
                 return true;
             } catch (error: any) {
                 throw new Error(error.response?.data?.message || 'Failed to invite member');

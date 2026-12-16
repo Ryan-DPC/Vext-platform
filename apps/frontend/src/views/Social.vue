@@ -7,6 +7,7 @@ import { useToastStore } from '../stores/toastStore'
 import { useGroupStore, type GroupMember } from '../stores/groupStore'
 import { useChatStore } from '../stores/chatStore'
 import { useUserStore } from '../stores/userStore'
+import { useAlertStore } from '../stores/alertStore'
 import UserAutocomplete from '../components/UserAutocomplete.vue'
 import FriendProfileModal from '../components/FriendProfileModal.vue'
 import UsernameLabel from '../components/UsernameLabel.vue'
@@ -18,6 +19,7 @@ const toastStore = useToastStore()
 const groupStore = useGroupStore()
 const chatStore = useChatStore()
 const userStore = useUserStore()
+const alertStore = useAlertStore()
 const activeTab = ref<SocialTab>('friends')
 const searchQuery = ref('')
 const addFriendQuery = ref('')
@@ -30,10 +32,18 @@ const newGroupDescription = ref('')
 const groupMessage = ref('')
 const showGroupSidebar = ref(false)
 const selectedFriendProfile = ref<any | null>(null)
+const inviteFriendId = ref('')
+const isGroupActionPending = ref(false)
 
 const currentUserId = computed(() => String(userStore.user?.id || userStore.user?._id || ''))
+const isActiveGroupOwner = computed(() => groupStore.activeGroup?.owner_id === currentUserId.value)
 
 const friendIds = computed(() => new Set(friendsStore.friends.map((f: any) => String(f.id))))
+
+const invitableFriends = computed(() => {
+  const memberIds = new Set((groupStore.activeGroup?.members ?? []).map(m => String(m.id)))
+  return friendsStore.friends.filter((f: any) => !memberIds.has(String(f.id)))
+})
 
 const matchesQuery = (username: string, query: string) =>
   splitUsername(username).name.toLowerCase().includes(query) || username.toLowerCase().includes(query)
@@ -174,6 +184,85 @@ const sendGroupMessage = () => {
   groupMessage.value = ''
 }
 
+const handleRemoveFriend = async (friend: any) => {
+  const confirmed = await alertStore.showConfirm({
+    title: 'Retirer un ami',
+    message: `Retirer ${friend.username} de vos amis ?`,
+    type: 'warning',
+    confirmText: 'Retirer',
+    cancelText: 'Annuler'
+  })
+  if (!confirmed) return
+  try {
+    await friendsStore.removeFriend(friend.id)
+    toastStore.success(`${splitUsername(friend.username).name} a été retiré de vos amis`)
+  } catch (e: any) {
+    toastStore.error(e.response?.data?.message || 'Impossible de retirer cet ami')
+  }
+}
+
+const handleInviteToGroup = async () => {
+  const group = groupStore.activeGroup
+  if (!group || !inviteFriendId.value) return
+  const friend = friendsStore.friends.find((f: any) => f.id === inviteFriendId.value)
+  isGroupActionPending.value = true
+  try {
+    await groupStore.inviteMember(group.id, inviteFriendId.value)
+    toastStore.success(`${friend ? splitUsername(friend.username).name : 'Ami'} a été ajouté au groupe`)
+    inviteFriendId.value = ''
+  } catch (e: any) {
+    toastStore.error(e.message || "Impossible d'ajouter ce membre")
+  } finally {
+    isGroupActionPending.value = false
+  }
+}
+
+const handleLeaveGroup = async () => {
+  const group = groupStore.activeGroup
+  if (!group) return
+  const confirmed = await alertStore.showConfirm({
+    title: 'Quitter le groupe',
+    message: `Quitter le groupe ${group.name} ?`,
+    type: 'warning',
+    confirmText: 'Quitter',
+    cancelText: 'Annuler'
+  })
+  if (!confirmed) return
+  isGroupActionPending.value = true
+  try {
+    await groupStore.leaveGroup(group.id)
+    showGroupSidebar.value = false
+    toastStore.success(`Vous avez quitté ${group.name}`)
+  } catch (e: any) {
+    toastStore.error(e.message || 'Impossible de quitter le groupe')
+  } finally {
+    isGroupActionPending.value = false
+  }
+}
+
+const handleDeleteGroup = async () => {
+  const group = groupStore.activeGroup
+  if (!group) return
+  const confirmed = await alertStore.showConfirm({
+    title: 'Supprimer le groupe',
+    message: `Supprimer définitivement ${group.name} et ses messages ?`,
+    type: 'warning',
+    confirmText: 'Supprimer',
+    cancelText: 'Annuler'
+  })
+  if (!confirmed) return
+  isGroupActionPending.value = true
+  try {
+    await groupStore.deleteGroup(group.id)
+    showGroupSidebar.value = false
+    toastStore.success(`${group.name} a été supprimé`)
+  } catch (e: any) {
+    toastStore.error(e.message || 'Impossible de supprimer le groupe')
+  } finally {
+    isGroupActionPending.value = false
+  }
+}
+
 const handleAddFriendFromGroup = async (member: GroupMember) => {
   try {
     await friendsStore.sendFriendRequest(member.username)
@@ -284,6 +373,7 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
               <div class="item-actions">
                 <button class="btn-icon" title="Message" @click="handleOpenChat(friend)"><i class="fas fa-comment-alt"></i></button>
                 <button class="btn-icon" title="Invite" @click="handleInvite(friend)"><i class="fas fa-gamepad"></i></button>
+                <button class="btn-icon btn-danger-icon" title="Retirer des amis" @click="handleRemoveFriend(friend)"><i class="fas fa-user-minus"></i></button>
               </div>
             </div>
           </div>
@@ -439,6 +529,23 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
                   <i class="fas fa-user-plus"></i>
                 </button>
               </div>
+            </div>
+            <div class="sidebar-actions">
+              <div class="invite-row">
+                <select v-model="inviteFriendId" class="invite-select" :disabled="invitableFriends.length === 0">
+                  <option value="" disabled>{{ invitableFriends.length ? 'Ajouter un ami…' : 'Aucun ami à ajouter' }}</option>
+                  <option v-for="friend in invitableFriends" :key="friend.id" :value="friend.id">{{ friend.username }}</option>
+                </select>
+                <button class="btn-icon" title="Ajouter au groupe" :disabled="!inviteFriendId || isGroupActionPending" @click="handleInviteToGroup">
+                  <i class="fas fa-user-plus"></i>
+                </button>
+              </div>
+              <button v-if="isActiveGroupOwner" class="btn-danger-wide" :disabled="isGroupActionPending" @click="handleDeleteGroup">
+                <i class="fas fa-trash"></i> Supprimer le groupe
+              </button>
+              <button v-else class="btn-danger-wide" :disabled="isGroupActionPending" @click="handleLeaveGroup">
+                <i class="fas fa-sign-out-alt"></i> Quitter le groupe
+              </button>
             </div>
           </div>
         </transition>
@@ -803,6 +910,23 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
 }
 .owner-icon { color: #ff7eb3; font-size: 0.75rem; }
 .self-label { color: var(--text-secondary); font-size: 0.8rem; font-weight: 400; }
+.sidebar-actions {
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 12px; border-top: 1px solid var(--glass-border);
+}
+.invite-row { display: flex; gap: 8px; align-items: center; }
+.invite-select {
+  flex: 1; min-width: 0; padding: 8px; border-radius: 8px;
+  background: rgba(0,0,0,0.3); color: var(--text-primary);
+  border: 1px solid var(--glass-border);
+}
+.btn-danger-wide {
+  width: 100%; padding: 10px; border-radius: 8px; border: none; cursor: pointer;
+  background: rgba(255,82,82,0.15); color: #ff6b6b; font-weight: 600;
+}
+.btn-danger-wide:hover:not(:disabled) { background: #ff5252; color: white; }
+.btn-danger-wide:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn-icon.btn-danger-icon:hover:not(:disabled) { background: #ff5252; color: white; }
 
 /* Modal */
 .modal-overlay {
