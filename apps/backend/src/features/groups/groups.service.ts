@@ -3,42 +3,41 @@ import GroupMessageModel, { IGroupMessage } from './groupMessage.model';
 import { UserModel } from '@vext/database';
 import mongoose from 'mongoose';
 import { FriendModel } from '../friends/friends.model';
+import { computePresence, type PresenceStatus } from '../presence/presence.service';
 
-export interface GroupMemberProfile {
+const MEMBER_FIELDS = { username: 1, profile_pic: 1, socket_id: 1, is_bot: 1, presence: 1 };
+
+export interface GroupMemberDto {
     id: string;
     username: string;
     profile_pic?: string;
+    status: PresenceStatus;
+    current_game: string | null;
+    is_online: boolean;
 }
 
-/**
- * Loads the public profile of every member of the given groups in one query.
- */
-async function loadMemberProfiles(groups: { members: any[] }[]): Promise<Map<string, GroupMemberProfile>> {
-    const ids = [...new Set(groups.flatMap((group) => group.members.map((m: any) => m.toString())))];
-    if (ids.length === 0) return new Map();
-
-    const users = await UserModel.find({ _id: { $in: ids } }, { username: 1, profile_pic: 1 }).lean();
-    return new Map(users.map((user: any) => [
-        user._id.toString(),
-        { id: user._id.toString(), username: user.username, profile_pic: user.profile_pic }
-    ]));
+function toMemberDto(member: any): GroupMemberDto | null {
+    if (!member?._id) return null;
+    const presence = computePresence(member);
+    return {
+        id: member._id.toString(),
+        username: member.username || 'Unknown',
+        profile_pic: member.profile_pic,
+        status: presence.status,
+        current_game: presence.current_game || null,
+        is_online: presence.status !== 'offline'
+    };
 }
 
-/**
- * Shapes a group for the API: `members` stays a list of ids for existing clients,
- * `member_profiles` carries what a client needs to display them.
- */
-function toGroupDto(group: any, profiles: Map<string, GroupMemberProfile>) {
-    const memberIds: string[] = group.members.map((m: any) => m.toString());
+function toGroupDto(group: any) {
     return {
         id: group._id.toString(),
         name: group.name,
         description: group.description,
         owner_id: group.owner_id.toString(),
-        members: memberIds,
-        member_profiles: memberIds
-            .map((memberId) => profiles.get(memberId))
-            .filter((profile): profile is GroupMemberProfile => Boolean(profile)),
+        members: (group.members as any[])
+            .map(toMemberDto)
+            .filter((m): m is GroupMemberDto => m !== null),
         icon_url: group.icon_url,
         created_at: group.created_at,
         updated_at: group.updated_at
@@ -68,30 +67,31 @@ export class GroupsService {
         const groups = await GroupModel.find({
             members: userId
         })
+            .populate('members', MEMBER_FIELDS)
             .sort({ updated_at: -1 })
             .lean();
 
-        const profiles = await loadMemberProfiles(groups);
-        return groups.map((group) => toGroupDto(group, profiles));
+        return groups.map(toGroupDto);
     }
 
     /**
      * Get group details
      */
     static async getGroup(groupId: string, userId: string): Promise<any> {
-        const group = await GroupModel.findById(groupId).lean();
+        const group = await GroupModel.findById(groupId)
+            .populate('members', MEMBER_FIELDS)
+            .lean();
 
         if (!group) {
             throw new Error('Group not found');
         }
 
-        // Verify user is a member
-        const isMember = group.members.some((m: any) => m.toString() === userId);
-        if (!isMember) {
+        const dto = toGroupDto(group);
+        if (!dto.members.some(m => m.id === userId)) {
             throw new Error('You are not a member of this group');
         }
 
-        return toGroupDto(group, await loadMemberProfiles([group]));
+        return dto;
     }
 
     /**
@@ -121,7 +121,7 @@ export class GroupsService {
             throw new Error('User is already a member');
         }
 
-        const inviteeExists = await UserModel.exists({ _id: inviteeId });
+        const inviteeExists = await UserModel.findById(inviteeId).select('_id').lean();
         if (!inviteeExists) {
             throw new Error('User not found');
         }
@@ -136,10 +136,11 @@ export class GroupsService {
             throw new Error('User must be friends with at least one group member');
         }
 
+        // Add member
         group.members.push(new mongoose.Types.ObjectId(inviteeId));
         await group.save();
 
-        return toGroupDto(group.toObject(), await loadMemberProfiles([group]));
+        return await GroupsService.getGroup(groupId, inviterId);
     }
 
     /**

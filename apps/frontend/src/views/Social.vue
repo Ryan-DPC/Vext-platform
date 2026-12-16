@@ -1,14 +1,18 @@
 <script setup lang="ts">
 import { avatarSrc, onAvatarError } from '@/utils/avatar'
-import { ref, onMounted, computed } from 'vue'
+import { splitUsername } from '@/utils/username'
+import { ref, onMounted, computed, nextTick } from 'vue'
 import { useFriendsStore } from '../stores/friendsStore'
 import { useToastStore } from '../stores/toastStore'
-import { useGroupStore } from '../stores/groupStore'
+import { useGroupStore, type GroupMember } from '../stores/groupStore'
 import { useChatStore } from '../stores/chatStore'
 import { useUserStore } from '../stores/userStore'
 import { useAlertStore } from '../stores/alertStore'
 import UserAutocomplete from '../components/UserAutocomplete.vue'
 import FriendProfileModal from '../components/FriendProfileModal.vue'
+import UsernameLabel from '../components/UsernameLabel.vue'
+
+type SocialTab = 'friends' | 'requests' | 'groups'
 
 const friendsStore = useFriendsStore()
 const toastStore = useToastStore()
@@ -16,10 +20,12 @@ const groupStore = useGroupStore()
 const chatStore = useChatStore()
 const userStore = useUserStore()
 const alertStore = useAlertStore()
-const activeTab = ref('friends') // 'friends', 'requests', 'groups', 'add_friend'
+const activeTab = ref<SocialTab>('friends')
 const searchQuery = ref('')
 const addFriendQuery = ref('')
 const isSearching = ref(false)
+const showAddFriend = ref(false)
+const addFriendPanel = ref<HTMLElement | null>(null)
 const showCreateGroupModal = ref(false)
 const newGroupName = ref('')
 const newGroupDescription = ref('')
@@ -29,28 +35,57 @@ const selectedFriendProfile = ref<any | null>(null)
 const inviteFriendId = ref('')
 const isGroupActionPending = ref(false)
 
-const currentUserId = computed(() => String((userStore.user as any)?.id ?? ''))
+const currentUserId = computed(() => String(userStore.user?.id || userStore.user?._id || ''))
 const isActiveGroupOwner = computed(() => groupStore.activeGroup?.owner_id === currentUserId.value)
-const friendIds = computed(() => new Set(friendsStore.friends.map(f => f.id)))
+
+const friendIds = computed(() => new Set(friendsStore.friends.map((f: any) => String(f.id))))
+
 const invitableFriends = computed(() => {
-  const members = new Set(groupStore.activeGroup?.members ?? [])
-  return friendsStore.friends.filter(f => !members.has(f.id))
+  const memberIds = new Set((groupStore.activeGroup?.members ?? []).map(m => String(m.id)))
+  return friendsStore.friends.filter((f: any) => !memberIds.has(String(f.id)))
 })
 
+const matchesQuery = (username: string, query: string) =>
+  splitUsername(username).name.toLowerCase().includes(query) || username.toLowerCase().includes(query)
+
 const filteredGroups = computed(() => {
-  if (!searchQuery.value) return groupStore.myGroups
-  return groupStore.myGroups.filter(g => 
-    g.name.toLowerCase().includes(searchQuery.value.toLowerCase())
-  )
+  const q = searchQuery.value.trim().toLowerCase()
+  if (!q) return groupStore.myGroups
+  return groupStore.myGroups.filter(g => g.name.toLowerCase().includes(q))
 })
 
 const filteredFriends = computed(() => {
-  if (!searchQuery.value) return friendsStore.friends
-  const q = searchQuery.value.toLowerCase()
-  return friendsStore.friends.filter(f =>
-    f.username.toLowerCase().includes(q)
-  )
+  const q = searchQuery.value.trim().toLowerCase()
+  if (!q) return friendsStore.friends
+  return friendsStore.friends.filter((f: any) => matchesQuery(f.username, q))
 })
+
+const filteredRequests = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase()
+  if (!q) return friendsStore.friendRequests
+  return friendsStore.friendRequests.filter((r: any) => matchesQuery(r.username, q))
+})
+
+const sortedGroupMembers = computed<GroupMember[]>(() => {
+  const group = groupStore.activeGroup
+  if (!group) return []
+  const rank = (m: GroupMember) => {
+    if (m.id === group.owner_id) return 0
+    return m.status && m.status !== 'offline' ? 1 : 2
+  }
+  return [...group.members].sort((a, b) => rank(a) - rank(b) || a.username.localeCompare(b.username))
+})
+
+const switchTab = (tab: SocialTab) => {
+  activeTab.value = tab
+  searchQuery.value = ''
+}
+
+const isSelf = (member: GroupMember) => member.id === currentUserId.value
+
+const canAddAsFriend = (member: GroupMember) => !isSelf(member) && !friendIds.value.has(member.id)
+
+const memberStatus = (member: GroupMember) => member.status || (member.is_online ? 'online' : 'offline')
 
 const handleOpenChat = (friend: any) => {
   chatStore.openChat(friend)
@@ -58,11 +93,27 @@ const handleOpenChat = (friend: any) => {
 
 const handleInvite = (friend: any) => {
   chatStore.openChat(friend)
-  toastStore.success(`Invitation envoyée à ${friend.username}`)
+  toastStore.success(`Invitation envoyée à ${splitUsername(friend.username).name}`)
 }
 
-const openProfile = (friend: any) => {
-  selectedFriendProfile.value = friend
+const openProfile = (user: any) => {
+  selectedFriendProfile.value = user
+}
+
+const openAddFriend = async () => {
+  if (activeTab.value !== 'friends') switchTab('friends')
+  showAddFriend.value = true
+  await nextTick()
+  addFriendPanel.value?.querySelector('input')?.focus()
+}
+
+const toggleAddFriend = () => {
+  if (showAddFriend.value) {
+    showAddFriend.value = false
+    addFriendQuery.value = ''
+    return
+  }
+  void openAddFriend()
 }
 
 onMounted(async () => {
@@ -91,13 +142,15 @@ const handleReject = async (requestId: string) => {
 }
 
 const handleAddFriend = async () => {
-  if (!addFriendQuery.value.trim()) return
-  
+  const target = addFriendQuery.value.trim()
+  if (!target || isSearching.value) return
+
   isSearching.value = true
   try {
-    await friendsStore.sendFriendRequest(addFriendQuery.value)
-    toastStore.success(`Friend request sent to ${addFriendQuery.value}`)
+    await friendsStore.sendFriendRequest(target)
+    toastStore.success(`Friend request sent to ${splitUsername(target).name}`)
     addFriendQuery.value = ''
+    showAddFriend.value = false
   } catch (e: any) {
     toastStore.error(e.message || 'Failed to send friend request')
   } finally {
@@ -142,7 +195,7 @@ const handleRemoveFriend = async (friend: any) => {
   if (!confirmed) return
   try {
     await friendsStore.removeFriend(friend.id)
-    toastStore.success(`${friend.username} a été retiré de vos amis`)
+    toastStore.success(`${splitUsername(friend.username).name} a été retiré de vos amis`)
   } catch (e: any) {
     toastStore.error(e.response?.data?.message || 'Impossible de retirer cet ami')
   }
@@ -151,11 +204,11 @@ const handleRemoveFriend = async (friend: any) => {
 const handleInviteToGroup = async () => {
   const group = groupStore.activeGroup
   if (!group || !inviteFriendId.value) return
-  const friend = friendsStore.friends.find(f => f.id === inviteFriendId.value)
+  const friend = friendsStore.friends.find((f: any) => f.id === inviteFriendId.value)
   isGroupActionPending.value = true
   try {
     await groupStore.inviteMember(group.id, inviteFriendId.value)
-    toastStore.success(`${friend?.username ?? 'Ami'} a été ajouté au groupe`)
+    toastStore.success(`${friend ? splitUsername(friend.username).name : 'Ami'} a été ajouté au groupe`)
     inviteFriendId.value = ''
   } catch (e: any) {
     toastStore.error(e.message || "Impossible d'ajouter ce membre")
@@ -210,10 +263,10 @@ const handleDeleteGroup = async () => {
   }
 }
 
-const handleAddFriendFromGroup = async (_userId: string, username: string) => {
+const handleAddFriendFromGroup = async (member: GroupMember) => {
   try {
-    await friendsStore.sendFriendRequest(username)
-    toastStore.success(`Friend request sent to ${username}`)
+    await friendsStore.sendFriendRequest(member.username)
+    toastStore.success(`Friend request sent to ${splitUsername(member.username).name}`)
   } catch (e: any) {
     toastStore.error(e.message || 'Failed to send request')
   }
@@ -240,26 +293,58 @@ const handleAddFriendFromGroup = async (_userId: string, username: string) => {
         </div>
 
         <div class="nav-tabs">
-          <button :class="{ active: activeTab === 'friends' }" @click="activeTab = 'friends'">
+          <button :class="{ active: activeTab === 'friends' }" @click="switchTab('friends')">
             <i class="fas fa-user-friends"></i> Friends
             <span class="badge">{{ friendsStore.friends.length }}</span>
           </button>
-          <button :class="{ active: activeTab === 'requests' }" @click="activeTab = 'requests'">
-            <i class="fas fa-user-plus"></i> Requests
+          <button :class="{ active: activeTab === 'requests' }" @click="switchTab('requests')">
+            <i class="fas fa-user-clock"></i> Requests
             <span v-if="friendsStore.friendRequests.length > 0" class="badge alert">{{ friendsStore.friendRequests.length }}</span>
           </button>
-          <button :class="{ active: activeTab === 'groups' }" @click="activeTab = 'groups'">
+          <button :class="{ active: activeTab === 'groups' }" @click="switchTab('groups')">
             <i class="fas fa-users"></i> Groups
-          </button>
-          <button :class="{ active: activeTab === 'add_friend' }" @click="activeTab = 'add_friend'">
-            <i class="fas fa-search-plus"></i> Add
           </button>
         </div>
 
-        <div class="search-box" v-if="activeTab !== 'add_friend'">
-          <i class="fas fa-search"></i>
-          <input v-model="searchQuery" placeholder="Filter...">
+        <div class="search-row">
+          <div class="search-box">
+            <i class="fas fa-search"></i>
+            <input v-model="searchQuery" placeholder="Filter...">
+          </div>
+          <button
+            v-if="activeTab === 'friends'"
+            type="button"
+            class="btn-icon btn-icon-lg"
+            :class="{ active: showAddFriend }"
+            :title="showAddFriend ? 'Close' : 'Add a friend'"
+            @click="toggleAddFriend"
+          >
+            <i :class="showAddFriend ? 'fas fa-times' : 'fas fa-user-plus'"></i>
+          </button>
         </div>
+
+        <transition name="collapse">
+          <div v-if="activeTab === 'friends' && showAddFriend" ref="addFriendPanel" class="add-friend-inline">
+            <UserAutocomplete
+              v-model="addFriendQuery"
+              placeholder="Username#TAG"
+              class="social-autocomplete"
+              @select="handleAddFriend"
+              @keyup.enter="handleAddFriend"
+              @keyup.esc="toggleAddFriend"
+            />
+            <button
+              type="button"
+              class="btn-icon btn-icon-lg"
+              title="Send friend request"
+              :disabled="isSearching || !addFriendQuery.trim()"
+              @click="handleAddFriend"
+            >
+              <i v-if="!isSearching" class="fas fa-paper-plane"></i>
+              <i v-else class="fas fa-spinner fa-spin"></i>
+            </button>
+          </div>
+        </transition>
 
         <div class="list-content">
           <!-- Friends List -->
@@ -267,7 +352,9 @@ const handleAddFriendFromGroup = async (_userId: string, username: string) => {
             <div v-if="friendsStore.loaded && friendsStore.friends.length === 0" class="empty-state">
               <i class="fas fa-user-friends"></i>
               <p>No friends yet</p>
-              <p class="hint-text">Add friends to see them here</p>
+              <button v-if="!showAddFriend" type="button" class="btn-ghost" @click="openAddFriend">
+                <i class="fas fa-user-plus"></i> Add a friend
+              </button>
             </div>
             <div v-for="friend in filteredFriends" :key="friend.id" class="list-item">
               <div class="avatar-wrapper clickable-profile" @click="openProfile(friend)">
@@ -275,7 +362,9 @@ const handleAddFriendFromGroup = async (_userId: string, username: string) => {
                 <div class="status-indicator" :class="friend.status"></div>
               </div>
               <div class="item-info">
-                <div class="item-name clickable-profile" @click="openProfile(friend)">{{ friend.username }}</div>
+                <div class="item-name clickable-profile" @click="openProfile(friend)">
+                  <UsernameLabel :username="friend.username" />
+                </div>
                 <div v-if="friend.currentGame" class="rich-presence-pill">
                   En jeu : {{ friend.currentGame }}
                 </div>
@@ -291,18 +380,22 @@ const handleAddFriendFromGroup = async (_userId: string, username: string) => {
 
           <!-- Requests List -->
           <div v-if="activeTab === 'requests'" class="requests-list">
-            <div v-if="friendsStore.friendRequests.length === 0" class="empty-state">
+            <div v-if="filteredRequests.length === 0" class="empty-state">
               No pending requests
             </div>
-            <div v-for="req in friendsStore.friendRequests" :key="req.request_id" class="list-item request-item">
-              <img :src="avatarSrc(req.profile_pic)" class="avatar-sm" :alt="req.username" @error="onAvatarError">
+            <div v-for="req in filteredRequests" :key="req.request_id" class="list-item request-item">
+              <div class="avatar-wrapper clickable-profile" @click="openProfile({ id: req.user_id, username: req.username, profile_pic: req.profile_pic })">
+                <img :src="avatarSrc(req.profile_pic)" :alt="req.username" @error="onAvatarError">
+              </div>
               <div class="item-info">
-                <div class="item-name">{{ req.username }}</div>
+                <div class="item-name">
+                  <UsernameLabel :username="req.username" />
+                </div>
                 <div class="item-status">Wants to be friends</div>
               </div>
               <div class="req-actions">
-                <button @click="handleAccept(req.request_id)" class="btn-accept"><i class="fas fa-check"></i></button>
-                <button @click="handleReject(req.request_id)" class="btn-reject"><i class="fas fa-times"></i></button>
+                <button class="btn-icon btn-accept" title="Accept" @click="handleAccept(req.request_id)"><i class="fas fa-check"></i></button>
+                <button class="btn-icon btn-reject" title="Decline" @click="handleReject(req.request_id)"><i class="fas fa-times"></i></button>
               </div>
             </div>
           </div>
@@ -352,26 +445,6 @@ const handleAddFriendFromGroup = async (_userId: string, username: string) => {
             </div>
           </div>
 
-          <!-- Add Friend Tab -->
-          <div v-if="activeTab === 'add_friend'" class="add-friend-section">
-            <div class="search-box-large">
-              <UserAutocomplete
-                v-model="addFriendQuery"
-                placeholder="Enter username#1234"
-                @select="handleAddFriend"
-                class="social-autocomplete"
-              >
-                  <template #prefix-icon>
-                      <!-- Intentionally left blank or can add icon if needed inside component via slot or keep outside -->
-                  </template>
-              </UserAutocomplete>
-              <button @click="handleAddFriend" :disabled="isSearching" class="btn-neon-sm">
-                <i class="fas fa-paper-plane" v-if="!isSearching"></i>
-                <i class="fas fa-spinner fa-spin" v-else></i>
-              </button>
-            </div>
-            <p class="hint-text">Enter the full username with discriminator (e.g., User#1234) to send a friend request.</p>
-          </div>
         </div>
       </div>
 
@@ -394,7 +467,7 @@ const handleAddFriendFromGroup = async (_userId: string, username: string) => {
                 <img :src="avatarSrc(msg.user.profile_pic)" class="msg-avatar" alt="" @error="onAvatarError">
                 <div class="msg-content">
                   <div class="msg-header">
-                    <span class="msg-username">{{ msg.user.username }}</span>
+                    <span class="msg-username"><UsernameLabel :username="msg.user.username" /></span>
                     <span class="msg-time">{{ new Date(msg.created_at).toLocaleTimeString() }}</span>
                   </div>
                   <div class="msg-text">{{ msg.content }}</div>
@@ -433,19 +506,25 @@ const handleAddFriendFromGroup = async (_userId: string, username: string) => {
               </button>
             </div>
             <div class="sidebar-content">
-              <div v-for="member in groupStore.activeGroup.member_profiles ?? []" :key="member.id" class="member-item">
-                <img :src="avatarSrc(member.profile_pic)" class="member-avatar" :alt="member.username" @error="onAvatarError">
+              <div v-for="member in sortedGroupMembers" :key="member.id" class="member-item">
+                <div class="avatar-wrapper avatar-sm clickable-profile" @click="openProfile(member)">
+                  <img :src="avatarSrc(member.profile_pic)" :alt="member.username" @error="onAvatarError">
+                  <div class="status-indicator" :class="memberStatus(member)"></div>
+                </div>
                 <div class="member-info">
-                  <div class="member-name">
-                    {{ member.username }}
-                    <span v-if="member.id === groupStore.activeGroup.owner_id" class="member-role">Créateur</span>
+                  <div class="member-name clickable-profile" @click="openProfile(member)">
+                    <UsernameLabel :username="member.username" />
+                    <i v-if="member.id === groupStore.activeGroup.owner_id" class="fas fa-crown owner-icon" title="Owner"></i>
+                    <span v-if="isSelf(member)" class="self-label">(you)</span>
                   </div>
+                  <div class="item-status">{{ member.current_game ? `En jeu : ${member.current_game}` : memberStatus(member) }}</div>
                 </div>
                 <button
-                  v-if="member.id !== currentUserId && !friendIds.has(member.id)"
-                  @click="handleAddFriendFromGroup(member.id, member.username)"
-                  class="btn-add-friend-mini"
-                  title="Ajouter en ami"
+                  v-if="canAddAsFriend(member)"
+                  type="button"
+                  class="btn-icon"
+                  title="Add friend"
+                  @click="handleAddFriendFromGroup(member)"
                 >
                   <i class="fas fa-user-plus"></i>
                 </button>
@@ -598,8 +677,12 @@ const handleAddFriendFromGroup = async (_userId: string, username: string) => {
 }
 .badge.alert { background: #ff7eb3; color: white; }
 
+.search-row {
+  display: flex; align-items: center; gap: 8px;
+  margin: 20px 24px 12px;
+}
 .search-box {
-  margin: 20px 24px; position: relative;
+  flex: 1; position: relative;
 }
 .search-box input {
   width: 100%; padding: 10px 10px 10px 35px;
@@ -635,25 +718,34 @@ const handleAddFriendFromGroup = async (_userId: string, username: string) => {
 .list-item:hover .item-actions { opacity: 1; }
 
 .btn-icon {
-  width: 32px; height: 32px; border-radius: 8px;
+  width: 32px; height: 32px; border-radius: 8px; flex-shrink: 0;
   background: var(--glass-border); border: none; color: var(--text-primary);
   cursor: pointer; display: flex; align-items: center; justify-content: center;
+  transition: background 0.2s, color 0.2s;
 }
-.btn-icon:hover { background: #ff7eb3; }
+.btn-icon:hover:not(:disabled),
+.btn-icon.active { background: #ff7eb3; color: white; }
+.btn-icon:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn-icon-lg { width: 38px; height: 38px; }
+
+.clickable-profile { cursor: pointer; }
+
+.add-friend-inline {
+  display: flex; align-items: center; gap: 8px;
+  margin: 0 24px 12px;
+}
+.btn-ghost {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 8px 14px; border-radius: 8px; border: none;
+  background: var(--glass-border); color: var(--text-primary);
+  font-weight: 600; cursor: pointer; transition: background 0.2s;
+}
+.btn-ghost:hover { background: #ff7eb3; color: white; }
+.btn-ghost i { font-size: 0.9rem; opacity: 1; }
 
 /* Requests */
-.avatar-sm { width: 36px; height: 36px; border-radius: 50%; }
+.avatar-wrapper.avatar-sm { width: 36px; height: 36px; flex-shrink: 0; }
 .req-actions { display: flex; gap: 8px; }
-.btn-accept {
-  width: 32px; height: 32px; border-radius: 50%; border: none;
-  background: rgba(0, 255, 0, 0.2); color: #00ff00; cursor: pointer;
-}
-.btn-accept:hover { background: #00ff00; color: black; }
-.btn-reject {
-  width: 32px; height: 32px; border-radius: 50%; border: none;
-  background: rgba(255, 0, 0, 0.2); color: #ff4d4d; cursor: pointer;
-}
-.btn-reject:hover { background: #ff4d4d; color: white; }
 
 /* Empty States */
 .empty-state {
@@ -661,9 +753,6 @@ const handleAddFriendFromGroup = async (_userId: string, username: string) => {
   display: flex; flex-direction: column; align-items: center; gap: 15px;
 }
 .empty-state i { font-size: 2rem; opacity: 0.5; }
-.btn-neon-sm {
-  background: #ff7eb3; color: white; border: none; padding: 8px 16px; border-radius: 8px; cursor: pointer;
-}
 
 /* Main Panel */
 .main-panel {
@@ -701,18 +790,11 @@ const handleAddFriendFromGroup = async (_userId: string, username: string) => {
 }
 .icon-circle i { font-size: 2.5rem; color: #ff7eb3; }
 .empty-chat-state h2 { color: var(--text-primary); margin-bottom: 10px; }
-.add-friend-section {
-  padding: 20px 0;
-  display: flex; flex-direction: column; gap: 15px;
-}
-.search-box-large {
-  display: flex; gap: 10px;
-}
 .social-autocomplete {
     flex: 1;
 }
 :deep(.autocomplete-input) {
-  width: 100%; padding: 12px;
+  width: 100%; padding: 10px 12px;
   background: var(--glass-bg); border: 1px solid var(--glass-border);
   border-radius: 8px; color: var(--text-primary);
 }
@@ -811,7 +893,7 @@ const handleAddFriendFromGroup = async (_userId: string, username: string) => {
   background: var(--glass-border); border: none; color: var(--text-primary);
   cursor: pointer;
 }
-.btn-icon-sm:hover { background: rgba(255,255,255,0.1); }
+.btn-icon-sm:hover { background: #ff7eb3; color: white; }
 .sidebar-content {
   flex: 1; overflow-y: auto; padding: 10px;
 }
@@ -821,24 +903,13 @@ const handleAddFriendFromGroup = async (_userId: string, username: string) => {
   transition: background 0.2s;
 }
 .member-item:hover { background: var(--glass-border); }
-.member-avatar {
-  width: 32px; height: 32px; border-radius: 50%;
-  background: var(--glass-border); position: relative;
-  display: flex; align-items: center; justify-content: center;
+.member-info { flex: 1; min-width: 0; }
+.member-name {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 0.9rem; font-weight: 500; min-width: 0;
 }
-.member-info { flex: 1; }
-.member-name { font-size: 0.9rem; font-weight: 500; }
-.btn-add-friend-mini {
-  width: 28px; height: 28px; border-radius: 50%;
-  background: rgba(127,252,255,0.2); border: none; color: #7afcff;
-  cursor: pointer; display: flex; align-items: center; justify-content: center;
-}
-.btn-add-friend-mini:hover { background: #7afcff; color: black; }
-.member-avatar { object-fit: cover; }
-.member-role {
-  margin-left: 6px; padding: 1px 6px; border-radius: 6px;
-  font-size: 0.7rem; background: rgba(255,126,179,0.2); color: #ff7eb3;
-}
+.owner-icon { color: #ff7eb3; font-size: 0.75rem; }
+.self-label { color: var(--text-secondary); font-size: 0.8rem; font-weight: 400; }
 .sidebar-actions {
   display: flex; flex-direction: column; gap: 10px;
   padding: 12px; border-top: 1px solid var(--glass-border);
@@ -854,8 +925,8 @@ const handleAddFriendFromGroup = async (_userId: string, username: string) => {
   background: rgba(255,82,82,0.15); color: #ff6b6b; font-weight: 600;
 }
 .btn-danger-wide:hover:not(:disabled) { background: #ff5252; color: white; }
-.btn-danger-wide:disabled, .btn-icon:disabled { opacity: 0.5; cursor: not-allowed; }
-.btn-danger-icon:hover { background: #ff5252; }
+.btn-danger-wide:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn-icon.btn-danger-icon:hover:not(:disabled) { background: #ff5252; color: white; }
 
 /* Modal */
 .modal-overlay {
@@ -905,6 +976,8 @@ const handleAddFriendFromGroup = async (_userId: string, username: string) => {
 .btn-primary:hover { background: #ff5a9e; }
 
 /* Transitions */
+.collapse-enter-active, .collapse-leave-active { transition: opacity 0.2s, transform 0.2s; }
+.collapse-enter-from, .collapse-leave-to { opacity: 0; transform: translateY(-6px); }
 .fade-enter-active, .fade-leave-active { transition: opacity 0.3s; }
 .fade-enter-from, .fade-leave-to { opacity: 0; }
 .slide-left-enter-active, .slide-left-leave-active {

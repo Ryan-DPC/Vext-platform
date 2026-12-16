@@ -16,6 +16,7 @@ import { useContextMenuStore, type ContextMenuItem } from '../stores/contextMenu
 import { getLibraries, getDefaultLibrary, addLibrary } from '../utils/vextLibraries'
 import UserAutocomplete from '../components/UserAutocomplete.vue'
 import FriendProfileModal from '../components/FriendProfileModal.vue'
+import UsernameLabel from '../components/UsernameLabel.vue'
 import { coverPlaceholder } from '../utils/gameCover'
 import FadeImage from '../components/ui/FadeImage.vue'
 import { useDelayedFlag } from '../composables/useDelayedFlag'
@@ -1060,14 +1061,16 @@ const openGameMenu = (event: MouseEvent, game: any) => {
                                     <i class="fas fa-gamepad"></i> Invite All
                                 </button>
                             </div>
-                            <div v-for="member in (group.member_profiles ?? []).slice(0, 8)" :key="member.id" class="group-member-mini">
+                            <div v-for="member in group.members.slice(0, 8)" :key="member.id" class="group-member-mini">
                                 <div class="member-mini-avatar">
-                                    <img :src="avatarSrc(member.profile_pic)" :alt="member.username" @error="onAvatarError">
+                                    <div class="status-dot" :class="member.is_online ? 'online' : 'offline'"></div>
                                 </div>
-                                <span class="member-mini-name">{{ member.username }}</span>
+                                <span class="member-mini-name">
+                                    <UsernameLabel :username="member.username || ('User ' + member.id.slice(0, 6))" />
+                                </span>
                                 <button
-                                    v-if="String(member.id) !== String(userStore.user?.id || userStore.user?._id || '')"
-                                    @click="handleAddFriendFromGroup(member.username)"
+                                    v-if="String(member.id) !== String(userStore.user?.id || userStore.user?._id || '') && member.username !== userStore.user?.username && !friendsStore.friends.some((f: any) => String(f.id) === String(member.id))"
+                                    @click="handleAddFriendFromGroup(member.username || ('user' + member.id.slice(0, 6)))"
                                     class="btn-add-mini"
                                     title="Add Friend"
                                 >
@@ -1791,40 +1794,32 @@ const openGameMenu = (event: MouseEvent, game: any) => {
   justify-content: center;
   flex-shrink: 0;
 }
-.member-mini-avatar img {
-  width: 100%;
-  height: 100%;
-  border-radius: 50%;
-  object-fit: cover;
-}
 .member-mini-name { 
-  flex: 1; 
+  flex: 1;
+  min-width: 0;
   font-size: 0.82rem;
   color: var(--text-primary);
   font-weight: 500;
 }
 
 .btn-add-mini {
-  width: 26px; 
-  height: 26px; 
-  border-radius: 50%;
-  background: rgba(122, 252, 255, 0.15); 
-  border: 1px solid rgba(122, 252, 255, 0.3);
-  color: #7afcff;
-  cursor: pointer; 
-  display: flex; 
-  align-items: center; 
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: var(--glass-border);
+  border: none;
+  color: var(--text-primary);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
   justify-content: center;
-  font-size: 0.7rem; 
-  transition: all 0.3s;
+  font-size: 0.7rem;
+  transition: background 0.2s, color 0.2s;
   flex-shrink: 0;
 }
-.btn-add-mini:hover { 
-  background: #7afcff; 
-  color: #120c18;
-  border-color: #7afcff;
-  box-shadow: 0 0 12px rgba(122, 252, 255, 0.5);
-  transform: scale(1.15);
+.btn-add-mini:hover {
+  background: #ff7eb3;
+  color: white;
 }
 
 .more-members {

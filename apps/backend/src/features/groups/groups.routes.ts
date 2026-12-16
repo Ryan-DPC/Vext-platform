@@ -31,18 +31,10 @@ export const groupsRoutes = new Elysia({ prefix: '/api/groups' })
         .post('/create', async ({ body, user, set }) => {
             const { name, description, iconUrl } = body;
             try {
-                const group = await GroupsService.createGroup((user as any).id, name, description, iconUrl);
-                return {
-                    success: true,
-                    group: {
-                        id: group._id.toString(),
-                        name: group.name,
-                        description: group.description,
-                        owner_id: group.owner_id.toString(),
-                        members: group.members.map(m => m.toString()),
-                        icon_url: group.icon_url
-                    }
-                };
+                const userId = (user as any).id;
+                const created = await GroupsService.createGroup(userId, name, description, iconUrl);
+                const group = await GroupsService.getGroup(created._id.toString(), userId);
+                return { success: true, group };
             } catch (err: any) {
                 set.status = 400;
                 return { message: err.message };
