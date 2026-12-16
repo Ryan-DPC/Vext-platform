@@ -100,6 +100,14 @@ pub(crate) fn get_steam_libraries(steam_root: &Path) -> Vec<PathBuf> {
     libraries
 }
 
+/// StateFlags bit 4 (`FullyInstalled`): set once the game is playable, kept while an update is pending.
+/// A manifest without it is a download that never finished, so the game must not show as installed.
+const STATE_FULLY_INSTALLED: u64 = 4;
+
+fn is_fully_installed(state_flags: u64) -> bool {
+    state_flags & STATE_FULLY_INSTALLED != 0
+}
+
 /// Analyse un fichier appmanifest_<appid>.acf (jeux déjà installés)
 fn parse_acf_file(acf_path: &Path, library_root: &Path) -> Option<SteamGame> {
     let content = fs::read_to_string(acf_path).ok()?;
@@ -171,7 +179,7 @@ fn parse_acf_file(acf_path: &Path, library_root: &Path) -> Option<SteamGame> {
         image_url,
         hero_url,
         launch_url,
-        installed: true,
+        installed: is_fully_installed(state_flags),
         genre: "Steam".to_string(),
         update_available: (state_flags & (2 | 256 | 512 | 1024)) != 0,
     })
@@ -908,18 +916,90 @@ pub(crate) fn steam_client_url(app_id: &str, action: SteamClientAction) -> Resul
 /// Tauri command: opens a store game in the Steam client instead of the web browser.
 /// Fails when Steam is not installed, so the caller can fall back to the web page.
 #[tauri::command]
-pub fn open_steam_client(app_id: String, action: String) -> Result<String, String> {
+pub async fn open_steam_client(app_id: String, action: String) -> Result<String, String> {
     let action = SteamClientAction::parse(&action).ok_or("Action Steam invalide")?;
     let url = steam_client_url(&app_id, action)?;
-    if find_steam_root().is_none() {
-        return Err("Steam est introuvable sur cet ordinateur".to_string());
+    let root = find_steam_root().ok_or("Steam est introuvable sur cet ordinateur")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        // A free licence only needs Steam's small install dialog: start Steam hidden first, otherwise
+        // the protocol call would open its main window. Store pages are meant to be seen, so they keep it.
+        if action == SteamClientAction::Install {
+            ensure_steam_running_silently(&root)?;
+        }
+        launch_steam_protocol(&url)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Delay granted to a hidden Steam to start and sign in before it can handle a `steam://` call.
+#[cfg(target_os = "windows")]
+const STEAM_SIGN_IN_TIMEOUT_SECS: u64 = 60;
+
+/// Account id of the signed-in Steam user (0 when Steam is closed or still signing in).
+#[cfg(target_os = "windows")]
+fn steam_active_user() -> u32 {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    Command::new("reg")
+        .args(["query", r"HKCU\Software\Valve\Steam\ActiveProcess", "/v", "ActiveUser"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()
+        .and_then(|out| {
+            String::from_utf8_lossy(&out.stdout)
+                .split_whitespace()
+                .find(|w| w.starts_with("0x"))
+                .and_then(|hex| u32::from_str_radix(hex.trim_start_matches("0x"), 16).ok())
+        })
+        .unwrap_or(0)
+}
+
+/// Starts Steam in the background (`-silent`: tray only, no main window) and waits until a user is signed in.
+#[cfg(target_os = "windows")]
+fn ensure_steam_running_silently(root: &Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+    if steam_active_user() != 0 {
+        return Ok(());
     }
-    launch_steam_protocol(&url)
+    Command::new(root.join("steam.exe"))
+        .arg("-silent")
+        .current_dir(root)
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|e| format!("Impossible de démarrer Steam : {}", e))?;
+    for _ in 0..STEAM_SIGN_IN_TIMEOUT_SECS {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        if steam_active_user() != 0 {
+            // Steam reports the user before its protocol handler is ready
+            std::thread::sleep(std::time::Duration::from_secs(3));
+            return Ok(());
+        }
+    }
+    Err("Steam n'a pas terminé sa connexion : ouvre Steam et connecte-toi, puis réessaie".to_string())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn ensure_steam_running_silently(_root: &Path) -> Result<(), String> {
+    Ok(())
 }
 
 #[cfg(test)]
 mod steam_client_tests {
     use super::*;
+
+    #[test]
+    fn only_fully_installed_manifests_count_as_installed() {
+        assert!(is_fully_installed(4));
+        assert!(is_fully_installed(6));
+        assert!(is_fully_installed(1030));
+        assert!(!is_fully_installed(1026));
+        assert!(!is_fully_installed(0));
+    }
 
     #[test]
     fn free_games_use_the_install_protocol() {

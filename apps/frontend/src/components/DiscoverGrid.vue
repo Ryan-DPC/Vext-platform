@@ -47,21 +47,9 @@ const loading = ref(false)
 const error = ref('')
 const gridRef = ref<HTMLElement | null>(null)
 
-const CLAIMED_KEY = 'vextClaimedSteamGames'
-const loadClaimed = (): string[] => {
-  try {
-    const raw = localStorage.getItem(CLAIMED_KEY)
-    const parsed = raw ? JSON.parse(raw) : []
-    return Array.isArray(parsed) ? parsed.map(String) : []
-  } catch {
-    return []
-  }
-}
-const claimedSteamIds = ref<string[]>(loadClaimed())
-
 const isSearching = computed(() => props.query.trim().length >= 2)
 const ownedIds = computed(() => {
-  const ids = new Set<string>(claimedSteamIds.value)
+  const ids = new Set<string>()
   for (const g of (gameStore.steamGames || []) as any[]) {
     const id = g.app_id ?? g.appId ?? g.id
     if (id != null) ids.add(String(id))
@@ -221,29 +209,32 @@ onMounted(() => {
   }
 })
 
-function claimFreeSteamGame(c: Card) {
+/**
+ * Free games go straight into the Vext library, without opening Steam: the Steam licence is
+ * requested when the game is installed from Vext. Paid games open the store page in the Steam client.
+ */
+function getSteamGame(c: Card) {
   if (!c.appid) return
-  const appIdStr = String(c.appid)
-  if (!claimedSteamIds.value.includes(appIdStr)) {
-    claimedSteamIds.value.push(appIdStr)
-    try { localStorage.setItem(CLAIMED_KEY, JSON.stringify(claimedSteamIds.value)) } catch {}
+  const appId = String(c.appid)
+  if (!c.isFree) {
+    void purchase.buy({ appid: c.appid, name: c.title, store_url: c.storeUrl || `https://store.steampowered.com/app/${appId}/` })
+    return
   }
-  if (!ownedIds.value.has(appIdStr)) {
+  if (!ownedIds.value.has(appId)) {
     gameStore.claimFreeSteamGame({
-      id: appIdStr,
-      app_id: appIdStr,
+      id: `steam_${appId}`,
+      app_id: appId,
       name: c.title,
       platform: 'steam',
       folder_name: '',
       install_path: '',
       image_url: c.image,
       hero_url: c.image,
-      launch_url: `steam://rungameid/${appIdStr}`,
-      installed: false,
-      genre: ''
+      launch_url: `steam://rungameid/${appId}`,
+      genre: 'Steam'
     })
   }
-  toastStore.success(`« ${c.title} » ajouté à ta bibliothèque !`)
+  toastStore.success(`« ${c.title} » ajouté à ta bibliothèque Vext !`)
 }
 
 function installSteamFromGrid(c: Card) {
@@ -277,7 +268,7 @@ function openCardMenu(event: MouseEvent, c: Card) {
     const owned = ownedIds.value.has(String(c.appid))
     items.push(owned
       ? { label: 'Déjà dans ta bibliothèque Steam', icon: 'fas fa-check', disabled: true }
-      : { label: c.isFree ? 'Obtenir sur Steam' : 'Acheter sur Steam', icon: 'fas fa-shopping-cart', disabled: purchase.isPending(c.appid), action: () => purchase.buy({ appid: c.appid!, name: c.title, store_url: c.storeUrl! }) })
+      : { label: c.isFree ? 'Ajouter à ma bibliothèque' : 'Acheter sur Steam', icon: c.isFree ? 'fas fa-plus' : 'fas fa-shopping-cart', disabled: purchase.isPending(c.appid), action: () => getSteamGame(c) })
     items.push({ label: 'Page du magasin Steam', icon: 'fab fa-steam', action: () => { void tauriAPI.openExternalUrl(c.storeUrl || `https://store.steampowered.com/app/${c.appid}/`) } })
   }
   items.push({ separator: true }, { label: 'Copier le nom', icon: 'fas fa-copy', action: () => navigator.clipboard.writeText(c.title) })
@@ -341,10 +332,10 @@ async function onImgError(e: Event, c: Card) {
                 <i class="fas fa-download"></i> Installer
               </button>
               <button v-else-if="purchase.isPending(c.appid!)" class="dg-btn pending" disabled><i class="fas fa-spinner fa-spin"></i> En attente</button>
-              <button v-else-if="c.isFree" class="dg-btn" @click.stop="claimFreeSteamGame(c)">
+              <button v-else-if="c.isFree" class="dg-btn" @click.stop="getSteamGame(c)">
                 <i class="fas fa-plus"></i> Obtenir
               </button>
-              <button v-else class="dg-btn" @click.stop="purchase.buy({ appid: c.appid!, name: c.title, store_url: c.storeUrl! })">
+              <button v-else class="dg-btn" @click.stop="getSteamGame(c)">
                 <i class="fas fa-shopping-cart"></i> Acheter
               </button>
             </template>

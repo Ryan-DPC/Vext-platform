@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useDownloadStore } from './downloadStore'
 import tauriAPI from '../tauri-adapter'
@@ -10,13 +10,15 @@ vi.mock('../tauri-adapter', () => ({
     installGame: vi.fn().mockResolvedValue(undefined),
     installSteamGame: vi.fn().mockResolvedValue('ok'),
     steamInstallProgress: vi.fn().mockResolvedValue({ state: 'installed', progress: 100, downloaded: 0, total: 0 }),
+    openSteamClient: vi.fn().mockResolvedValue('ok'),
     onInstallProgress: vi.fn(),
     onInstallComplete: vi.fn()
   }
 }))
 
+const steamGames: any[] = []
 vi.mock('./gameStore', () => ({
-  useGameStore: () => ({ myGames: [], fetchMyGames: vi.fn().mockResolvedValue(undefined), scanSteamGames: vi.fn() })
+  useGameStore: () => ({ myGames: [], steamGames, fetchMyGames: vi.fn().mockResolvedValue(undefined), scanSteamGames: vi.fn() })
 }))
 
 vi.mock('../utils/vextGameUpdates', () => ({
@@ -145,5 +147,46 @@ describe('downloadStore', () => {
     expect(store.activeProgress).toBe(43)
     store.active.progress = 140
     expect(store.activeProgress).toBe(100)
+  })
+
+  describe('free Steam game obtained in Vext', () => {
+    const idle = { state: 'downloading', progress: 0, downloaded: 0, total: 0 }
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+      steamGames.splice(0, steamGames.length, { app_id: '236390', name: 'War Thunder', vext_claimed: true })
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+      steamGames.splice(0)
+    })
+
+    it('installs silently, then asks Steam for the free licence only when Steam does not download', async () => {
+      vi.mocked(tauriAPI.steamInstallProgress).mockResolvedValue(idle)
+      const store = useDownloadStore()
+      store.enqueue({ id: '236390', name: 'War Thunder', platform: 'steam', appId: '236390' })
+
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(tauriAPI.installSteamGame).toHaveBeenCalledWith('236390', 'War Thunder', undefined)
+      expect(tauriAPI.openSteamClient).not.toHaveBeenCalled()
+
+      await vi.advanceTimersByTimeAsync(40_000)
+      expect(tauriAPI.openSteamClient).toHaveBeenCalledWith('236390', 'install')
+      expect(tauriAPI.openSteamClient).toHaveBeenCalledTimes(1)
+
+      vi.mocked(tauriAPI.steamInstallProgress).mockResolvedValue({ state: 'installed', progress: 100, downloaded: 0, total: 0 })
+      await vi.advanceTimersByTimeAsync(4_000)
+      expect(store.active).toBeNull()
+    })
+
+    it('never opens Steam when the silent install starts downloading', async () => {
+      vi.mocked(tauriAPI.steamInstallProgress).mockResolvedValue({ state: 'downloading', progress: 10, downloaded: 1, total: 10 })
+      const store = useDownloadStore()
+      store.enqueue({ id: '236390', name: 'War Thunder', platform: 'steam', appId: '236390' })
+      await vi.advanceTimersByTimeAsync(200_000)
+      expect(tauriAPI.openSteamClient).not.toHaveBeenCalled()
+      store.cancelActive()
+    })
   })
 })
