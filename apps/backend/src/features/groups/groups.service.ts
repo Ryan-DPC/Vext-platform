@@ -2,6 +2,46 @@ import GroupModel, { IGroup } from './group.model';
 import GroupMessageModel, { IGroupMessage } from './groupMessage.model';
 import { Users } from '@vext/database';
 import mongoose from 'mongoose';
+import { computePresence, type PresenceStatus } from '../presence/presence.service';
+
+const MEMBER_FIELDS = { username: 1, profile_pic: 1, socket_id: 1, is_bot: 1, presence: 1 };
+
+export interface GroupMemberDto {
+    id: string;
+    username: string;
+    profile_pic?: string;
+    status: PresenceStatus;
+    current_game: string | null;
+    is_online: boolean;
+}
+
+function toMemberDto(member: any): GroupMemberDto | null {
+    if (!member?._id) return null;
+    const presence = computePresence(member);
+    return {
+        id: member._id.toString(),
+        username: member.username || 'Unknown',
+        profile_pic: member.profile_pic,
+        status: presence.status,
+        current_game: presence.current_game || null,
+        is_online: presence.status !== 'offline'
+    };
+}
+
+function toGroupDto(group: any) {
+    return {
+        id: group._id.toString(),
+        name: group.name,
+        description: group.description,
+        owner_id: group.owner_id.toString(),
+        members: (group.members as any[])
+            .map(toMemberDto)
+            .filter((m): m is GroupMemberDto => m !== null),
+        icon_url: group.icon_url,
+        created_at: group.created_at,
+        updated_at: group.updated_at
+    };
+}
 
 export class GroupsService {
     /**
@@ -26,47 +66,31 @@ export class GroupsService {
         const groups = await GroupModel.find({
             members: userId
         })
+            .populate('members', MEMBER_FIELDS)
             .sort({ updated_at: -1 })
             .lean();
 
-        return groups.map(group => ({
-            id: group._id.toString(),
-            name: group.name,
-            description: group.description,
-            owner_id: group.owner_id.toString(),
-            members: group.members.map((m: any) => m.toString()),
-            icon_url: group.icon_url,
-            created_at: group.created_at,
-            updated_at: group.updated_at
-        }));
+        return groups.map(toGroupDto);
     }
 
     /**
      * Get group details
      */
     static async getGroup(groupId: string, userId: string): Promise<any> {
-        const group = await GroupModel.findById(groupId).lean();
+        const group = await GroupModel.findById(groupId)
+            .populate('members', MEMBER_FIELDS)
+            .lean();
 
         if (!group) {
             throw new Error('Group not found');
         }
 
-        // Verify user is a member
-        const isMember = group.members.some((m: any) => m.toString() === userId);
-        if (!isMember) {
+        const dto = toGroupDto(group);
+        if (!dto.members.some(m => m.id === userId)) {
             throw new Error('You are not a member of this group');
         }
 
-        return {
-            id: group._id.toString(),
-            name: group.name,
-            description: group.description,
-            owner_id: group.owner_id.toString(),
-            members: group.members.map((m: any) => m.toString()),
-            icon_url: group.icon_url,
-            created_at: group.created_at,
-            updated_at: group.updated_at
-        };
+        return dto;
     }
 
     /**
