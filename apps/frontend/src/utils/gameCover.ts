@@ -10,6 +10,7 @@ export interface CoverResult {
   poster: string | null
   header: string | null
   source: string
+  name?: string | null
 }
 
 const RESOLVE_BATCH_SIZE = 25

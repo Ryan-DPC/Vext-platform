@@ -232,7 +232,7 @@ describe('flicker-free page loading', () => {
     })
 
     it('ignores a corrupted cover cache', () => {
-      localStorage.setItem('vext:cover-cache:v2', '{not json')
+      localStorage.setItem('vext:cover-cache:v3', '{not json')
       expect(loadCoverCache()).toEqual({})
     })
 
@@ -244,10 +244,29 @@ describe('flicker-free page loading', () => {
       expect(Object.keys(loadCoverCache())).toEqual(['steam:1'])
     })
 
-    it('drops the v1 cache that could hold stale misses', () => {
+    it('drops older caches that could hold stale covers', () => {
       localStorage.setItem('vext:cover-cache:v1', JSON.stringify({ savedAt: Date.now(), covers: {} }))
+      localStorage.setItem('vext:cover-cache:v2', JSON.stringify({ savedAt: Date.now(), covers: {} }))
       saveCoverCache({ 'steam:1': { poster: 'p', header: null, source: 'steam' } })
       expect(localStorage.getItem('vext:cover-cache:v1')).toBeNull()
+      expect(localStorage.getItem('vext:cover-cache:v2')).toBeNull()
+    })
+
+    it('shows the store name of Steam games the desktop scan could not name', () => {
+      const store = useGameStore()
+      store.steamGames = [
+        { app_id: '504230', name: 'Steam Game (504230)' },
+        { app_id: '566790', name: 'Steam Game (566790)' },
+        { app_id: '346110', name: 'ARK: Survival Evolved' }
+      ]
+      store.covers = {
+        'steam:504230': { poster: 'p', header: 'h', source: 'steam', name: 'Celeste' },
+        'steam:566790': { poster: null, header: 'h', source: 'none', name: 'Castle of no Escape 2 OST' },
+        'steam:346110': { poster: 'p', header: 'h', source: 'steam', name: 'Something else' }
+      }
+      const names = store.allUnifiedGames.filter((g: any) => g.platform === 'steam').map((g: any) => g.game_name)
+      // Once named, the uninstalled soundtrack is hidden like any other auxiliary app
+      expect(names).toEqual(['Celeste', 'ARK: Survival Evolved'])
     })
   })
 })

@@ -24,6 +24,7 @@ const steamAppSchema = new Schema({
     capsule_image: String,
     poster_image: String,     // vrai poster portrait 600x900 (library_capsule_2x), y compris pour les jeux récents
     assets_fetched_at: Date,
+    assets_version: Number,   // ASSETS_VERSION used when the assets were picked
     type: String,             // game | demo | dlc | ...
     developers: [String],
     publishers: [String],
