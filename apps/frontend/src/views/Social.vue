@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { avatarSrc, onAvatarError } from '@/utils/avatar'
-import { splitUsername } from '@/utils/username'
+import { displayName, splitUsername } from '@/utils/username'
+import { canInviteToGame, sendGameInvite } from '@/services/gameInvite'
+import { currentGame } from '@/services/presenceTracker'
 import { ref, onMounted, onUnmounted, computed, nextTick, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useFriendsStore } from '../stores/friendsStore'
@@ -147,9 +149,16 @@ const handleOpenChat = (friend: any) => {
 }
 
 const handleInvite = (friend: any) => {
-  chatStore.openChat(friend)
+  if (!sendGameInvite(friend)) {
+    toastStore.info(t('social.invite.notInGame'))
+    return
+  }
   toastStore.success(t('social.toasts.inviteSent', { name: splitUsername(friend.username).name }))
 }
+
+const inviteTitle = computed(() =>
+  currentGame.value ? t('social.invite.toGame', { game: currentGame.value.name }) : t('social.invite.notInGame')
+)
 
 const openProfile = (user: any) => {
   selectedFriendProfile.value = user
@@ -588,7 +597,7 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
               </div>
               <div class="item-actions">
                 <button class="btn-icon" :title="t('social.actions.message')" @click="handleOpenChat(friend)"><i class="fas fa-comment-alt"></i></button>
-                <button class="btn-icon" :title="t('social.actions.invite')" @click="handleInvite(friend)"><i class="fas fa-gamepad"></i></button>
+                <button class="btn-icon" :title="inviteTitle" :disabled="!canInviteToGame" @click="handleInvite(friend)"><i class="fas fa-gamepad"></i></button>
                 <button class="btn-icon btn-danger-icon" :title="t('social.actions.removeFriend')" @click="handleRemoveFriend(friend)"><i class="fas fa-user-minus"></i></button>
               </div>
             </div>
@@ -832,7 +841,7 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
               <div class="invite-row">
                 <select v-model="inviteFriendId" class="invite-select" :disabled="invitableFriends.length === 0">
                   <option value="" disabled>{{ invitableFriends.length ? t('social.groups.invitePlaceholder') : t('social.groups.noInvitableFriends') }}</option>
-                  <option v-for="friend in invitableFriends" :key="friend.id" :value="friend.id">{{ friend.username }}</option>
+                  <option v-for="friend in invitableFriends" :key="friend.id" :value="friend.id">{{ displayName(friend.username) }}</option>
                 </select>
                 <button class="btn-icon" :title="t('social.groups.inviteAction')" :disabled="!inviteFriendId || isGroupActionPending" @click="handleInviteToGroup">
                   <i class="fas fa-user-plus"></i>

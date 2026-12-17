@@ -1,3 +1,4 @@
+import { readonly, shallowRef } from 'vue'
 import axios from '../utils/axiosConfig'
 import tauriAPI from '../tauri-adapter'
 
@@ -26,6 +27,10 @@ let timer: ReturnType<typeof setInterval> | null = null
 let listenersReady = false
 let active = false
 const steamNames = new Map<string, string>()
+const currentGameState = shallowRef<CurrentGame | null>(null)
+
+/** Reactive view of the game the current user is playing (null when not in game). */
+export const currentGame = readonly(currentGameState)
 
 /** Clé de comparaison : un changement de jeu ou de détails déclenche un envoi immédiat. */
 export const presenceKey = (g: CurrentGame | null) => (g ? `${g.key}|${g.details || ''}` : 'online')
@@ -69,6 +74,7 @@ async function tick(force = false) {
   if (!active) return
   const changed = presenceKey(game) !== presenceKey(current)
   current = game
+  currentGameState.value = game
   // Envoi si changement, ou heartbeat périodique pendant une partie (compte le temps de jeu)
   if (changed || force || (game && Date.now() - lastSentAt >= HEARTBEAT_MS - 2000)) {
     await send(game)
@@ -115,6 +121,7 @@ export const presenceTracker = {
     if (timer) clearInterval(timer)
     timer = null
     current = null
+    currentGameState.value = null
     vextGame = null
   },
   get current() {

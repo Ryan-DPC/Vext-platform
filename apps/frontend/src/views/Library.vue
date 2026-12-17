@@ -17,6 +17,9 @@ import { getLibraries, getDefaultLibrary, addLibrary } from '../utils/vextLibrar
 import UserAutocomplete from '../components/UserAutocomplete.vue'
 import FriendProfileModal from '../components/FriendProfileModal.vue'
 import UsernameLabel from '../components/UsernameLabel.vue'
+import { displayName } from '../utils/username'
+import { buildGameInviteMessage, canInviteToGame, sendGameInvite } from '../services/gameInvite'
+import { currentGame } from '../services/presenceTracker'
 import { coverPlaceholder } from '../utils/gameCover'
 import FadeImage from '../components/ui/FadeImage.vue'
 import { useDelayedFlag } from '../composables/useDelayedFlag'
@@ -191,6 +194,18 @@ onMounted(async () => {
   })
 })
 
+// Computed Properties
+const filteredGames = computed(() => {
+  let games = gameStore.allUnifiedGames || []
+
+  if (searchQuery.value) {
+    const query = searchQuery.value.toLowerCase()
+    games = games.filter((g: any) => (g.game_name || g.name || '').toLowerCase().includes(query))
+  }
+
+  return games
+})
+
 watch(
   () => [downloadStore.active?.id, searchQuery.value, showAllGames.value, filteredGames.value.length],
   async () => {
@@ -217,18 +232,6 @@ onUnmounted(() => {
   activeCardObserver?.disconnect()
   activeCardObserver = null
   downloadStore.setActiveCardVisible(false)
-})
-
-// Computed Properties
-const filteredGames = computed(() => {
-  let games = gameStore.allUnifiedGames || []
-
-  if (searchQuery.value) {
-    const query = searchQuery.value.toLowerCase()
-    games = games.filter((g: any) => (g.game_name || g.name || '').toLowerCase().includes(query))
-  }
-
-  return games
 })
 
 // Sections affichées dans la grille : Installés / Non installés, ou une seule liste « Tous les jeux »
@@ -781,17 +784,40 @@ const handleAddFriendFromGroup = async (username: string) => {
   }
 }
 
+const currentUserId = computed(() => String(userStore.user?.id || userStore.user?._id || ''))
+
+const isCurrentUser = (member: any) =>
+  String(member.id) === currentUserId.value || member.username === userStore.user?.username
+
+const isFriend = (userId: string) => friendsStore.friends.some((f: any) => String(f.id) === String(userId))
+
+const memberStatus = (member: any): 'online' | 'in-game' | 'offline' =>
+  member.status || (member.is_online ? 'online' : 'offline')
+
+const inviteTitle = computed(() =>
+  currentGame.value ? `Inviter sur ${currentGame.value.name}` : 'Lance un jeu pour inviter tes amis'
+)
+
+const inviteFriendToGame = (friend: any) => {
+  const gameName = sendGameInvite(friend)
+  if (!gameName) return
+  alertStore.showAlert({
+    title: 'Invitation envoyée',
+    message: `${displayName(friend.username)} est invité sur ${gameName}.`,
+    type: 'success'
+  })
+}
+
 const inviteAllGroupMembers = async (group: any) => {
-  if (!group?.id) return
-  const targets = (group.members || []).filter(
-    (m: any) => String(m.id) !== String(userStore.user?.id || userStore.user?._id || '') && m.username !== userStore.user?.username
-  )
+  const game = currentGame.value
+  if (!group?.id || !game) return
+  const targets = (group.members || []).filter((m: any) => !isCurrentUser(m))
   try {
     await groupStore.selectGroup(group.id)
-    groupStore.sendMessage(`🎮 ${userStore.user?.username || 'Un joueur'} vous invite à jouer ensemble !`)
+    groupStore.sendMessage(buildGameInviteMessage(game.name))
     alertStore.showAlert({
       title: 'Invitation envoyée',
-      message: `Invitation envoyée au groupe ${group.name} (${targets.length} membre(s) notifié(s)).`,
+      message: `Invitation sur ${game.name} envoyée au groupe ${group.name} (${targets.length} membre(s) notifié(s)).`,
       type: 'success'
     })
   } catch (error: any) {
@@ -1038,7 +1064,7 @@ const openGameMenu = (event: MouseEvent, game: any) => {
         <!-- Groups Panel -->
         <div v-if="showGroupsPanel" class="sidebar-collapsible groups-panel">
             <div class="groups-panel-header">
-                <span>Recent Groups</span>
+                <span>Groupes</span>
                 <button @click="showGroupsPanel = false" class="icon-btn-mini"><i class="fas fa-times"></i></button>
             </div>
             <div v-if="groupStore.myGroups.length === 0" class="empty-groups">
@@ -1046,40 +1072,55 @@ const openGameMenu = (event: MouseEvent, game: any) => {
                 <span>No groups yet</span>
             </div>
             <div v-else class="groups-compact-list">
-                <div v-for="group in groupStore.myGroups.slice(0, 5)" :key="group.id" class="group-compact-item">
-                    <div class="group-compact-header" @click="toggleGroupExpand(group.id)">
+                <div
+                  v-for="group in groupStore.myGroups.slice(0, 5)"
+                  :key="group.id"
+                  class="group-compact-item"
+                  :class="{ expanded: expandedGroupId === group.id }"
+                >
+                    <button type="button" class="group-compact-header" @click="toggleGroupExpand(group.id)">
+                        <div class="group-compact-icon">
+                            <img v-if="group.icon_url" :src="group.icon_url" alt="">
+                            <i v-else class="fas fa-users"></i>
+                        </div>
                         <div class="group-compact-info">
                             <span class="group-compact-name">{{ group.name }}</span>
-                            <span class="group-compact-count">{{ group.members.length }} members</span>
+                            <span class="group-compact-count">{{ group.members.length }} membre{{ group.members.length > 1 ? 's' : '' }}</span>
                         </div>
-                        <i :class="['fas', expandedGroupId === group.id ? 'fa-chevron-up' : 'fa-chevron-down']"></i>
-                    </div>
+                        <i class="fas fa-chevron-down group-compact-chevron"></i>
+                    </button>
                     <transition name="expand">
                         <div v-if="expandedGroupId === group.id" class="group-members-list">
-                            <div class="group-members-actions">
-                                <button @click="inviteAllGroupMembers(group)" class="btn-invite-all" title="Invite whole group to game">
-                                    <i class="fas fa-gamepad"></i> Invite All
-                                </button>
-                            </div>
                             <div v-for="member in group.members.slice(0, 8)" :key="member.id" class="group-member-mini">
-                                <div class="member-mini-avatar">
-                                    <div class="status-dot" :class="member.is_online ? 'online' : 'offline'"></div>
+                                <div class="friend-avatar member-mini-avatar">
+                                    <img :src="avatarSrc(member.profile_pic)" :alt="member.username" @error="onAvatarError">
+                                    <div class="status-dot" :class="memberStatus(member)"></div>
                                 </div>
                                 <span class="member-mini-name">
                                     <UsernameLabel :username="member.username || ('User ' + member.id.slice(0, 6))" />
                                 </span>
                                 <button
-                                    v-if="String(member.id) !== String(userStore.user?.id || userStore.user?._id || '') && member.username !== userStore.user?.username && !friendsStore.friends.some((f: any) => String(f.id) === String(member.id))"
+                                    v-if="!isCurrentUser(member) && !isFriend(member.id)"
+                                    type="button"
+                                    class="btn-icon-mini"
+                                    title="Ajouter en ami"
                                     @click="handleAddFriendFromGroup(member.username || ('user' + member.id.slice(0, 6)))"
-                                    class="btn-add-mini"
-                                    title="Add Friend"
                                 >
                                     <i class="fas fa-user-plus"></i>
                                 </button>
                             </div>
                             <div v-if="group.members.length > 8" class="more-members">
-                                +{{ group.members.length - 8 }} more
+                                +{{ group.members.length - 8 }} autres
                             </div>
+                            <button
+                              type="button"
+                              class="btn-invite-all"
+                              :disabled="!canInviteToGame"
+                              :title="inviteTitle"
+                              @click="inviteAllGroupMembers(group)"
+                            >
+                                <i class="fas fa-gamepad"></i> Inviter le groupe
+                            </button>
                         </div>
                     </transition>
                 </div>
@@ -1103,10 +1144,23 @@ const openGameMenu = (event: MouseEvent, game: any) => {
                         <div class="status-dot" :class="friend.status"></div>
                     </div>
                     <div class="friend-info">
-                        <div class="friend-name">{{ friend.username }}</div>
-                        <div class="friend-status">{{ friend.status }}</div>
+                        <div class="friend-name"><UsernameLabel :username="friend.username" /></div>
+                        <div class="friend-status">{{ friend.currentGame ? `En jeu : ${friend.currentGame}` : friend.status }}</div>
                     </div>
-                    <button class="btn-msg" @click.stop="chatStore.openChat(friend)"><i class="fas fa-comment"></i></button>
+                    <div class="friend-actions">
+                        <button type="button" class="btn-icon-mini" title="Message" @click.stop="chatStore.openChat(friend)">
+                            <i class="fas fa-comment"></i>
+                        </button>
+                        <button
+                          type="button"
+                          class="btn-icon-mini"
+                          :title="inviteTitle"
+                          :disabled="!canInviteToGame"
+                          @click.stop="inviteFriendToGame(friend)"
+                        >
+                            <i class="fas fa-gamepad"></i>
+                        </button>
+                    </div>
                 </div>
                 
                 <div v-if="friendsStore.loaded && friendsStore.friends.length === 0" class="empty-friends">
@@ -1510,13 +1564,14 @@ const openGameMenu = (event: MouseEvent, game: any) => {
     font-size: 0.9rem;
 }
 :deep(.autocomplete-input):focus {
-    border-color: #7afcff;
+    border-color: #ff7eb3;
 }
 
 .sidebar-btn-small {
-    background: #7afcff; color: #120c18; border: none; border-radius: 4px;
-    padding: 0 12px; font-weight: bold; cursor: pointer;
+    background: var(--glass-border); color: var(--text-primary); border: none; border-radius: 8px;
+    padding: 0 12px; font-weight: 600; cursor: pointer; transition: background 0.2s, color 0.2s;
 }
+.sidebar-btn-small:hover:not(:disabled) { background: #ff7eb3; color: white; }
 
 .filter-row { display: flex; gap: 5px; }
 .filter-pill {
@@ -1524,7 +1579,7 @@ const openGameMenu = (event: MouseEvent, game: any) => {
     color: var(--text-muted); padding: 4px; border-radius: 4px; cursor: pointer; font-size: 0.8rem;
 }
 .filter-pill:hover { color: var(--text-primary); background: var(--glass-border); }
-.filter-pill.active { border-color: #7afcff; color: #7afcff; background: rgba(122, 252, 255, 0.1); }
+.filter-pill.active { border-color: #ff7eb3; color: #ff7eb3; background: rgba(255, 126, 179, 0.1); }
 
 .search-friends {
     margin: 0 20px 20px; position: relative;
@@ -1555,11 +1610,12 @@ const openGameMenu = (event: MouseEvent, game: any) => {
 .status-dot.in-game { background: #ff7eb3; }
 
 .friend-info { flex: 1; overflow: hidden; }
-.friend-name { font-weight: 600; font-size: 0.9rem; }
+.friend-name { font-weight: 600; font-size: 0.9rem; min-width: 0; }
 .friend-status { font-size: 0.75rem; color: #777; }
 
-.btn-msg { background: none; border: none; color: #b0b9c3; cursor: pointer; opacity: 0; transition: opacity 0.2s; }
-.friend-item:hover .btn-msg { opacity: 1; }
+.friend-actions { display: flex; gap: 6px; opacity: 0; transition: opacity 0.2s; }
+.friend-item:hover .friend-actions,
+.friend-item:focus-within .friend-actions { opacity: 1; }
 
 /* Modals */
 .modal-overlay {
@@ -1602,235 +1658,193 @@ const openGameMenu = (event: MouseEvent, game: any) => {
   background: #ff7eb3; color: white; padding: 12px; border: none; border-radius: 8px; width: 100%; font-weight: 700; cursor: pointer;
 }
 
-/* Groups Panel - Enhanced */
+/* Groups Panel */
 .groups-panel {
-  max-height: 400px; 
+  max-height: 400px;
   overflow-y: auto;
-  padding-bottom: 5px;
 }
 .groups-panel::-webkit-scrollbar { width: 4px; }
-.groups-panel::-webkit-scrollbar-thumb { 
-  background: rgba(255, 126, 179, 0.3); 
-  border-radius: 2px; 
+.groups-panel::-webkit-scrollbar-thumb {
+  background: var(--glass-border);
+  border-radius: 2px;
 }
-.groups-panel::-webkit-scrollbar-thumb:hover { background: rgba(255, 126, 179, 0.5); }
 
 .groups-panel-header {
-  display: flex; 
-  justify-content: space-between; 
+  display: flex;
+  justify-content: space-between;
   align-items: center;
-  padding-bottom: 12px; 
-  border-bottom: 1px solid rgba(255, 126, 179, 0.1);
-  margin-bottom: 12px;
+  margin-bottom: 10px;
 }
-.groups-panel-header span { 
-  font-size: 0.85rem; 
-  font-weight: 700; 
-  color: #ff7eb3;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
+.groups-panel-header span {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-secondary);
 }
+
+.btn-icon-mini,
 .icon-btn-mini {
-  background: rgba(255, 126, 179, 0.1); 
-  border: none; 
-  color: #ff7eb3;
-  cursor: pointer; 
-  padding: 6px 8px; 
-  border-radius: 6px;
-  transition: all 0.2s;
-}
-.icon-btn-mini:hover { 
-  background: #ff7eb3; 
-  color: white; 
-  transform: scale(1.05);
-}
-
-.empty-groups {
-  text-align: center; 
-  padding: 30px 20px; 
-  color: #888;
-  display: flex; 
-  flex-direction: column; 
-  align-items: center; 
-  gap: 12px;
-}
-.empty-groups i { 
-  font-size: 2.5rem; 
-  opacity: 0.3;
-  color: #ff7eb3;
-}
-.empty-groups span { font-size: 0.85rem; }
-
-.groups-compact-list { 
-  display: flex; 
-  flex-direction: column; 
-  gap: 10px; 
-}
-
-.group-compact-item {
-  background: linear-gradient(135deg, rgba(255, 126, 179, 0.05) 0%, rgba(122, 252, 255, 0.05) 100%);
-  border-radius: 10px;
-  border: 1px solid rgba(255, 126, 179, 0.15);
-  overflow: hidden;
-  transition: all 0.3s ease;
-  position: relative;
-}
-.group-compact-item::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 2px;
-  background: linear-gradient(90deg, #ff7eb3, #7afcff);
-  opacity: 0;
-  transition: opacity 0.3s;
-}
-.group-compact-item:hover {
-  border-color: rgba(255, 126, 179, 0.4);
-  box-shadow: 0 4px 12px rgba(255, 126, 179, 0.15);
-  transform: translateY(-2px);
-}
-.group-compact-item:hover::before {
-  opacity: 1;
-}
-
-.group-compact-header {
-  padding: 12px 14px; 
-  display: flex; 
-  justify-content: space-between; 
-  align-items: center;
-  cursor: pointer; 
-  transition: background 0.2s;
-}
-.group-compact-header:hover { 
-  background: rgba(255, 126, 179, 0.08); 
-}
-.group-compact-header i {
-  color: #ff7eb3;
-  transition: transform 0.3s;
-}
-
-.group-compact-info { 
-  flex: 1; 
-  min-width: 0;
-}
-.group-compact-name {
-  font-size: 0.9rem; 
-  font-weight: 600; 
-  display: block;
-  white-space: nowrap; 
-  overflow: hidden; 
-  text-overflow: ellipsis;
-  color: var(--text-primary);
-  margin-bottom: 3px;
-}
-.group-compact-count { 
-  font-size: 0.72rem; 
-  color: #7afcff;
-  font-weight: 500;
-}
-
-.group-members-list {
-  padding: 12px 14px 14px; 
-  border-top: 1px solid rgba(255, 126, 179, 0.1);
-  background: rgba(0, 0, 0, 0.2);
-  animation: slideDown 0.25s ease-out;
-}
-
-.group-members-actions { 
-  margin-bottom: 12px; 
-}
-.btn-invite-all {
-  width: 100%; 
-  background: linear-gradient(135deg, rgba(255, 126, 179, 0.2) 0%, rgba(255, 126, 179, 0.1) 100%);
-  border: 1px solid rgba(255, 126, 179, 0.4);
-  color: #ff7eb3; 
-  padding: 8px 12px; 
-  border-radius: 6px; 
-  cursor: pointer;
-  font-size: 0.8rem; 
-  font-weight: 700; 
-  display: flex; 
-  align-items: center;
-  justify-content: center; 
-  gap: 8px; 
-  transition: all 0.3s;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-}
-.btn-invite-all:hover { 
-  background: linear-gradient(135deg, #ff7eb3 0%, #ff5a9e 100%);
-  color: white;
-  border-color: #ff7eb3;
-  box-shadow: 0 4px 12px rgba(255, 126, 179, 0.3);
-  transform: translateY(-1px);
-}
-
-.group-member-mini {
-  display: flex; 
-  align-items: center; 
-  gap: 10px;
-  padding: 8px 10px; 
-  border-radius: 6px; 
-  margin-bottom: 5px;
-  transition: all 0.2s;
-  background: rgba(255, 255, 255, 0.02);
-}
-.group-member-mini:hover { 
-  background: rgba(122, 252, 255, 0.08);
-  transform: translateX(3px);
-}
-
-.member-mini-avatar {
-  width: 28px; 
-  height: 28px; 
-  border-radius: 50%;
-  background: linear-gradient(135deg, rgba(255, 126, 179, 0.2), rgba(122, 252, 255, 0.2));
-  border: 2px solid rgba(122, 252, 255, 0.3);
-  position: relative;
-  display: flex; 
-  align-items: center; 
-  justify-content: center;
+  width: 28px;
+  height: 28px;
   flex-shrink: 0;
-}
-.member-mini-name { 
-  flex: 1;
-  min-width: 0;
-  font-size: 0.82rem;
-  color: var(--text-primary);
-  font-weight: 500;
-}
-
-.btn-add-mini {
-  width: 26px;
-  height: 26px;
   border-radius: 8px;
-  background: var(--glass-border);
   border: none;
+  background: var(--glass-border);
   color: var(--text-primary);
+  font-size: 0.75rem;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 0.7rem;
-  transition: background 0.2s, color 0.2s;
-  flex-shrink: 0;
+  transition: background 0.2s, color 0.2s, opacity 0.2s;
 }
-.btn-add-mini:hover {
+.btn-icon-mini:hover:not(:disabled),
+.icon-btn-mini:hover {
   background: #ff7eb3;
   color: white;
 }
+.btn-icon-mini:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.empty-groups {
+  text-align: center;
+  padding: 24px 12px;
+  color: var(--text-muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.85rem;
+}
+.empty-groups i { font-size: 1.6rem; opacity: 0.4; }
+
+.groups-compact-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.group-compact-item {
+  border-radius: 10px;
+  overflow: hidden;
+  transition: background 0.2s;
+}
+.group-compact-item:hover,
+.group-compact-item.expanded {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.group-compact-header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.group-compact-icon {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  background: var(--glass-border);
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.group-compact-icon img { width: 100%; height: 100%; object-fit: cover; }
+
+.group-compact-info {
+  flex: 1;
+  min-width: 0;
+}
+.group-compact-name {
+  display: block;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.group-compact-count {
+  font-size: 0.75rem;
+  color: #777;
+}
+
+.group-compact-chevron {
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  transition: transform 0.2s;
+}
+.group-compact-item.expanded .group-compact-chevron { transform: rotate(180deg); }
+
+.group-members-list {
+  padding: 2px 10px 10px;
+}
+
+.group-member-mini {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 4px;
+  border-radius: 8px;
+}
+
+.friend-avatar.member-mini-avatar {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+}
+.member-mini-avatar .status-dot { width: 9px; height: 9px; }
+
+.member-mini-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: var(--text-primary);
+}
 
 .more-members {
-  text-align: center; 
-  padding: 10px; 
-  font-size: 0.75rem; 
-  color: #999;
-  background: rgba(255, 255, 255, 0.02);
-  border-radius: 4px;
+  padding: 4px 4px 0;
+  font-size: 0.75rem;
+  color: #777;
+}
+
+.btn-invite-all {
+  width: 100%;
   margin-top: 8px;
-  font-style: italic;
+  padding: 8px 12px;
+  border: none;
+  border-radius: 8px;
+  background: var(--glass-border);
+  color: var(--text-primary);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  transition: background 0.2s, color 0.2s, opacity 0.2s;
+}
+.btn-invite-all:hover:not(:disabled) {
+  background: #ff7eb3;
+  color: white;
+}
+.btn-invite-all:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 /* Transitions */

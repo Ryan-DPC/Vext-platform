@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UsernameLabel from '@/components/UsernameLabel.vue'
 import { ref, onMounted, computed, watch, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import axios from 'axios'
@@ -438,7 +439,7 @@ const unequipItem = async (itemId: string) => {
                 >
                   <img :src="avatarSrc(friend.profile_pic)" class="friend-pic" @error="onAvatarError" />
                   <div class="friend-info">
-                    <span class="f-name">{{ friend.username }}</span>
+                    <span class="f-name"><UsernameLabel :username="friend.username" /></span>
                     <span class="f-status" :class="'st-' + (friend.status || 'offline')">
                       {{ friendStatusText(friend) }}
                     </span>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UsernameLabel from '@/components/UsernameLabel.vue'
 import { avatarSrc, onAvatarError } from '@/utils/avatar'
 import { ref, onMounted, nextTick, onUnmounted, watch } from 'vue'
 import axios from 'axios'
@@ -247,7 +248,7 @@ watch(() => props.friend, () => {
       <div class="header-info">
         <img :src="avatarSrc(friend.profile_pic)" class="avatar-small" alt="" @error="onAvatarError">
         <div class="user-details">
-            <span class="username">{{ friend.username }}</span>
+            <span class="username"><UsernameLabel :username="friend.username" /></span>
             <span class="status" :class="friend.status">{{ friend.status }}</span>
         </div>
       </div>

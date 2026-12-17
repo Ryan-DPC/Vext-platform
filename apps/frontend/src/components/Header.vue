@@ -1,4 +1,5 @@
 <script setup>
+import UsernameLabel from '@/components/UsernameLabel.vue'
 import { ref, computed } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import { useUserStore } from '@/stores/userStore'
@@ -84,7 +85,7 @@ onUnmounted(() => {
             <!-- Group: Username + Profile Visuals -->
             <div class="profile-info-group">
                 <div class="user-text-info">
-                    <span class="user-username">{{ formattedUsername }}</span>
+                    <span class="user-username"><UsernameLabel :username="userStore.user?.username" /></span>
                     <span class="user-tokens">VTX : {{ userStore.user?.tokens || 0 }}</span>
                 </div>
 
