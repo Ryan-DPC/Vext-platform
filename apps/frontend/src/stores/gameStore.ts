@@ -7,9 +7,9 @@ import { coverPlaceholder, resolveCovers, type CoverRequest, type CoverResult } 
 type CoverMap = Record<string, CoverResult>
 type PendingCoverMap = Record<string, true>
 
-// v2: v1 could hold misses resolved before server-side fixes, which kept generated covers for a week
-const COVER_CACHE_STORAGE_KEY = 'vext:cover-cache:v2'
-const LEGACY_COVER_CACHE_KEYS = ['vext:cover-cache:v1']
+// v3: v2 could hold Steam 2x capsules (404 on older games) and Steam-generated portraits
+const COVER_CACHE_STORAGE_KEY = 'vext:cover-cache:v3'
+const LEGACY_COVER_CACHE_KEYS = ['vext:cover-cache:v1', 'vext:cover-cache:v2']
 // Steam games obtained in Vext ("Get"): they belong to the Vext library even before Steam grants the licence
 const CLAIMED_STEAM_KEY = 'vextClaimedSteamGameItems'
 // Before v0.2.45 only the app ids were saved, without the data needed to show the game
@@ -82,6 +82,15 @@ export function saveCoverCache(covers: CoverMap, now: number = Date.now()) {
     }
 }
 
+/**
+ * Name to display for a Steam game: the scanned name, or the store name resolved by the
+ * backend when the desktop scan only produced a placeholder ("Steam Game (123)").
+ */
+export function steamDisplayName(scannedName: string | undefined, cover: CoverResult | undefined): string {
+    const isPlaceholder = !scannedName || /^Steam Game \(\d+\)$/.test(scannedName.trim())
+    return isPlaceholder && cover?.name ? cover.name : (scannedName || '')
+}
+
 const steamCoverKey = (g: any) => `steam:${g.app_id}`
 const epicCoverKey = (g: any) => `epic:${g.app_name || g.name}`
 const eaCoverKey = (g: any) => `ea:${g.folder_name || g.name}`
@@ -131,21 +140,25 @@ export const useGameStore = defineStore('game', {
         },
         allUnifiedGames: (state) => {
             // steamGames keeps every owned app (ownership checks); the library hides duplicates and test builds
-            const mappedSteam = cleanSteamLibrary(state.steamGames).map(sg => ({
-                _id: sg.id,
-                game_name: sg.name,
-                ...coverFields(state.covers, state.pendingCovers, steamCoverKey(sg), sg.name, sg.image_url),
-                hero_url: sg.hero_url,
-                fallback_logo_url: sg.fallback_logo_url,
-                installed: sg.installed ?? false,
-                update_available: !!sg.update_available,
-                platform: 'steam',
-                app_id: sg.app_id,
-                folder_name: sg.folder_name,
-                genre: 'Steam Game',
-                install_path: sg.install_path,
-                is_third_party: true
-            }))
+            // Store names are applied first, so unnamed soundtracks and tools are filtered like the others
+            const namedSteam = state.steamGames.map(sg => ({ ...sg, name: steamDisplayName(sg.name, state.covers[steamCoverKey(sg)]) }))
+            const mappedSteam = cleanSteamLibrary(namedSteam).map(sg => {
+                return {
+                    _id: sg.id,
+                    game_name: sg.name,
+                    ...coverFields(state.covers, state.pendingCovers, steamCoverKey(sg), sg.name, sg.image_url),
+                    hero_url: sg.hero_url,
+                    fallback_logo_url: sg.fallback_logo_url,
+                    installed: sg.installed ?? false,
+                    update_available: !!sg.update_available,
+                    platform: 'steam',
+                    app_id: sg.app_id,
+                    folder_name: sg.folder_name,
+                    genre: 'Steam Game',
+                    install_path: sg.install_path,
+                    is_third_party: true
+                }
+            })
 
             const mappedEpic = state.epicGames.map(eg => ({
                 _id: eg.id,
