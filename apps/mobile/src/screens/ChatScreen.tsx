@@ -10,6 +10,7 @@ import {
   Modal,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -40,11 +41,20 @@ import { clampVoiceDuration, formatDuration, MAX_VOICE_DURATION_MS, MIN_VOICE_DU
 import { STICKERS, QUICK_EMOJIS, stickerSource } from '../constants/stickers';
 import { VoiceMessagePlayer } from '../components/VoiceMessagePlayer';
 import { ChatMessage, GroupMessage } from '../types/vext';
+import {
+  formatTypingLabel,
+  getInvitableFriends,
+  sortGroupMembers,
+  TypingParticipant
+} from '../utils/groupHelpers';
 
 /** Fallback refresh of the history while the WebSocket is down (real time comes from the socket). */
 const HISTORY_POLL_INTERVAL_MS = 30000;
 const CHAT_IMAGE_SIZE = 220;
 const STICKER_SIZE = 120;
+const TYPING_TTL_MS = 3500;
+const TYPING_EMIT_INTERVAL_MS = 1500;
+const TYPING_IDLE_STOP_MS = 2500;
 
 /** Mono AAC in an M4A container: small files that every client can play. */
 const VOICE_RECORDING_OPTIONS = {
@@ -109,6 +119,129 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
   const [isRecordingVoice, setIsRecordingVoice] = useState(false);
   const recorder = useAudioRecorder(VOICE_RECORDING_OPTIONS);
   const recorderState = useAudioRecorderState(recorder, 250);
+
+  const [activeGroup, setActiveGroup] = useState<Group | null>(target.type === 'group' ? target.group : null);
+  const [showGroupModal, setShowGroupModal] = useState(false);
+  const [friendsList, setFriendsList] = useState<Friend[]>([]);
+  const [loadingGroupModal, setLoadingGroupModal] = useState(false);
+  const [groupActionPending, setGroupActionPending] = useState(false);
+  const [modalFeedback, setModalFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [typingUsers, setTypingUsers] = useState<TypingParticipant[]>([]);
+
+  const typingTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const emitTypingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastTypingEmitRef = useRef(0);
+  const deletedHandledRef = useRef(false);
+  const onBackRef = useRef(onBack);
+  onBackRef.current = onBack;
+  const tRef = useRef(t);
+  tRef.current = t;
+
+  useEffect(() => {
+    setActiveGroup(target.type === 'group' ? target.group : null);
+    setShowGroupModal(false);
+    setModalFeedback(null);
+    deletedHandledRef.current = false;
+  }, [target]);
+
+  const clearRemoteTypingUser = useCallback((userId: string) => {
+    const existing = typingTimersRef.current.get(userId);
+    if (existing) {
+      clearTimeout(existing);
+      typingTimersRef.current.delete(userId);
+    }
+    setTypingUsers((prev) => prev.filter((u) => u.userId !== userId));
+  }, []);
+
+  const addOrRefreshTypingUser = useCallback(
+    (userId: string, username: string) => {
+      if (!userId || (user?.id && userId === String(user.id))) return;
+      setTypingUsers((prev) => {
+        const idx = prev.findIndex((u) => u.userId === userId);
+        if (idx === -1) return [...prev, { userId, username }];
+        if (username && prev[idx]?.username !== username) {
+          const copy = [...prev];
+          copy[idx] = { userId, username };
+          return copy;
+        }
+        return prev;
+      });
+      const existing = typingTimersRef.current.get(userId);
+      if (existing) clearTimeout(existing);
+      typingTimersRef.current.set(
+        userId,
+        setTimeout(() => {
+          typingTimersRef.current.delete(userId);
+          setTypingUsers((prev) => prev.filter((u) => u.userId !== userId));
+        }, TYPING_TTL_MS)
+      );
+    },
+    [user?.id]
+  );
+
+  const clearAllTypingState = useCallback(() => {
+    for (const timer of typingTimersRef.current.values()) {
+      clearTimeout(timer);
+    }
+    typingTimersRef.current.clear();
+    setTypingUsers([]);
+  }, []);
+
+  const stopLocalTypingNow = useCallback(
+    (forTarget: ChatTarget = target) => {
+      if (emitTypingTimerRef.current) {
+        clearTimeout(emitTypingTimerRef.current);
+        emitTypingTimerRef.current = null;
+      }
+      if (lastTypingEmitRef.current > 0) {
+        if (forTarget.type === 'friend') {
+          mobileSocket.sendChatStopTyping(forTarget.friend.id);
+        } else {
+          mobileSocket.sendGroupStopTyping(forTarget.group.id);
+        }
+        lastTypingEmitRef.current = 0;
+      }
+    },
+    [target]
+  );
+
+  const triggerLocalTyping = useCallback(
+    (text: string) => {
+      if (!text.trim()) {
+        stopLocalTypingNow();
+        return;
+      }
+      const now = Date.now();
+      if (now - lastTypingEmitRef.current >= TYPING_EMIT_INTERVAL_MS) {
+        if (target.type === 'friend') {
+          mobileSocket.sendChatTyping(target.friend.id);
+        } else {
+          mobileSocket.sendGroupTyping(target.group.id);
+        }
+        lastTypingEmitRef.current = now;
+      }
+      if (emitTypingTimerRef.current) clearTimeout(emitTypingTimerRef.current);
+      emitTypingTimerRef.current = setTimeout(() => {
+        stopLocalTypingNow();
+      }, TYPING_IDLE_STOP_MS);
+    },
+    [stopLocalTypingNow, target]
+  );
+
+  const handleDraftChange = useCallback(
+    (nextText: string) => {
+      setDraft(nextText);
+      triggerLocalTyping(nextText);
+    },
+    [triggerLocalTyping]
+  );
+
+  useEffect(() => {
+    return () => {
+      stopLocalTypingNow(target);
+      clearAllTypingState();
+    };
+  }, [target, stopLocalTypingNow, clearAllTypingState]);
 
   // No banner for messages of the conversation that is on screen.
   const conversationKey = target.type === 'friend' ? `friend:${target.friend.id}` : `group:${target.group.id}`;
@@ -178,7 +311,9 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
     if (wsConnected) {
       if (target.type === 'group') mobileSocket.joinGroup(target.group.id);
       void refreshHistory();
-      return;
+      return () => {
+        if (target.type === 'group') mobileSocket.leaveGroup(target.group.id);
+      };
     }
     const timer = setInterval(() => void refreshHistory(), HISTORY_POLL_INTERVAL_MS);
     return () => clearInterval(timer);
@@ -202,6 +337,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
     const unsubDm = mobileSocket.on('chat:message-received', (data: any) => {
       if (target.type !== 'friend') return;
       if (String(data?.from_user_id) !== target.friend.id) return;
+      clearRemoteTypingUser(target.friend.id);
       setMessages((prev) => prev.some((m) => m.id === String(data.id)) ? prev : [
         ...prev,
         {
@@ -219,6 +355,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
       if (target.type !== 'group') return;
       if (String(data?.group_id) !== target.group.id) return;
       const senderId = String(data.user?.id || data.user?._id || '');
+      if (senderId) clearRemoteTypingUser(senderId);
       const isMe = senderId === user?.id;
       const incomingMedia = mediaFromServer(data);
 
@@ -261,12 +398,81 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
       });
     });
 
+    const unsubChatTyping = mobileSocket.on('chat:typing', (data: any) => {
+      if (target.type !== 'friend') return;
+      const fromUserId = String(data?.fromUserId || '');
+      if (fromUserId !== target.friend.id) return;
+      addOrRefreshTypingUser(fromUserId, String(data?.fromUsername || target.friend.username));
+    });
+
+    const unsubChatStopTyping = mobileSocket.on('chat:stop-typing', (data: any) => {
+      if (target.type !== 'friend') return;
+      const fromUserId = String(data?.fromUserId || '');
+      if (fromUserId === target.friend.id) {
+        clearRemoteTypingUser(fromUserId);
+      }
+    });
+
+    const unsubGroupTyping = mobileSocket.on('group:typing', (data: any) => {
+      if (target.type !== 'group') return;
+      if (String(data?.groupId || '') !== target.group.id) return;
+      addOrRefreshTypingUser(String(data?.userId || ''), String(data?.username || ''));
+    });
+
+    const unsubGroupStopTyping = mobileSocket.on('group:stop-typing', (data: any) => {
+      if (target.type !== 'group') return;
+      if (String(data?.groupId || '') !== target.group.id) return;
+      clearRemoteTypingUser(String(data?.userId || ''));
+    });
+
+    const unsubGroupJoined = mobileSocket.on('group:member-joined', (data: any) => {
+      if (target.type !== 'group') return;
+      const groupId = String(data?.groupId || data?.group?.id || '');
+      if (groupId !== target.group.id || !data?.group?.id) return;
+      setActiveGroup(data.group);
+    });
+
+    const unsubGroupLeft = mobileSocket.on('group:member-left', (data: any) => {
+      if (target.type !== 'group') return;
+      const groupId = String(data?.groupId || data?.group?.id || '');
+      if (groupId !== target.group.id) return;
+      const leftUserId = String(data?.userId || '');
+      if (leftUserId && user?.id && leftUserId === String(user.id)) {
+        mobileSocket.leaveGroup(target.group.id);
+        setShowGroupModal(false);
+        onBackRef.current();
+        return;
+      }
+      if (leftUserId) clearRemoteTypingUser(leftUserId);
+      if (data?.group?.id) {
+        setActiveGroup(data.group);
+      }
+    });
+
+    const unsubGroupDeleted = mobileSocket.on('group:deleted', (data: any) => {
+      if (target.type !== 'group') return;
+      if (String(data?.groupId || '') !== target.group.id) return;
+      if (deletedHandledRef.current) return;
+      deletedHandledRef.current = true;
+      mobileSocket.leaveGroup(target.group.id);
+      setShowGroupModal(false);
+      Alert.alert(tRef.current.social.groupMembersTitle, tRef.current.social.groupDeletedNotice);
+      onBackRef.current();
+    });
+
     return () => {
       active = false;
       unsubDm();
       unsubGroup();
+      unsubChatTyping();
+      unsubChatStopTyping();
+      unsubGroupTyping();
+      unsubGroupStopTyping();
+      unsubGroupJoined();
+      unsubGroupLeft();
+      unsubGroupDeleted();
     };
-  }, [target, user?.id, refreshHistory]);
+  }, [target, user?.id, refreshHistory, addOrRefreshTypingUser, clearRemoteTypingUser]);
 
   const pickImage = async () => {
     const result = await ImagePicker.launchImageLibraryAsync({
@@ -444,6 +650,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
 
     if (pendingImage) {
       if (sendingMedia) return;
+      stopLocalTypingNow();
       const image = pendingImage;
       setPendingImage(null);
       setDraft('');
@@ -452,6 +659,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
     }
 
     if (!content) return;
+    stopLocalTypingNow();
     setDraft('');
 
     const optimisticId = `temp-${Date.now()}`;
@@ -495,6 +703,113 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
       }
     }
   };
+
+  const openGroupModal = async () => {
+    if (target.type !== 'group') return;
+    setModalFeedback(null);
+    setShowGroupModal(true);
+    setLoadingGroupModal(true);
+    try {
+      const [friends, freshGroup] = await Promise.all([
+        apiClient.getFriends().catch(() => [] as Friend[]),
+        apiClient.getGroup(target.group.id).catch(() => null)
+      ]);
+      setFriendsList(friends);
+      if (freshGroup) setActiveGroup(freshGroup);
+    } finally {
+      setLoadingGroupModal(false);
+    }
+  };
+
+  const handleInviteFriendToGroup = async (friend: Friend) => {
+    const groupId = activeGroup?.id ?? (target.type === 'group' ? target.group.id : null);
+    if (!groupId || groupActionPending) return;
+    setGroupActionPending(true);
+    setModalFeedback(null);
+    try {
+      const updated = await apiClient.inviteGroupMember(groupId, friend.id);
+      setActiveGroup(updated);
+      setModalFeedback({ type: 'success', text: t.social.memberAdded(friend.username) });
+    } catch (err: any) {
+      setModalFeedback({ type: 'error', text: err?.message || t.social.inviteError });
+    } finally {
+      setGroupActionPending(false);
+    }
+  };
+
+  const handleLeaveGroupConfirm = () => {
+    const current = activeGroup ?? (target.type === 'group' ? target.group : null);
+    if (!current || groupActionPending) return;
+    Alert.alert(
+      t.social.leaveGroup,
+      t.social.leaveGroupConfirm(current.name),
+      [
+        { text: t.common.cancel, style: 'cancel' },
+        {
+          text: t.social.leave,
+          style: 'destructive',
+          onPress: () => {
+            void (async () => {
+              setGroupActionPending(true);
+              try {
+                await apiClient.leaveGroup(current.id);
+                mobileSocket.leaveGroup(current.id);
+                setShowGroupModal(false);
+                onBackRef.current();
+              } catch (err: any) {
+                setModalFeedback({ type: 'error', text: err?.message || t.social.leaveGroupError });
+              } finally {
+                setGroupActionPending(false);
+              }
+            })();
+          }
+        }
+      ]
+    );
+  };
+
+  const handleDeleteGroupConfirm = () => {
+    const current = activeGroup ?? (target.type === 'group' ? target.group : null);
+    if (!current || groupActionPending) return;
+    Alert.alert(
+      t.social.deleteGroup,
+      t.social.deleteGroupConfirm(current.name),
+      [
+        { text: t.common.cancel, style: 'cancel' },
+        {
+          text: t.social.delete,
+          style: 'destructive',
+          onPress: () => {
+            void (async () => {
+              deletedHandledRef.current = true;
+              setGroupActionPending(true);
+              try {
+                await apiClient.deleteGroup(current.id);
+                mobileSocket.leaveGroup(current.id);
+                setShowGroupModal(false);
+                onBackRef.current();
+              } catch (err: any) {
+                deletedHandledRef.current = false;
+                setModalFeedback({ type: 'error', text: err?.message || t.social.deleteGroupError });
+              } finally {
+                setGroupActionPending(false);
+              }
+            })();
+          }
+        }
+      ]
+    );
+  };
+
+  const displayedGroup = target.type === 'group' ? activeGroup ?? target.group : null;
+  const isGroupOwner = Boolean(displayedGroup && user?.id && displayedGroup.owner_id === String(user.id));
+  const sortedMembers = displayedGroup
+    ? sortGroupMembers(displayedGroup.members, displayedGroup.owner_id)
+    : [];
+  const invitableFriends = displayedGroup
+    ? getInvitableFriends(friendsList, displayedGroup.members)
+    : [];
+  const typingLabel = formatTypingLabel(typingUsers, t.chat);
 
   const hasDraft = draft.trim().length > 0 || !!pendingImage;
   const canAttachMedia = true;
@@ -613,15 +928,33 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
             </View>
           </View>
         ) : (
-          <View style={styles.headerInfo}>
-            <View style={styles.groupBadge}>
-              <Ionicons name="people" size={18} color={colors.pink} />
-            </View>
-            <View>
-              <Text style={styles.headerTitle}>{target.group.name}</Text>
-              <Text style={styles.headerSub}>{t.social.members(target.group.members.length)}</Text>
-            </View>
-          </View>
+          <>
+            <TouchableOpacity
+              style={styles.headerInfo}
+              onPress={() => void openGroupModal()}
+              activeOpacity={0.7}
+            >
+              <View style={styles.groupBadge}>
+                <Ionicons name="people" size={18} color={colors.pink} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.headerTitle} numberOfLines={1}>
+                  {displayedGroup?.name ?? target.group.name}
+                </Text>
+                <Text style={styles.headerSub}>
+                  {t.social.members((displayedGroup ?? target.group).members.length)}
+                </Text>
+              </View>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.groupInfoBtn}
+              onPress={() => void openGroupModal()}
+              accessibilityLabel={t.chat.groupInfo}
+              hitSlop={8}
+            >
+              <Ionicons name="people-outline" size={22} color={colors.textPrimary} />
+            </TouchableOpacity>
+          </>
         )}
       </View>
 
@@ -646,6 +979,14 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
           renderItem={renderMessage}
         />
       )}
+
+      {typingLabel ? (
+        <View style={styles.typingBar}>
+          <Text style={styles.typingText} numberOfLines={1}>
+            {typingLabel}
+          </Text>
+        </View>
+      ) : null}
 
       <View
         style={[
@@ -704,7 +1045,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
                   <TouchableOpacity
                     key={emoji}
                     style={styles.emojiOption}
-                    onPress={() => setDraft((prev) => prev + emoji)}
+                    onPress={() => handleDraftChange(draft + emoji)}
                   >
                     <Text style={styles.emojiText}>{emoji}</Text>
                   </TouchableOpacity>
@@ -768,7 +1109,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
           ) : null}
           <TextInput
             value={draft}
-            onChangeText={setDraft}
+            onChangeText={handleDraftChange}
             placeholder={pendingImage ? t.chat.captionPlaceholder : t.chat.placeholder}
             placeholderTextColor={colors.textMuted}
             style={styles.textInput}
@@ -804,6 +1145,134 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
         <Pressable style={styles.viewerBackdrop} onPress={() => setViewerUrl(null)}>
           {viewerUrl ? <Image source={{ uri: viewerUrl }} style={styles.viewerImage} resizeMode="contain" /> : null}
         </Pressable>
+      </Modal>
+      <Modal
+        visible={showGroupModal && !!displayedGroup}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowGroupModal(false)}
+      >
+        <View style={styles.groupModalBackdrop}>
+          <View style={styles.groupModalCard}>
+            <View style={styles.groupModalHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.groupModalTitle} numberOfLines={1}>
+                  {displayedGroup?.name}
+                </Text>
+                <Text style={styles.groupModalSub}>
+                  {displayedGroup ? t.social.members(displayedGroup.members.length) : ''}
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setShowGroupModal(false)}
+                hitSlop={8}
+                accessibilityLabel={t.common.cancel}
+              >
+                <Ionicons name="close" size={22} color={colors.textSecondary} />
+              </TouchableOpacity>
+            </View>
+
+            {modalFeedback ? (
+              <View
+                style={[
+                  styles.groupModalFeedback,
+                  modalFeedback.type === 'success' ? styles.groupModalFbSuccess : styles.groupModalFbError
+                ]}
+              >
+                <Text style={styles.groupModalFbText}>{modalFeedback.text}</Text>
+              </View>
+            ) : null}
+
+            {loadingGroupModal ? (
+              <ActivityIndicator size="small" color={colors.pink} style={{ marginVertical: 10 }} />
+            ) : null}
+
+            <ScrollView style={styles.groupModalScroll} showsVerticalScrollIndicator={false}>
+              <Text style={styles.groupSectionTitle}>{t.social.groupMembersTitle}</Text>
+              {sortedMembers.map((member) => {
+                const status = member.status || (member.is_online ? 'online' : 'offline');
+                const isOwnerMember = displayedGroup?.owner_id === member.id;
+                const isSelf = user?.id ? member.id === String(user.id) : false;
+                return (
+                  <View key={member.id} style={styles.memberRow}>
+                    <Avatar
+                      uri={member.profile_pic}
+                      username={member.username}
+                      size={36}
+                      status={status}
+                      serverUrl={serverUrl}
+                    />
+                    <View style={styles.memberInfo}>
+                      <View style={styles.memberNameRow}>
+                        <Text style={styles.memberName} numberOfLines={1}>
+                          {member.username}
+                        </Text>
+                        {isOwnerMember ? (
+                          <Ionicons name="star" size={14} color={colors.pink} />
+                        ) : null}
+                        {isSelf ? <Text style={styles.memberSelf}>{t.social.you}</Text> : null}
+                      </View>
+                      <Text style={styles.memberStatus} numberOfLines={1}>
+                        {member.current_game
+                          ? t.presence.inGame(member.current_game)
+                          : status === 'online'
+                            ? t.presence.online
+                            : t.presence.offline}
+                      </Text>
+                    </View>
+                  </View>
+                );
+              })}
+
+              <Text style={[styles.groupSectionTitle, { marginTop: 14 }]}>
+                {t.social.inviteToGroup}
+              </Text>
+              {invitableFriends.length === 0 ? (
+                <Text style={styles.inviteEmpty}>{t.social.noFriendsToInvite}</Text>
+              ) : (
+                invitableFriends.map((friend) => (
+                  <View key={friend.id} style={styles.memberRow}>
+                    <Avatar
+                      uri={friend.profile_pic}
+                      username={friend.username}
+                      size={34}
+                      status={friend.status}
+                      serverUrl={serverUrl}
+                    />
+                    <View style={styles.memberInfo}>
+                      <Text style={styles.memberName} numberOfLines={1}>
+                        {friend.username}
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      style={[styles.inviteBtn, groupActionPending && { opacity: 0.5 }]}
+                      disabled={groupActionPending}
+                      onPress={() => void handleInviteFriendToGroup(friend)}
+                    >
+                      <Ionicons name="add" size={16} color={colors.cyan} />
+                      <Text style={styles.inviteBtnText}>{t.social.add}</Text>
+                    </TouchableOpacity>
+                  </View>
+                ))
+              )}
+            </ScrollView>
+
+            <TouchableOpacity
+              style={[styles.dangerBtn, groupActionPending && { opacity: 0.5 }]}
+              disabled={groupActionPending}
+              onPress={isGroupOwner ? handleDeleteGroupConfirm : handleLeaveGroupConfirm}
+            >
+              <Ionicons
+                name={isGroupOwner ? 'trash-outline' : 'exit-outline'}
+                size={18}
+                color={colors.red}
+              />
+              <Text style={styles.dangerBtnText}>
+                {isGroupOwner ? t.social.deleteGroup : t.social.leaveGroup}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
       </Modal>
     </KeyboardAvoidingView>
   );
@@ -1152,6 +1621,159 @@ const useStyles = createThemedStyles((colors) =>
   },
   sendBtnIdle: {
     backgroundColor: colors.bgSurface
+  },
+  groupInfoBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: colors.bgCard,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  typingBar: {
+    paddingHorizontal: 18,
+    paddingVertical: 5,
+    backgroundColor: colors.bgPrimary
+  },
+  typingText: {
+    color: colors.textSecondary,
+    fontFamily: fonts.regular,
+    fontSize: 12,
+    fontStyle: 'italic'
+  },
+  groupModalBackdrop: {
+    flex: 1,
+    backgroundColor: colors.overlayDark,
+    justifyContent: 'center',
+    padding: 20
+  },
+  groupModalCard: {
+    maxHeight: '82%',
+    backgroundColor: colors.bgCard,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: colors.borderPink,
+    padding: 18
+  },
+  groupModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginBottom: 12
+  },
+  groupModalTitle: {
+    color: colors.textPrimary,
+    fontSize: 18,
+    fontFamily: fonts.bold
+  },
+  groupModalSub: {
+    color: colors.textSecondary,
+    fontSize: 12,
+    fontFamily: fonts.regular,
+    marginTop: 2
+  },
+  groupModalFeedback: {
+    padding: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    marginBottom: 10
+  },
+  groupModalFbSuccess: {
+    backgroundColor: colors.greenSoft,
+    borderColor: colors.greenBorder
+  },
+  groupModalFbError: {
+    backgroundColor: colors.redSoft,
+    borderColor: colors.redBorder
+  },
+  groupModalFbText: {
+    color: colors.textPrimary,
+    fontSize: 12,
+    fontFamily: fonts.regular
+  },
+  groupModalScroll: {
+    maxHeight: 380,
+    marginBottom: 14
+  },
+  groupSectionTitle: {
+    color: colors.textSecondary,
+    fontSize: 12,
+    fontFamily: fonts.semiBold,
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+    marginBottom: 8
+  },
+  memberRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 7
+  },
+  memberInfo: {
+    flex: 1,
+    minWidth: 0
+  },
+  memberNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6
+  },
+  memberName: {
+    color: colors.textPrimary,
+    fontSize: 14,
+    fontFamily: fonts.semiBold,
+    flexShrink: 1
+  },
+  memberSelf: {
+    color: colors.textMuted,
+    fontSize: 12,
+    fontFamily: fonts.regular
+  },
+  memberStatus: {
+    color: colors.textSecondary,
+    fontSize: 12,
+    fontFamily: fonts.regular,
+    marginTop: 1
+  },
+  inviteEmpty: {
+    color: colors.textMuted,
+    fontSize: 13,
+    fontFamily: fonts.regular,
+    paddingVertical: 6
+  },
+  inviteBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+    backgroundColor: colors.accentSecondarySoft,
+    borderWidth: 1,
+    borderColor: colors.borderCyan
+  },
+  inviteBtnText: {
+    color: colors.cyan,
+    fontSize: 12,
+    fontFamily: fonts.semiBold
+  },
+  dangerBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 12,
+    borderRadius: 12,
+    backgroundColor: colors.redSoft,
+    borderWidth: 1,
+    borderColor: colors.redBorder
+  },
+  dangerBtnText: {
+    color: colors.red,
+    fontSize: 14,
+    fontFamily: fonts.semiBold
   }
 })
 );

@@ -367,6 +367,34 @@ class VextApiClient {
     return data.group;
   }
 
+  async getGroup(groupId: string): Promise<Group> {
+    return await this.request<Group>(`/groups/${encodeURIComponent(groupId)}`);
+  }
+
+  async inviteGroupMember(groupId: string, friendId: string): Promise<Group> {
+    const data = await this.request<{ success?: boolean; group?: Group }>(
+      `/groups/${encodeURIComponent(groupId)}/invite`,
+      {
+        method: 'POST',
+        body: { friendId }
+      }
+    );
+    return data.group ?? (await this.getGroup(groupId));
+  }
+
+  async leaveGroup(groupId: string): Promise<void> {
+    await this.request(`/groups/${encodeURIComponent(groupId)}/leave`, {
+      method: 'POST',
+      body: {}
+    });
+  }
+
+  async deleteGroup(groupId: string): Promise<void> {
+    await this.request(`/groups/${encodeURIComponent(groupId)}`, {
+      method: 'DELETE'
+    });
+  }
+
   async sendGroupMessage(groupId: string, content: string): Promise<GroupMessage> {
     return await this.request<GroupMessage>(`/groups/${encodeURIComponent(groupId)}/messages`, {
       method: 'POST',

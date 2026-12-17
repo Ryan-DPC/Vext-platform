@@ -73,6 +73,116 @@ export const messages = {
             },
             save_btn: 'SAVE CHANGES',
             saving: 'SAVING...'
+        },
+        social: {
+            title: 'Social Hub',
+            me: 'Me',
+            fallbackFriend: 'Friend',
+            filterPlaceholder: 'Filter...',
+            addFriend: 'Add a friend',
+            usernameTagPlaceholder: 'Username#TAG',
+            sendFriendRequest: 'Send friend request',
+            wantsToBeFriends: 'Wants to be friends',
+            common: {
+                cancel: 'Cancel',
+                close: 'Close'
+            },
+            tabs: {
+                friends: 'Friends',
+                requests: 'Requests',
+                groups: 'Groups'
+            },
+            status: {
+                online: 'Online',
+                offline: 'Offline',
+                inGameShort: 'In game',
+                inGame: 'Playing {game}'
+            },
+            actions: {
+                message: 'Message',
+                invite: 'Invite',
+                removeFriend: 'Remove friend',
+                accept: 'Accept',
+                decline: 'Decline'
+            },
+            empty: {
+                noFriends: 'No friends yet',
+                noRequests: 'No pending requests',
+                noGroupsTitle: 'No groups yet',
+                noGroupsSubtitle: 'Create your first group to collaborate with friends',
+                selectGroupTitle: 'Select a group',
+                selectGroupSubtitle: 'Choose a group to start chatting',
+                selectConversationTitle: 'Select a conversation',
+                selectConversationSubtitle: 'Choose a friend from the list to start chatting or invite them to a game.'
+            },
+            groups: {
+                newGroup: 'New Group',
+                active: 'Active',
+                membersCountOne: '{count} member',
+                membersCountMany: '{count} members',
+                membersTitle: 'Members',
+                owner: 'Owner',
+                youLabel: '(you)',
+                invitePlaceholder: 'Add a friend…',
+                noInvitableFriends: 'No friends to add',
+                inviteAction: 'Add to group',
+                deleteGroup: 'Delete group',
+                leaveGroup: 'Leave group'
+            },
+            chat: {
+                imagePreviewAlt: 'Preview',
+                removeImage: 'Remove image',
+                recording: 'Recording… {duration} / 2:00',
+                sendVoice: 'Send voice message',
+                sendImage: 'Send an image',
+                stickersAndEmojis: 'Stickers & Emojis',
+                captionPlaceholder: 'Add a caption...',
+                messagePlaceholder: 'Type a message...',
+                voiceMessage: 'Voice message',
+                sendMessage: 'Send',
+                typingOne: '{name} is typing...',
+                typingTwo: '{first} and {second} are typing...',
+                typingMany: '{first} and {count} others are typing...'
+            },
+            createGroupModal: {
+                title: 'Create New Group',
+                nameLabel: 'Group Name',
+                namePlaceholder: 'Enter group name',
+                descriptionLabel: 'Description (optional)',
+                descriptionPlaceholder: "What's this group about?",
+                submit: 'Create Group'
+            },
+            confirm: {
+                removeFriendTitle: 'Remove friend',
+                removeFriendMessage: 'Remove {username} from your friends?',
+                removeFriendConfirm: 'Remove',
+                leaveGroupTitle: 'Leave group',
+                leaveGroupMessage: 'Leave group {name}?',
+                leaveGroupConfirm: 'Leave',
+                deleteGroupTitle: 'Delete group',
+                deleteGroupMessage: 'Permanently delete {name} and its messages?',
+                deleteGroupConfirm: 'Delete'
+            },
+            toasts: {
+                inviteSent: 'Invite sent to {name}',
+                requestAccepted: 'Friend request accepted',
+                acceptError: 'Error accepting request',
+                requestRejected: 'Friend request declined',
+                rejectError: 'Error declining request',
+                requestSent: 'Friend request sent to {name}',
+                sendRequestError: 'Failed to send friend request',
+                groupNameRequired: 'Group name is required',
+                groupCreated: 'Group created successfully',
+                groupCreateError: 'Failed to create group',
+                friendRemoved: '{name} was removed from your friends',
+                removeFriendError: 'Could not remove friend',
+                memberAdded: '{name} was added to the group',
+                addMemberError: 'Could not add member',
+                leftGroup: 'You left {name}',
+                leaveGroupError: 'Could not leave group',
+                groupDeleted: '{name} was deleted',
+                deleteGroupError: 'Could not delete group'
+            }
         }
     },
     French: {
@@ -147,6 +257,116 @@ export const messages = {
             },
             save_btn: 'ENREGISTRER',
             saving: 'ENREGISTREMENT...'
+        },
+        social: {
+            title: 'Social Hub',
+            me: 'Moi',
+            fallbackFriend: 'Ami',
+            filterPlaceholder: 'Filtrer...',
+            addFriend: 'Ajouter un ami',
+            usernameTagPlaceholder: 'Pseudo#TAG',
+            sendFriendRequest: "Envoyer la demande d'ami",
+            wantsToBeFriends: 'Souhaite vous ajouter',
+            common: {
+                cancel: 'Annuler',
+                close: 'Fermer'
+            },
+            tabs: {
+                friends: 'Amis',
+                requests: 'Demandes',
+                groups: 'Groupes'
+            },
+            status: {
+                online: 'En ligne',
+                offline: 'Hors ligne',
+                inGameShort: 'En jeu',
+                inGame: 'En jeu : {game}'
+            },
+            actions: {
+                message: 'Message',
+                invite: 'Inviter',
+                removeFriend: 'Retirer des amis',
+                accept: 'Accepter',
+                decline: 'Refuser'
+            },
+            empty: {
+                noFriends: 'Aucun ami pour le moment',
+                noRequests: 'Aucune demande en attente',
+                noGroupsTitle: 'Aucun groupe pour le moment',
+                noGroupsSubtitle: 'Créez votre premier groupe pour discuter avec vos amis',
+                selectGroupTitle: 'Sélectionnez un groupe',
+                selectGroupSubtitle: 'Choisissez un groupe pour commencer à discuter',
+                selectConversationTitle: 'Sélectionnez une conversation',
+                selectConversationSubtitle: 'Choisissez un ami dans la liste pour discuter ou l’inviter dans une partie.'
+            },
+            groups: {
+                newGroup: 'Nouveau groupe',
+                active: 'Actif',
+                membersCountOne: '{count} membre',
+                membersCountMany: '{count} membres',
+                membersTitle: 'Membres',
+                owner: 'Propriétaire',
+                youLabel: '(vous)',
+                invitePlaceholder: 'Ajouter un ami…',
+                noInvitableFriends: 'Aucun ami à ajouter',
+                inviteAction: 'Ajouter au groupe',
+                deleteGroup: 'Supprimer le groupe',
+                leaveGroup: 'Quitter le groupe'
+            },
+            chat: {
+                imagePreviewAlt: 'Aperçu',
+                removeImage: "Retirer l'image",
+                recording: 'Enregistrement… {duration} / 2:00',
+                sendVoice: 'Envoyer le message vocal',
+                sendImage: 'Envoyer une image',
+                stickersAndEmojis: 'Stickers et Emojis',
+                captionPlaceholder: 'Ajouter une légende...',
+                messagePlaceholder: 'Écrire un message...',
+                voiceMessage: 'Message vocal',
+                sendMessage: 'Envoyer',
+                typingOne: '{name} est en train d’écrire...',
+                typingTwo: '{first} et {second} sont en train d’écrire...',
+                typingMany: '{first} et {count} autres personnes écrivent...'
+            },
+            createGroupModal: {
+                title: 'Créer un nouveau groupe',
+                nameLabel: 'Nom du groupe',
+                namePlaceholder: 'Nom du groupe',
+                descriptionLabel: 'Description (optionnel)',
+                descriptionPlaceholder: 'De quoi parle ce groupe ?',
+                submit: 'Créer le groupe'
+            },
+            confirm: {
+                removeFriendTitle: 'Retirer un ami',
+                removeFriendMessage: 'Retirer {username} de vos amis ?',
+                removeFriendConfirm: 'Retirer',
+                leaveGroupTitle: 'Quitter le groupe',
+                leaveGroupMessage: 'Quitter le groupe {name} ?',
+                leaveGroupConfirm: 'Quitter',
+                deleteGroupTitle: 'Supprimer le groupe',
+                deleteGroupMessage: 'Supprimer définitivement {name} et ses messages ?',
+                deleteGroupConfirm: 'Supprimer'
+            },
+            toasts: {
+                inviteSent: 'Invitation envoyée à {name}',
+                requestAccepted: "Demande d'ami acceptée",
+                acceptError: "Erreur lors de l'acceptation",
+                requestRejected: "Demande d'ami refusée",
+                rejectError: 'Erreur lors du refus',
+                requestSent: "Demande d'ami envoyée à {name}",
+                sendRequestError: "Impossible d'envoyer la demande d'ami",
+                groupNameRequired: 'Le nom du groupe est requis',
+                groupCreated: 'Groupe créé avec succès',
+                groupCreateError: 'Impossible de créer le groupe',
+                friendRemoved: '{name} a été retiré de vos amis',
+                removeFriendError: 'Impossible de retirer cet ami',
+                memberAdded: '{name} a été ajouté au groupe',
+                addMemberError: "Impossible d'ajouter ce membre",
+                leftGroup: 'Vous avez quitté {name}',
+                leaveGroupError: 'Impossible de quitter le groupe',
+                groupDeleted: '{name} a été supprimé',
+                deleteGroupError: 'Impossible de supprimer le groupe'
+            }
         }
     },
     Spanish: {
@@ -221,6 +441,116 @@ export const messages = {
             },
             save_btn: 'GUARDAR CAMBIOS',
             saving: 'GUARDANDO...'
+        },
+        social: {
+            title: 'Social Hub',
+            me: 'Yo',
+            fallbackFriend: 'Amigo',
+            filterPlaceholder: 'Filtrar...',
+            addFriend: 'Añadir un amigo',
+            usernameTagPlaceholder: 'Usuario#TAG',
+            sendFriendRequest: 'Enviar solicitud de amistad',
+            wantsToBeFriends: 'Quiere ser tu amigo',
+            common: {
+                cancel: 'Cancelar',
+                close: 'Cerrar'
+            },
+            tabs: {
+                friends: 'Amigos',
+                requests: 'Solicitudes',
+                groups: 'Grupos'
+            },
+            status: {
+                online: 'En línea',
+                offline: 'Desconectado',
+                inGameShort: 'En partida',
+                inGame: 'Jugando a {game}'
+            },
+            actions: {
+                message: 'Mensaje',
+                invite: 'Invitar',
+                removeFriend: 'Eliminar amigo',
+                accept: 'Aceptar',
+                decline: 'Rechazar'
+            },
+            empty: {
+                noFriends: 'Sin amigos todavía',
+                noRequests: 'Sin solicitudes pendientes',
+                noGroupsTitle: 'Sin grupos todavía',
+                noGroupsSubtitle: 'Crea tu primer grupo para colaborar con amigos',
+                selectGroupTitle: 'Selecciona un grupo',
+                selectGroupSubtitle: 'Elige un grupo para empezar a chatear',
+                selectConversationTitle: 'Selecciona una conversación',
+                selectConversationSubtitle: 'Elige un amigo de la lista para chatear o invitarlo a una partida.'
+            },
+            groups: {
+                newGroup: 'Nuevo grupo',
+                active: 'Activo',
+                membersCountOne: '{count} miembro',
+                membersCountMany: '{count} miembros',
+                membersTitle: 'Miembros',
+                owner: 'Propietario',
+                youLabel: '(tú)',
+                invitePlaceholder: 'Añadir un amigo…',
+                noInvitableFriends: 'No hay amigos que añadir',
+                inviteAction: 'Añadir al grupo',
+                deleteGroup: 'Eliminar grupo',
+                leaveGroup: 'Salir del grupo'
+            },
+            chat: {
+                imagePreviewAlt: 'Vista previa',
+                removeImage: 'Quitar imagen',
+                recording: 'Grabando… {duration} / 2:00',
+                sendVoice: 'Enviar nota de voz',
+                sendImage: 'Enviar una imagen',
+                stickersAndEmojis: 'Stickers y Emojis',
+                captionPlaceholder: 'Añadir un comentario...',
+                messagePlaceholder: 'Escribe un mensaje...',
+                voiceMessage: 'Nota de voz',
+                sendMessage: 'Enviar',
+                typingOne: '{name} está escribiendo...',
+                typingTwo: '{first} y {second} están escribiendo...',
+                typingMany: '{first} y {count} personas más están escribiendo...'
+            },
+            createGroupModal: {
+                title: 'Crear nuevo grupo',
+                nameLabel: 'Nombre del grupo',
+                namePlaceholder: 'Introduce el nombre del grupo',
+                descriptionLabel: 'Descripción (opcional)',
+                descriptionPlaceholder: '¿De qué trata este grupo?',
+                submit: 'Crear grupo'
+            },
+            confirm: {
+                removeFriendTitle: 'Eliminar amigo',
+                removeFriendMessage: '¿Eliminar a {username} de tus amigos?',
+                removeFriendConfirm: 'Eliminar',
+                leaveGroupTitle: 'Salir del grupo',
+                leaveGroupMessage: '¿Salir del grupo {name}?',
+                leaveGroupConfirm: 'Salir',
+                deleteGroupTitle: 'Eliminar grupo',
+                deleteGroupMessage: '¿Eliminar definitivamente {name} y sus mensajes?',
+                deleteGroupConfirm: 'Eliminar'
+            },
+            toasts: {
+                inviteSent: 'Invitación enviada a {name}',
+                requestAccepted: 'Solicitud de amistad aceptada',
+                acceptError: 'Error al aceptar la solicitud',
+                requestRejected: 'Solicitud de amistad rechazada',
+                rejectError: 'Error al rechazar la solicitud',
+                requestSent: 'Solicitud enviada a {name}',
+                sendRequestError: 'No se pudo enviar la solicitud',
+                groupNameRequired: 'El nombre del grupo es obligatorio',
+                groupCreated: 'Grupo creado correctamente',
+                groupCreateError: 'No se pudo crear el grupo',
+                friendRemoved: '{name} fue eliminado de tus amigos',
+                removeFriendError: 'No se pudo eliminar a este amigo',
+                memberAdded: '{name} se unió al grupo',
+                addMemberError: 'No se pudo añadir al miembro',
+                leftGroup: 'Saliste de {name}',
+                leaveGroupError: 'No se pudo salir del grupo',
+                groupDeleted: '{name} fue eliminado',
+                deleteGroupError: 'No se pudo eliminar el grupo'
+            }
         }
     }
 }

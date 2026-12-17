@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   AppState,
   FlatList,
   Modal,
@@ -17,8 +18,9 @@ import { fonts } from '../theme/typography';
 import { useAuth } from '../context/AuthContext';
 import { apiClient } from '../services/api';
 import { mobileSocket } from '../services/socket';
-import { Friend, FriendRequest, Group, UserSearchResult } from '../types/vext';
+import { Friend, FriendRequest, FriendStatus, Group, UserSearchResult } from '../types/vext';
 import { sortFriendsByPresence } from '../utils/qrAuth';
+import { updateMemberPresenceInGroups, upsertGroupInList } from '../utils/groupHelpers';
 import { Avatar } from '../components/Avatar';
 
 export type SocialTab = 'friends' | 'requests' | 'groups' | 'add';
@@ -39,7 +41,7 @@ export const SocialScreen: React.FC<SocialScreenProps> = ({
   focusTab,
   onFocusHandled
 }) => {
-  const { serverUrl, wsConnected } = useAuth();
+  const { user, serverUrl, wsConnected } = useAuth();
   const styles = useStyles();
   const { colors, t } = usePrefs();
 
@@ -140,6 +142,14 @@ export const SocialScreen: React.FC<SocialScreenProps> = ({
           })
         )
       );
+      setGroups((prev) =>
+        updateMemberPresenceInGroups(
+          prev,
+          String(data.userId),
+          data.status as FriendStatus,
+          data.gameName
+        )
+      );
     });
 
     const unsubReqSent = mobileSocket.on('friend:request-sent', () => {
@@ -166,14 +176,48 @@ export const SocialScreen: React.FC<SocialScreenProps> = ({
       void loadAll(true);
     });
 
+    const unsubGroupJoined = mobileSocket.on('group:member-joined', (data: any) => {
+      if (data?.group?.id) {
+        setGroups((prev) => upsertGroupInList(prev, data.group));
+        return;
+      }
+      if (data?.groupId) {
+        void loadAll(true);
+      }
+    });
+
+    const unsubGroupLeft = mobileSocket.on('group:member-left', (data: any) => {
+      const groupId = data?.groupId ? String(data.groupId) : data?.group?.id ? String(data.group.id) : '';
+      if (!groupId) return;
+
+      if (data?.userId && user?.id && String(data.userId) === String(user.id)) {
+        setGroups((prev) => prev.filter((g) => g.id !== groupId));
+        return;
+      }
+      if (data?.group?.id) {
+        setGroups((prev) => upsertGroupInList(prev, data.group));
+        return;
+      }
+      void loadAll(true);
+    });
+
+    const unsubGroupDeleted = mobileSocket.on('group:deleted', (data: any) => {
+      if (!data?.groupId) return;
+      const groupId = String(data.groupId);
+      setGroups((prev) => prev.filter((g) => g.id !== groupId));
+    });
+
     return () => {
       unsubStatus();
       unsubReqSent();
       unsubReqAcc();
       unsubReqRejected();
       unsubRemoved();
+      unsubGroupJoined();
+      unsubGroupLeft();
+      unsubGroupDeleted();
     };
-  }, [loadAll]);
+  }, [loadAll, user?.id]);
 
   // Debounced user search for Add Friend tab
   useEffect(() => {
@@ -252,6 +296,31 @@ export const SocialScreen: React.FC<SocialScreenProps> = ({
     } finally {
       setCreatingGroup(false);
     }
+  };
+
+  const handleRemoveFriend = (friend: Friend) => {
+    Alert.alert(
+      t.social.removeFriendTitle,
+      t.social.removeFriendConfirm(friend.username),
+      [
+        { text: t.common.cancel, style: 'cancel' },
+        {
+          text: t.social.remove,
+          style: 'destructive',
+          onPress: () => {
+            void (async () => {
+              try {
+                await apiClient.removeFriend(friend.id);
+                setFriends((prev) => prev.filter((f) => f.id !== friend.id));
+                setFeedback({ type: 'success', text: t.social.friendRemoved(friend.username) });
+              } catch (err: any) {
+                setFeedback({ type: 'error', text: err?.message || t.social.removeFriendError });
+              }
+            })();
+          }
+        }
+      ]
+    );
   };
 
 
@@ -395,6 +464,7 @@ export const SocialScreen: React.FC<SocialScreenProps> = ({
             <TouchableOpacity
               style={groupedRow(index, filteredFriends.length)}
               onPress={() => onOpenFriendChat(item)}
+              onLongPress={() => handleRemoveFriend(item)}
               activeOpacity={0.6}
             >
               <Avatar
@@ -420,7 +490,17 @@ export const SocialScreen: React.FC<SocialScreenProps> = ({
                   </Text>
                 )}
               </View>
-              <Ionicons name="chatbubble-ellipses-outline" size={20} color={colors.cyan} />
+              <View style={styles.friendRowActions}>
+                <Ionicons name="chatbubble-ellipses-outline" size={20} color={colors.cyan} />
+                <TouchableOpacity
+                  onPress={() => handleRemoveFriend(item)}
+                  style={styles.removeFriendBtn}
+                  hitSlop={8}
+                  accessibilityLabel={t.social.removeFriend}
+                >
+                  <Ionicons name="person-remove-outline" size={16} color={colors.red} />
+                </TouchableOpacity>
+              </View>
               <RowDivider index={index} total={filteredFriends.length} />
             </TouchableOpacity>
           )}
@@ -801,6 +881,19 @@ const useStyles = createThemedStyles((colors) =>
     color: colors.pink,
     fontSize: 12,
     fontFamily: fonts.semiBold
+  },
+  friendRowActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10
+  },
+  removeFriendBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: colors.redSoft,
+    alignItems: 'center',
+    justifyContent: 'center'
   },
   reqActions: {
     flexDirection: 'row',

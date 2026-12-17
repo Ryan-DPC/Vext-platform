@@ -89,5 +89,23 @@ export const handleChatMessage = async (ws: any, type: string, payload: any) => 
             }
             break;
         }
+
+        case 'chat:typing':
+        case 'chat:stop-typing': {
+            if (!isValidPayload(WsSchemas.chatTyping, payload)) {
+                sendInvalidPayload(ws, type);
+                break;
+            }
+            const toUserId = payload.toUserId;
+            const fromUserId = String(ws.data.userId || '');
+            if (!fromUserId || toUserId === fromUserId) {
+                break;
+            }
+            WebSocketService.publish(`user:${toUserId}`, type, {
+                fromUserId,
+                fromUsername: ws.data.username
+            });
+            break;
+        }
     }
 };

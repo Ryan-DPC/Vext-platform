@@ -110,6 +110,9 @@ export class GroupsService {
      * Requirement: invitee must be friends with at least one existing member
      */
     static async inviteMember(groupId: string, inviterId: string, inviteeId: string): Promise<any> {
+        if (!mongoose.Types.ObjectId.isValid(groupId)) {
+            throw new Error('Group not found');
+        }
         if (!mongoose.Types.ObjectId.isValid(inviteeId)) {
             throw new Error('User not found');
         }
@@ -157,11 +160,24 @@ export class GroupsService {
     /**
      * Leave a group
      */
-    static async leaveGroup(groupId: string, userId: string): Promise<void> {
+    static async leaveGroup(groupId: string, userId: string): Promise<{
+        groupId: string;
+        remainingMemberIds: string[];
+        group: any;
+    }> {
+        if (!mongoose.Types.ObjectId.isValid(groupId)) {
+            throw new Error('Group not found');
+        }
+
         const group = await GroupModel.findById(groupId);
 
         if (!group) {
             throw new Error('Group not found');
+        }
+
+        const isMember = group.members.some(m => m.toString() === userId);
+        if (!isMember) {
+            throw new Error('You are not a member of this group');
         }
 
         // Cannot leave if owner (must transfer ownership or delete group)
@@ -172,12 +188,30 @@ export class GroupsService {
         // Remove member
         group.members = group.members.filter(m => m.toString() !== userId);
         await group.save();
+
+        const remainingMemberIds = group.members.map(m => m.toString());
+        const populated = await GroupModel.findById(groupId)
+            .populate('members', MEMBER_FIELDS)
+            .lean();
+
+        return {
+            groupId,
+            remainingMemberIds,
+            group: populated ? toGroupDto(populated) : null
+        };
     }
 
     /**
      * Delete a group (owner only)
      */
-    static async deleteGroup(groupId: string, userId: string): Promise<void> {
+    static async deleteGroup(groupId: string, userId: string): Promise<{
+        groupId: string;
+        memberIds: string[];
+    }> {
+        if (!mongoose.Types.ObjectId.isValid(groupId)) {
+            throw new Error('Group not found');
+        }
+
         const group = await GroupModel.findById(groupId);
 
         if (!group) {
@@ -188,11 +222,15 @@ export class GroupsService {
             throw new Error('Only the owner can delete the group');
         }
 
+        const memberIds = Array.from(new Set([...group.members.map(m => m.toString()), userId]));
+
         // Delete all messages
         await GroupMessageModel.deleteMany({ group_id: groupId });
 
         // Delete group
         await GroupModel.deleteOne({ _id: groupId });
+
+        return { groupId, memberIds };
     }
 
     static async assertMember(groupId: string, userId: string): Promise<IGroup> {
