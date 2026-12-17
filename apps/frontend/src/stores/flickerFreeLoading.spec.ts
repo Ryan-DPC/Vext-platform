@@ -268,5 +268,18 @@ describe('flicker-free page loading', () => {
       // Once named, the uninstalled soundtrack is hidden like any other auxiliary app
       expect(names).toEqual(['Celeste', 'ARK: Survival Evolved'])
     })
+
+    it('hides uninstalled apps that neither the scan nor the Steam store can name', () => {
+      const store = useGameStore()
+      store.steamGames = [
+        { app_id: '311212', name: 'Steam Game (311212)' },
+        { app_id: '4356080', name: 'Steam Game (4356080)' },
+        { app_id: '999', name: 'Steam Game (999)', installed: true },
+        { app_id: '346110', name: 'ARK: Survival Evolved' }
+      ]
+      store.covers = { 'steam:311212': { poster: null, header: null, source: 'none', name: null } }
+      const names = store.allUnifiedGames.filter((g: any) => g.platform === 'steam').map((g: any) => g.game_name)
+      expect(names).toEqual(['Steam Game (999)', 'ARK: Survival Evolved'])
+    })
   })
 })
