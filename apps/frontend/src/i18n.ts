@@ -163,6 +163,11 @@ export const messages = {
                 deleteGroupMessage: 'Permanently delete {name} and its messages?',
                 deleteGroupConfirm: 'Delete'
             },
+            invite: {
+                message: '🎮 Join me on {game}!',
+                notInGame: 'Launch a game to invite your friends',
+                toGame: 'Invite to {game}'
+            },
             toasts: {
                 inviteSent: 'Invite sent to {name}',
                 requestAccepted: 'Friend request accepted',
@@ -347,6 +352,11 @@ export const messages = {
                 deleteGroupMessage: 'Supprimer définitivement {name} et ses messages ?',
                 deleteGroupConfirm: 'Supprimer'
             },
+            invite: {
+                message: '🎮 Rejoins-moi sur {game} !',
+                notInGame: 'Lance un jeu pour inviter tes amis',
+                toGame: 'Inviter sur {game}'
+            },
             toasts: {
                 inviteSent: 'Invitation envoyée à {name}',
                 requestAccepted: "Demande d'ami acceptée",
@@ -530,6 +540,11 @@ export const messages = {
                 deleteGroupTitle: 'Eliminar grupo',
                 deleteGroupMessage: '¿Eliminar definitivamente {name} y sus mensajes?',
                 deleteGroupConfirm: 'Eliminar'
+            },
+            invite: {
+                message: '🎮 ¡Únete a mí en {game}!',
+                notInGame: 'Inicia un juego para invitar a tus amigos',
+                toGame: 'Invitar a {game}'
             },
             toasts: {
                 inviteSent: 'Invitación enviada a {name}',

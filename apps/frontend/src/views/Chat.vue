@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import UsernameLabel from '@/components/UsernameLabel.vue'
+import { displayName } from '@/utils/username'
 import { avatarSrc, onAvatarError } from '@/utils/avatar'
 import { ref, computed, watch, onMounted, nextTick, onUnmounted } from 'vue'
 import { useRoute, RouterLink } from 'vue-router'
@@ -276,7 +278,7 @@ const formatTime = (date: string) => {
           class="friend-avatar"
         >
         <div class="friend-details">
-          <h2>{{ user.username }}</h2>
+          <h2><UsernameLabel :username="user.username" /></h2>
           <span class="status online">● En ligne</span>
         </div>
       </div>
@@ -316,7 +318,7 @@ const formatTime = (date: string) => {
         
         <!-- Typing Indicator -->
         <div v-if="isTyping" class="typing-indicator">
-          <span>{{ user?.username }} est en train d'écrire...</span>
+          <span>{{ displayName(user?.username) }} est en train d'écrire...</span>
         </div>
       </div>
     </div>

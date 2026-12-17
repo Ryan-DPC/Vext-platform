@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UsernameLabel from '@/components/UsernameLabel.vue'
 import { avatarSrc, onAvatarError } from '@/utils/avatar'
 import { ref, onMounted, computed } from 'vue'
 import { useFriendsStore } from '../stores/friendsStore'
@@ -306,7 +307,7 @@ function closePopup() {
                 ></span>
               </div>
               <div class="friend-details">
-                <div class="friend-name">{{ friend.username }}</div>
+                <div class="friend-name"><UsernameLabel :username="friend.username" /></div>
                 <div class="friend-status">
                   {{ formatFriendStatus(friend) }}
                 </div>
@@ -369,7 +370,7 @@ function closePopup() {
                 class="request-avatar"
               >
               <div class="request-info">
-                <div class="request-username">{{ request.username }}</div>
+                <div class="request-username"><UsernameLabel :username="request.username" /></div>
                 <div class="request-date">Demande d'ami</div>
               </div>
             </RouterLink>
