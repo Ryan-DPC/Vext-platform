@@ -25,3 +25,10 @@ const SOURCES = new Map(STICKERS.map((s) => [s.id, s.source]));
 export function stickerSource(id: string | null | undefined): ImageSourcePropType | undefined {
   return id ? SOURCES.get(id) : undefined;
 }
+
+export const QUICK_EMOJIS: readonly string[] = [
+  '😀', '😂', '😅', '😍', '😎', '🥺', '😭', '😡',
+  '🤯', '💀', '🔥', '✨', '🎉', '🏆', '🎮', '🕹️',
+  '🎯', '⚔️', '🛡️', '💣', '👍', '👎', '👏', '🙌',
+  '🙏', '💪', '❤️', '💔', '👀', '💯', '🤝', '🚀'
+];

@@ -218,7 +218,11 @@ export class GroupsService {
             id: msg._id.toString(),
             group_id: msg.group_id.toString(),
             user: msg.user_id,
-            content: msg.content,
+            content: msg.content || '',
+            image_url: msg.image_url ?? null,
+            audio_url: msg.audio_url ?? null,
+            audio_duration_ms: msg.audio_duration_ms ?? null,
+            sticker_id: msg.sticker_id ?? null,
             created_at: msg.created_at
         }));
     }

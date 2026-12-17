@@ -37,9 +37,9 @@ import { Strings } from '../i18n/strings';
 import { setActiveConversation } from '../services/notifications';
 import { ChatImageUpload, prepareChatImage } from '../utils/chatImage';
 import { clampVoiceDuration, formatDuration, MAX_VOICE_DURATION_MS, MIN_VOICE_DURATION_MS } from '../utils/chatVoice';
-import { STICKERS, stickerSource } from '../constants/stickers';
+import { STICKERS, QUICK_EMOJIS, stickerSource } from '../constants/stickers';
 import { VoiceMessagePlayer } from '../components/VoiceMessagePlayer';
-import { ChatMessage } from '../types/vext';
+import { ChatMessage, GroupMessage } from '../types/vext';
 
 /** Fallback refresh of the history while the WebSocket is down (real time comes from the socket). */
 const HISTORY_POLL_INTERVAL_MS = 30000;
@@ -59,7 +59,7 @@ function safeMediaUrl(value: unknown): string | undefined {
 }
 
 /** Media fields of a message coming from the API or the WebSocket. */
-function mediaFromServer(m: Partial<ChatMessage>) {
+function mediaFromServer(m: Partial<ChatMessage & GroupMessage>) {
   return {
     imageUrl: safeMediaUrl(m.image_url),
     audioUrl: safeMediaUrl(m.audio_url),
@@ -105,6 +105,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
   const [pendingImage, setPendingImage] = useState<ChatImageUpload | null>(null);
   const [sendingMedia, setSendingMedia] = useState(false);
   const [showStickers, setShowStickers] = useState(false);
+  const [pickerTab, setPickerTab] = useState<'stickers' | 'emojis'>('stickers');
   const [isRecordingVoice, setIsRecordingVoice] = useState(false);
   const recorder = useAudioRecorder(VOICE_RECORDING_OPTIONS);
   const recorderState = useAudioRecorderState(recorder, 250);
@@ -149,6 +150,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
           return {
             id: m.id,
             content: m.content,
+            ...mediaFromServer(m),
             createdAt: m.created_at,
             isFromMe: senderId === user?.id,
             senderName: m.user?.username
@@ -218,17 +220,26 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
       if (String(data?.group_id) !== target.group.id) return;
       const senderId = String(data.user?.id || data.user?._id || '');
       const isMe = senderId === user?.id;
+      const incomingMedia = mediaFromServer(data);
 
       setMessages((prev) => {
         if (prev.some((m) => m.id === String(data.id))) return prev;
-        // Replace optimistic message from me if content matches
+        // Replace optimistic message from me if media or content matches
         if (isMe) {
-          const tempIdx = prev.findIndex((m) => m.id.startsWith('temp-') && m.content === data.content);
+          const tempIdx = prev.findIndex((m) => {
+            if (!m.id.startsWith('temp-')) return false;
+            if (incomingMedia.stickerId && m.stickerId === incomingMedia.stickerId) return true;
+            if (m.pending && ((incomingMedia.imageUrl && m.imageUrl) || (incomingMedia.audioUrl && m.audioUrl))) {
+              return true;
+            }
+            return !incomingMedia.imageUrl && !incomingMedia.audioUrl && !incomingMedia.stickerId && m.content === data.content;
+          });
           if (tempIdx >= 0) {
             const copy = [...prev];
             copy[tempIdx] = {
               id: String(data.id),
               content: String(data.content || ''),
+              ...incomingMedia,
               createdAt: String(data.created_at || new Date().toISOString()),
               isFromMe: true,
               senderName: data.user?.username
@@ -241,6 +252,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
           {
             id: String(data.id || `grp-${Date.now()}`),
             content: String(data.content || ''),
+            ...incomingMedia,
             createdAt: String(data.created_at || new Date().toISOString()),
             isFromMe: isMe,
             senderName: data.user?.username
@@ -280,7 +292,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
    */
   const sendMedia = async (
     optimistic: Partial<UnifiedMessage>,
-    send: () => Promise<ChatMessage>,
+    send: () => Promise<ChatMessage | GroupMessage>,
     errorTitle: string,
     errorFallback: string
   ) => {
@@ -329,28 +341,33 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
     }
   };
 
-  const sendImage = (friendId: string, image: ChatImageUpload, caption: string) =>
+  const sendImage = (image: ChatImageUpload, caption: string) =>
     sendMedia(
       { content: caption, imageUrl: image.uri },
-      () => apiClient.sendImageMessage(friendId, image, caption),
+      () =>
+        target.type === 'friend'
+          ? apiClient.sendImageMessage(target.friend.id, image, caption)
+          : apiClient.sendGroupImageMessage(target.group.id, image, caption),
       t.chat.imageTitle,
       t.chat.imageFailed
     );
 
   const sendSticker = (stickerId: string) => {
     setShowStickers(false);
-    if (target.type !== 'friend' || sendingMedia) return;
-    const friendId = target.friend.id;
+    if (sendingMedia) return;
     void sendMedia(
       { stickerId },
-      () => apiClient.sendStickerMessage(friendId, stickerId),
+      () =>
+        target.type === 'friend'
+          ? apiClient.sendStickerMessage(target.friend.id, stickerId)
+          : apiClient.sendGroupStickerMessage(target.group.id, stickerId),
       t.chat.stickers,
       t.chat.stickerFailed
     );
   };
 
   const startVoiceRecording = async () => {
-    if (target.type !== 'friend' || sendingMedia || isRecordingVoice) return;
+    if (sendingMedia || isRecordingVoice) return;
     const permission = await requestRecordingPermissionsAsync();
     if (!permission.granted) {
       Alert.alert(t.chat.voiceTitle, t.chat.voicePermission);
@@ -388,14 +405,15 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
   };
 
   const sendVoice = async () => {
-    if (target.type !== 'friend') return;
-    const friendId = target.friend.id;
     const recording = await finishVoiceRecording(true);
     if (!recording) return;
     const audio = { uri: recording.uri, mimeType: 'audio/mp4', fileName: 'voice.m4a' };
     await sendMedia(
       { audioUrl: recording.uri, audioDurationMs: recording.durationMs },
-      () => apiClient.sendVoiceMessage(friendId, audio, recording.durationMs),
+      () =>
+        target.type === 'friend'
+          ? apiClient.sendVoiceMessage(target.friend.id, audio, recording.durationMs)
+          : apiClient.sendGroupVoiceMessage(target.group.id, audio, recording.durationMs),
       t.chat.voiceTitle,
       t.chat.voiceFailed
     );
@@ -424,12 +442,12 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
   const handleSend = async () => {
     const content = draft.trim();
 
-    if (pendingImage && target.type === 'friend') {
+    if (pendingImage) {
       if (sendingMedia) return;
       const image = pendingImage;
       setPendingImage(null);
       setDraft('');
-      await sendImage(target.friend.id, image, content);
+      await sendImage(image, content);
       return;
     }
 
@@ -479,7 +497,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
   };
 
   const hasDraft = draft.trim().length > 0 || !!pendingImage;
-  const canAttachMedia = target.type === 'friend';
+  const canAttachMedia = true;
 
   const renderMessage = ({ item, index }: { item: UnifiedMessage; index: number }) => {
     const prev = messages[index - 1];
@@ -649,16 +667,50 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
         ) : null}
         {showStickers && canAttachMedia ? (
           <View style={styles.stickerPanel}>
-            {STICKERS.map((sticker) => (
+            <View style={styles.pickerTabs}>
               <TouchableOpacity
-                key={sticker.id}
-                style={styles.stickerOption}
-                onPress={() => sendSticker(sticker.id)}
-                accessibilityLabel={sticker.label}
+                style={[styles.pickerTab, pickerTab === 'stickers' && styles.pickerTabActive]}
+                onPress={() => setPickerTab('stickers')}
               >
-                <Image source={sticker.source} style={styles.stickerOptionImage} resizeMode="contain" />
+                <Text style={[styles.pickerTabText, pickerTab === 'stickers' && styles.pickerTabTextActive]}>
+                  {t.chat.stickers}
+                </Text>
               </TouchableOpacity>
-            ))}
+              <TouchableOpacity
+                style={[styles.pickerTab, pickerTab === 'emojis' && styles.pickerTabActive]}
+                onPress={() => setPickerTab('emojis')}
+              >
+                <Text style={[styles.pickerTabText, pickerTab === 'emojis' && styles.pickerTabTextActive]}>
+                  {t.chat.emojis}
+                </Text>
+              </TouchableOpacity>
+            </View>
+            {pickerTab === 'stickers' ? (
+              <View style={styles.stickerGrid}>
+                {STICKERS.map((sticker) => (
+                  <TouchableOpacity
+                    key={sticker.id}
+                    style={styles.stickerOption}
+                    onPress={() => sendSticker(sticker.id)}
+                    accessibilityLabel={sticker.label}
+                  >
+                    <Image source={sticker.source} style={styles.stickerOptionImage} resizeMode="contain" />
+                  </TouchableOpacity>
+                ))}
+              </View>
+            ) : (
+              <View style={styles.stickerGrid}>
+                {QUICK_EMOJIS.map((emoji) => (
+                  <TouchableOpacity
+                    key={emoji}
+                    style={styles.emojiOption}
+                    onPress={() => setDraft((prev) => prev + emoji)}
+                  >
+                    <Text style={styles.emojiText}>{emoji}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )}
           </View>
         ) : null}
         {isRecordingVoice ? (
@@ -900,15 +952,40 @@ const useStyles = createThemedStyles((colors) =>
     height: STICKER_SIZE
   },
   stickerPanel: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
     marginBottom: 8,
     padding: 8,
     borderRadius: 18,
     borderWidth: 1,
     borderColor: colors.border,
     backgroundColor: colors.bgCard
+  },
+  pickerTabs: {
+    flexDirection: 'row',
+    gap: 6,
+    marginBottom: 8
+  },
+  pickerTab: {
+    flex: 1,
+    paddingVertical: 6,
+    borderRadius: 10,
+    alignItems: 'center',
+    backgroundColor: 'transparent'
+  },
+  pickerTabActive: {
+    backgroundColor: colors.pink
+  },
+  pickerTabText: {
+    fontFamily: fonts.semiBold,
+    fontSize: 13,
+    color: colors.textSecondary
+  },
+  pickerTabTextActive: {
+    color: colors.onAccent
+  },
+  stickerGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between'
   },
   stickerOption: {
     width: '25%',
@@ -918,6 +995,15 @@ const useStyles = createThemedStyles((colors) =>
   stickerOptionImage: {
     width: '100%',
     height: '100%'
+  },
+  emojiOption: {
+    width: '12.5%',
+    aspectRatio: 1,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  emojiText: {
+    fontSize: 22
   },
   recordingInfo: {
     flex: 1,

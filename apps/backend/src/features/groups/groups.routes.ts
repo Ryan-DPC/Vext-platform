@@ -4,6 +4,89 @@ import { JWT_SECRET } from '../../config/jwt';
 import { GroupsService } from './groups.service';
 import { relayToUsers } from '../../services/wsRelay';
 import { sendPushToUsers } from '@vext/database';
+import { CHAT_CAPTION_MAX_LENGTH, MAX_VOICE_DURATION_MS, messagePreview } from '../chat/chat.service';
+import { STICKER_IDS } from '../chat/chat.stickers';
+import { deleteStoredMediaFile, detectImageExt, storeMediaFile } from '../../utils/media';
+import { detectAudioExt } from '../../utils/audio';
+import { allow } from '../../utils/rateLimit';
+import { OBJECT_ID_PATTERN } from '../../utils/validation';
+import { logger } from '../../utils/logger';
+
+export const MAX_GROUP_IMAGE_BYTES = 5 * 1024 * 1024;
+export const MAX_GROUP_AUDIO_BYTES = 3 * 1024 * 1024;
+const GROUP_IMAGE_FOLDER = 'chat';
+const GROUP_AUDIO_FOLDER = 'chat-audio';
+const MEDIA_RATE_WINDOW_MS = 10 * 60 * 1000;
+const IMAGE_RATE_MAX = 20;
+const VOICE_RATE_MAX = 30;
+const STICKER_RATE_MAX = 60;
+const OBJECT_ID_RE = new RegExp(OBJECT_ID_PATTERN);
+
+type RouteSet = { status?: number | string };
+type Failure = { error: { status: number; message: string } };
+type FormDataLike = Awaited<ReturnType<Request['formData']>>;
+const fail = (status: number, message: string): Failure => ({ error: { status, message } });
+
+function respond<T>(set: RouteSet, result: T | Failure) {
+    if (result && typeof result === 'object' && 'error' in (result as any)) {
+        const { status, message } = (result as Failure).error;
+        set.status = status;
+        return { message };
+    }
+    return result as T;
+}
+
+async function readMultipart(request: Request, rateKey: string, rateMax: number): Promise<FormDataLike | Failure> {
+    if (!(request.headers.get('content-type') || '').includes('multipart/form-data')) {
+        return fail(415, 'multipart/form-data attendu.');
+    }
+    if (!allow(rateKey, rateMax, MEDIA_RATE_WINDOW_MS)) {
+        return fail(429, 'Trop de messages envoyés, réessayez dans quelques minutes.');
+    }
+    try {
+        return await request.formData();
+    } catch {
+        return fail(400, 'Formulaire invalide.');
+    }
+}
+
+function deliverGroupMessage(groupId: string, user: any, message: any, group: any) {
+    const userId = String(user?.id);
+    const username = String(user?.username || '');
+    const members = Array.isArray(group?.members) ? group.members : [];
+    const senderMember = members.find((m: any) => String(m?.id || m?._id || m) === userId);
+    const memberIds: string[] = members
+        .map((m: any) => String(m?.id || m?._id || m))
+        .filter(Boolean);
+
+    const payload = {
+        id: String(message._id),
+        group_id: groupId,
+        user: {
+            id: userId,
+            username: senderMember?.username || username,
+            profile_pic: senderMember?.profile_pic
+        },
+        content: message.content || '',
+        image_url: message.image_url ?? null,
+        audio_url: message.audio_url ?? null,
+        audio_duration_ms: message.audio_duration_ms ?? null,
+        sticker_id: message.sticker_id ?? null,
+        created_at: (message.created_at ? new Date(message.created_at) : new Date()).toISOString()
+    };
+
+    // Members get the same live event as for a WebSocket message (sender included, to confirm it).
+    void relayToUsers(memberIds.length ? memberIds : [userId], 'group:message-received', payload);
+    void sendPushToUsers(memberIds.filter((id) => id !== userId), {
+        kind: 'group',
+        groupId,
+        groupName: String(group?.name || ''),
+        fromUsername: payload.user.username,
+        content: messagePreview(payload)
+    });
+
+    return payload;
+}
 
 export const groupsRoutes = new Elysia({ prefix: '/api/groups' })
     .use(jwt({
@@ -101,7 +184,6 @@ export const groupsRoutes = new Elysia({ prefix: '/api/groups' })
         // Send a message over HTTP (fallback when the WebSocket is unavailable)
         .post('/:groupId/messages', async ({ params: { groupId }, body, user, set }) => {
             const userId = String((user as any).id);
-            const username = String((user as any).username || '');
             const content = body.content.trim();
             if (!content) {
                 set.status = 400;
@@ -110,32 +192,131 @@ export const groupsRoutes = new Elysia({ prefix: '/api/groups' })
             try {
                 const message: any = await GroupsService.sendMessage(groupId, userId, content);
                 const group: any = await GroupsService.getGroup(groupId, userId).catch(() => null);
-                const memberIds: string[] = (group?.members || [])
-                    .map((m: any) => String(m?.id || m?._id || m))
-                    .filter(Boolean);
-                const payload = {
-                    id: String(message._id),
-                    group_id: groupId,
-                    user: { id: userId, username },
-                    content: message.content,
-                    created_at: message.created_at
-                };
-                // Members get the same live event as for a WebSocket message (sender included, to confirm it).
-                void relayToUsers(memberIds.length ? memberIds : [userId], 'group:message-received', payload);
-                void sendPushToUsers(memberIds.filter((id) => id !== userId), {
-                    kind: 'group',
-                    groupId,
-                    groupName: String(group?.name || ''),
-                    fromUsername: username,
-                    content: message.content
-                });
-                return payload;
+                return deliverGroupMessage(groupId, user, message, group);
             } catch (err: any) {
                 set.status = 403;
                 return { message: err.message };
             }
         }, {
             body: t.Object({ content: t.String({ minLength: 1, maxLength: 2000 }) })
+        })
+
+        // Send an image in a group (multipart: `image`, optional `caption`)
+        .post('/:groupId/messages/image', async ({ params: { groupId }, request, user, set }) => {
+            const userId = String((user as any).id);
+            if (!OBJECT_ID_RE.test(groupId)) return respond(set, fail(400, 'Groupe invalide.'));
+
+            const form = await readMultipart(request, `group-image:${userId}`, IMAGE_RATE_MAX);
+            if ('error' in form) return respond(set, form);
+
+            const caption = form.get('caption') ?? '';
+            const file = form.get('image');
+
+            if (typeof caption !== 'string' || caption.length > CHAT_CAPTION_MAX_LENGTH) {
+                return respond(set, fail(400, `Légende invalide (${CHAT_CAPTION_MAX_LENGTH} caractères maximum).`));
+            }
+            if (!(file instanceof File)) return respond(set, fail(400, 'Image manquante.'));
+            if (file.size > MAX_GROUP_IMAGE_BYTES) return respond(set, fail(413, 'Image trop lourde (5 Mo maximum).'));
+
+            const bytes = new Uint8Array(await file.arrayBuffer());
+            const ext = detectImageExt(bytes);
+            if (!ext) return respond(set, fail(400, 'Format non supporté (PNG, JPEG, GIF ou WebP).'));
+
+            let group: any;
+            try {
+                group = await GroupsService.getGroup(groupId, userId);
+            } catch (err: any) {
+                return respond(set, fail(403, err?.message || 'Accès refusé.'));
+            }
+
+            let url: string;
+            try {
+                url = await storeMediaFile(GROUP_IMAGE_FOLDER, bytes, ext);
+            } catch (err: any) {
+                logger.error(`[groups] image storage failed: ${err?.message || err}`);
+                return respond(set, fail(500, "Impossible d'enregistrer le fichier."));
+            }
+
+            try {
+                const message = await GroupsService.sendImageMessage(groupId, userId, url, caption);
+                return deliverGroupMessage(groupId, user, message, group);
+            } catch (err: any) {
+                deleteStoredMediaFile(GROUP_IMAGE_FOLDER, url);
+                return respond(set, fail(400, err?.message || "Impossible d'envoyer l'image."));
+            }
+        })
+
+        // Send a voice note in a group (multipart: `audio`, `durationMs`)
+        .post('/:groupId/messages/voice', async ({ params: { groupId }, request, user, set }) => {
+            const userId = String((user as any).id);
+            if (!OBJECT_ID_RE.test(groupId)) return respond(set, fail(400, 'Groupe invalide.'));
+
+            const form = await readMultipart(request, `group-voice:${userId}`, VOICE_RATE_MAX);
+            if ('error' in form) return respond(set, form);
+
+            const durationRaw = form.get('durationMs');
+            const file = form.get('audio');
+            const durationMs = typeof durationRaw === 'string' && /^\d{1,7}$/.test(durationRaw) ? Number(durationRaw) : NaN;
+
+            if (!Number.isInteger(durationMs) || durationMs < 1 || durationMs > MAX_VOICE_DURATION_MS) {
+                return respond(set, fail(400, 'Durée invalide (2 minutes maximum).'));
+            }
+            if (!(file instanceof File)) return respond(set, fail(400, 'Audio manquant.'));
+            if (file.size > MAX_GROUP_AUDIO_BYTES) return respond(set, fail(413, 'Message vocal trop lourd (3 Mo maximum).'));
+
+            const bytes = new Uint8Array(await file.arrayBuffer());
+            const ext = detectAudioExt(bytes);
+            if (!ext) return respond(set, fail(400, 'Format audio non supporté.'));
+
+            let group: any;
+            try {
+                group = await GroupsService.getGroup(groupId, userId);
+            } catch (err: any) {
+                return respond(set, fail(403, err?.message || 'Accès refusé.'));
+            }
+
+            let url: string;
+            try {
+                url = await storeMediaFile(GROUP_AUDIO_FOLDER, bytes, ext);
+            } catch (err: any) {
+                logger.error(`[groups] audio storage failed: ${err?.message || err}`);
+                return respond(set, fail(500, "Impossible d'enregistrer le fichier."));
+            }
+
+            try {
+                const message = await GroupsService.sendVoiceMessage(groupId, userId, url, durationMs);
+                return deliverGroupMessage(groupId, user, message, group);
+            } catch (err: any) {
+                deleteStoredMediaFile(GROUP_AUDIO_FOLDER, url);
+                return respond(set, fail(400, err?.message || "Impossible d'envoyer le message vocal."));
+            }
+        })
+
+        // Send a sticker from the built-in pack in a group
+        .post('/:groupId/messages/sticker', async ({ params: { groupId }, body, user, set }) => {
+            const userId = String((user as any).id);
+            if (!OBJECT_ID_RE.test(groupId)) return respond(set, fail(400, 'Groupe invalide.'));
+            if (!allow(`group-sticker:${userId}`, STICKER_RATE_MAX, MEDIA_RATE_WINDOW_MS)) {
+                return respond(set, fail(429, 'Trop de messages envoyés, réessayez dans quelques minutes.'));
+            }
+
+            let group: any;
+            try {
+                group = await GroupsService.getGroup(groupId, userId);
+            } catch (err: any) {
+                return respond(set, fail(403, err?.message || 'Accès refusé.'));
+            }
+
+            try {
+                const message = await GroupsService.sendStickerMessage(groupId, userId, body.stickerId);
+                return deliverGroupMessage(groupId, user, message, group);
+            } catch (err: any) {
+                return respond(set, fail(400, err?.message || "Impossible d'envoyer le sticker."));
+            }
+        }, {
+            body: t.Object({
+                stickerId: t.Union(STICKER_IDS.map((id) => t.Literal(id)))
+            })
         })
 
         // Get messages

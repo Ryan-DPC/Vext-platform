@@ -107,6 +107,10 @@ export interface GroupMessage {
     profile_pic?: string | null;
   };
   content: string;
+  image_url?: string | null;
+  audio_url?: string | null;
+  audio_duration_ms?: number | null;
+  sticker_id?: string | null;
   created_at: string;
 }
 

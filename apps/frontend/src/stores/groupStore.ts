@@ -22,7 +22,7 @@ export interface Group {
     updated_at: string;
 }
 
-interface GroupMessage {
+export interface GroupMessage {
     id: string;
     group_id: string;
     user: {
@@ -31,7 +31,12 @@ interface GroupMessage {
         profile_pic?: string;
     };
     content: string;
+    image_url?: string | null;
+    audio_url?: string | null;
+    audio_duration_ms?: number | null;
+    sticker_id?: string | null;
     created_at: string;
+    pending?: boolean;
 }
 
 export const useGroupStore = defineStore('groups', {
@@ -162,13 +167,61 @@ export const useGroupStore = defineStore('groups', {
             }
         },
 
+        addOptimisticMessage(groupId: string, message: GroupMessage) {
+            if (!this.messages[groupId]) {
+                this.messages[groupId] = [];
+            }
+            this.messages[groupId].push(message);
+        },
+
+        reconcileOptimisticMessage(groupId: string, tempId: string, saved: GroupMessage) {
+            const list = this.messages[groupId];
+            if (!list) {
+                this.messages[groupId] = [saved];
+                return;
+            }
+            if (list.some(m => m.id === saved.id)) {
+                this.messages[groupId] = list.filter(m => m.id !== tempId);
+                return;
+            }
+            const idx = list.findIndex(m => m.id === tempId);
+            if (idx !== -1) {
+                list[idx] = saved;
+            } else {
+                list.push(saved);
+            }
+        },
+
+        removeOptimisticMessage(groupId: string, tempId: string) {
+            const list = this.messages[groupId];
+            if (!list) return;
+            this.messages[groupId] = list.filter(m => m.id !== tempId);
+        },
+
         // WebSocket event handlers
         handleMessageReceived(message: GroupMessage) {
             const groupId = message.group_id;
             if (!this.messages[groupId]) {
                 this.messages[groupId] = [];
             }
-            this.messages[groupId].push(message);
+            const list = this.messages[groupId];
+            if (list.some(m => m.id === message.id)) return;
+
+            const incomingAuthor = String(message.user?.id || '');
+            const tempIdx = list.findIndex(m => {
+                if (!String(m.id).startsWith('temp-') || String(m.user?.id || '') !== incomingAuthor) return false;
+                if (message.sticker_id && m.sticker_id === message.sticker_id) return true;
+                if (m.pending && ((message.image_url && m.image_url) || (message.audio_url && m.audio_url))) return true;
+                return !message.image_url && !message.audio_url && !message.sticker_id
+                    && !m.image_url && !m.audio_url && !m.sticker_id
+                    && m.content.trim() === message.content.trim();
+            });
+
+            if (tempIdx !== -1) {
+                list[tempIdx] = message;
+                return;
+            }
+            list.push(message);
         },
 
         setupWebSocketListeners() {

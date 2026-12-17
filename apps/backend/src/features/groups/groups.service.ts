@@ -4,8 +4,19 @@ import { UserModel } from '@vext/database';
 import mongoose from 'mongoose';
 import { FriendModel } from '../friends/friends.model';
 import { computePresence, type PresenceStatus } from '../presence/presence.service';
+import { CHAT_CAPTION_MAX_LENGTH, MAX_VOICE_DURATION_MS } from '../chat/chat.service';
+import { isStickerId } from '../chat/chat.stickers';
 
 const MEMBER_FIELDS = { username: 1, profile_pic: 1, socket_id: 1, is_bot: 1, presence: 1 };
+
+function groupMediaFields(msg: any) {
+    return {
+        image_url: msg.image_url ?? null,
+        audio_url: msg.audio_url ?? null,
+        audio_duration_ms: msg.audio_duration_ms ?? null,
+        sticker_id: msg.sticker_id ?? null
+    };
+}
 
 export interface GroupMemberDto {
     id: string;
@@ -184,11 +195,11 @@ export class GroupsService {
         await GroupModel.deleteOne({ _id: groupId });
     }
 
-    /**
-     * Get message history
-     */
-    static async getMessages(groupId: string, userId: string, limit = 50): Promise<any[]> {
-        // Verify user is a member
+    static async assertMember(groupId: string, userId: string): Promise<IGroup> {
+        if (!mongoose.Types.ObjectId.isValid(groupId)) {
+            throw new Error('Group not found');
+        }
+
         const group = await GroupModel.findById(groupId);
         if (!group) {
             throw new Error('Group not found');
@@ -198,6 +209,15 @@ export class GroupsService {
         if (!isMember) {
             throw new Error('You are not a member of this group');
         }
+
+        return group;
+    }
+
+    /**
+     * Get message history
+     */
+    static async getMessages(groupId: string, userId: string, limit = 50): Promise<any[]> {
+        await GroupsService.assertMember(groupId, userId);
 
         const messages = await GroupMessageModel.find({ group_id: groupId })
             .sort({ created_at: -1 })
@@ -209,7 +229,8 @@ export class GroupsService {
             id: msg._id.toString(),
             group_id: msg.group_id.toString(),
             user: msg.user_id,
-            content: msg.content,
+            content: msg.content || '',
+            ...groupMediaFields(msg),
             created_at: msg.created_at
         }));
     }
@@ -218,16 +239,7 @@ export class GroupsService {
      * Send a message (used by WebSocket handler)
      */
     static async sendMessage(groupId: string, userId: string, content: string): Promise<IGroupMessage> {
-        // Verify user is a member
-        const group = await GroupModel.findById(groupId);
-        if (!group) {
-            throw new Error('Group not found');
-        }
-
-        const isMember = group.members.some(m => m.toString() === userId);
-        if (!isMember) {
-            throw new Error('You are not a member of this group');
-        }
+        await GroupsService.assertMember(groupId, userId);
 
         const message = await GroupMessageModel.create({
             group_id: groupId,
@@ -236,5 +248,55 @@ export class GroupsService {
         });
 
         return message;
+    }
+
+    /**
+     * Saves a group message carrying an already stored image, with an optional caption.
+     * The image URL is always produced by the server, never taken from the client.
+     */
+    static async sendImageMessage(groupId: string, userId: string, imageUrl: string, caption = ''): Promise<IGroupMessage> {
+        const content = caption.trim();
+        if (content.length > CHAT_CAPTION_MAX_LENGTH) {
+            throw new Error(`La légende ne peut pas dépasser ${CHAT_CAPTION_MAX_LENGTH} caractères`);
+        }
+        await GroupsService.assertMember(groupId, userId);
+
+        return await GroupMessageModel.create({
+            group_id: groupId,
+            user_id: userId,
+            content,
+            image_url: imageUrl
+        });
+    }
+
+    /** Saves a group voice note already validated and stored by the route. */
+    static async sendVoiceMessage(groupId: string, userId: string, audioUrl: string, durationMs: number): Promise<IGroupMessage> {
+        if (!Number.isInteger(durationMs) || durationMs < 1 || durationMs > MAX_VOICE_DURATION_MS) {
+            throw new Error('Durée du message vocal invalide');
+        }
+        await GroupsService.assertMember(groupId, userId);
+
+        return await GroupMessageModel.create({
+            group_id: groupId,
+            user_id: userId,
+            content: '',
+            audio_url: audioUrl,
+            audio_duration_ms: durationMs
+        });
+    }
+
+    /** Saves a group sticker from the built-in pack. */
+    static async sendStickerMessage(groupId: string, userId: string, stickerId: string): Promise<IGroupMessage> {
+        if (!isStickerId(stickerId)) {
+            throw new Error('Sticker inconnu');
+        }
+        await GroupsService.assertMember(groupId, userId);
+
+        return await GroupMessageModel.create({
+            group_id: groupId,
+            user_id: userId,
+            content: '',
+            sticker_id: stickerId
+        });
     }
 }

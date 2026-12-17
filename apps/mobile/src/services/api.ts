@@ -374,6 +374,38 @@ class VextApiClient {
     });
   }
 
+  /** Uploads a local image as a group message. */
+  async sendGroupImageMessage(
+    groupId: string,
+    image: { uri: string; mimeType: string; fileName: string },
+    caption = ''
+  ): Promise<GroupMessage> {
+    const form = new FormData();
+    form.append('image', { uri: image.uri, type: image.mimeType, name: image.fileName } as unknown as Blob);
+    if (caption.trim()) form.append('caption', caption.trim());
+    return await this.uploadMultipart<GroupMessage>(`/groups/${encodeURIComponent(groupId)}/messages/image`, form);
+  }
+
+  /** Uploads a recorded voice note as a group message. */
+  async sendGroupVoiceMessage(
+    groupId: string,
+    audio: { uri: string; mimeType: string; fileName: string },
+    durationMs: number
+  ): Promise<GroupMessage> {
+    const form = new FormData();
+    form.append('durationMs', String(durationMs));
+    form.append('audio', { uri: audio.uri, type: audio.mimeType, name: audio.fileName } as unknown as Blob);
+    return await this.uploadMultipart<GroupMessage>(`/groups/${encodeURIComponent(groupId)}/messages/voice`, form);
+  }
+
+  /** Sends a sticker from the built-in pack as a group message. */
+  async sendGroupStickerMessage(groupId: string, stickerId: string): Promise<GroupMessage> {
+    return await this.request<GroupMessage>(`/groups/${encodeURIComponent(groupId)}/messages/sticker`, {
+      method: 'POST',
+      body: { stickerId }
+    });
+  }
+
   async getGroupMessages(groupId: string): Promise<GroupMessage[]> {
     const data = await this.request<any>(`/groups/${encodeURIComponent(groupId)}/messages`);
     return Array.isArray(data) ? (data as GroupMessage[]) : [];
