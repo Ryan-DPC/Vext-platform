@@ -6,6 +6,8 @@ import axios from 'axios'
 import { socketService } from '../services/socket'
 import ChatMessageMedia from '../components/ChatMessageMedia.vue'
 import ChatStickerPicker from '../components/ChatStickerPicker.vue'
+import ChatGroupInviteLink from '../components/ChatGroupInviteLink.vue'
+import { parseGroupInviteLink } from '../utils/groupInvite'
 import { useChatImageDraft } from '../composables/useChatImageDraft'
 import { formatDuration, useVoiceRecorder } from '../composables/useVoiceRecorder'
 import {
@@ -309,7 +311,11 @@ const formatTime = (date: string) => {
             }]"
           >
             <ChatMessageMedia :message="message" @loaded="scrollToBottom" />
-            <p v-if="message.content">{{ message.content }}</p>
+            <ChatGroupInviteLink
+              v-if="message.content && parseGroupInviteLink(message.content)"
+              :content="message.content"
+            />
+            <p v-else-if="message.content">{{ message.content }}</p>
             <span class="message-time">{{ formatTime(message.created_at) }}</span>
           </div>
         </div>

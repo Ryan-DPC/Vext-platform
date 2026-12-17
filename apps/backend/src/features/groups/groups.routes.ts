@@ -141,6 +141,51 @@ export const groupsRoutes = new Elysia({ prefix: '/api/groups' })
             return await GroupsService.getMyGroups((user as any).id);
         })
 
+        // Get group invitation preview details
+        .get('/invites/:token', async ({ params: { token }, user, set }) => {
+            try {
+                return await GroupsService.getInvite(token, String((user as any).id));
+            } catch (err: any) {
+                set.status = typeof err?.status === 'number' ? err.status : 400;
+                return { message: err?.message || 'Invitation introuvable' };
+            }
+        })
+
+        // Accept group invitation by token
+        .post('/invites/:token/accept', async ({ params: { token }, user, set }) => {
+            try {
+                const userId = String((user as any).id);
+                const result = await GroupsService.acceptInvite(token, userId);
+                const memberIds = Array.isArray(result.group?.members)
+                    ? result.group.members.map((m: any) => String(m.id)).filter(Boolean)
+                    : [];
+                if (memberIds.length > 0) {
+                    void relayToUsers(memberIds, 'group:member-joined', {
+                        groupId: result.group.id,
+                        memberId: userId,
+                        inviterId: result.inviterId,
+                        group: result.group
+                    });
+                }
+                return { success: true, status: result.status, group: result.group };
+            } catch (err: any) {
+                set.status = typeof err?.status === 'number' ? err.status : 400;
+                return { message: err?.message || "Impossible d'accepter l'invitation" };
+            }
+        })
+
+        // Decline group invitation by token
+        .post('/invites/:token/decline', async ({ params: { token }, user, set }) => {
+            try {
+                const userId = String((user as any).id);
+                const result = await GroupsService.declineInvite(token, userId);
+                return { success: true, status: result.status };
+            } catch (err: any) {
+                set.status = typeof err?.status === 'number' ? err.status : 400;
+                return { message: err?.message || "Impossible de refuser l'invitation" };
+            }
+        })
+
         // Get group details
         .get('/:groupId', async ({ params: { groupId }, user, set }) => {
             try {
@@ -151,24 +196,38 @@ export const groupsRoutes = new Elysia({ prefix: '/api/groups' })
             }
         })
 
-        // Invite member
+        // Invite member (creates a pending invite and delivers the invite link via DM)
         .post('/:groupId/invite', async ({ params: { groupId }, body, user, set }) => {
             const { friendId } = body;
             try {
                 const inviterId = String((user as any).id);
-                const group = await GroupsService.inviteMember(groupId, inviterId, friendId);
-                const memberIds = Array.isArray(group?.members)
-                    ? group.members.map((m: any) => String(m.id)).filter(Boolean)
-                    : [];
-                if (memberIds.length > 0) {
-                    void relayToUsers(memberIds, 'group:member-joined', {
-                        groupId,
-                        memberId: friendId,
-                        inviterId,
-                        group
-                    });
-                }
-                return { success: true, message: 'Member invited successfully', group };
+                const inviterUsername = String((user as any).username || '');
+                const result = await GroupsService.inviteMember(groupId, inviterId, friendId);
+                const dmPayload = {
+                    ...result.dmMessage,
+                    from_user_id: inviterId,
+                    to_user_id: friendId,
+                    from_username: inviterUsername,
+                    created_at: (result.dmMessage.created_at
+                        ? new Date(result.dmMessage.created_at)
+                        : new Date()
+                    ).toISOString(),
+                    is_from_me: false
+                };
+                void relayToUsers([friendId], 'chat:message-received', dmPayload);
+                void sendPushToUsers([friendId], {
+                    kind: 'chat',
+                    fromUserId: inviterId,
+                    fromUsername: inviterUsername,
+                    content: result.dmMessage.content
+                });
+                return {
+                    success: true,
+                    invited: true,
+                    message: 'Invitation sent successfully',
+                    invite: result.invite,
+                    group: result.group
+                };
             } catch (err: any) {
                 set.status = 400;
                 return { message: err.message };

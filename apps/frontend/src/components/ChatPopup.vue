@@ -5,6 +5,8 @@ import axios from 'axios'
 import { socketService } from '../services/socket'
 import ChatMessageMedia from './ChatMessageMedia.vue'
 import ChatStickerPicker from './ChatStickerPicker.vue'
+import ChatGroupInviteLink from './ChatGroupInviteLink.vue'
+import { parseGroupInviteLink } from '../utils/groupInvite'
 import { useChatImageDraft } from '../composables/useChatImageDraft'
 import { formatDuration, useVoiceRecorder } from '../composables/useVoiceRecorder'
 import {
@@ -268,7 +270,12 @@ watch(() => props.friend, () => {
             }]"
           >
             <ChatMessageMedia :message="msg" :image-max-height="180" :sticker-size="110" @loaded="scrollToBottom" />
-            <span v-if="msg.content" class="bubble-text">{{ msg.content }}</span>
+            <ChatGroupInviteLink
+              v-if="msg.content && parseGroupInviteLink(msg.content)"
+              :content="msg.content"
+              compact
+            />
+            <span v-else-if="msg.content" class="bubble-text">{{ msg.content }}</span>
           </div>
         </div>
       </div>

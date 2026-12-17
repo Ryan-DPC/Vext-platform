@@ -1,11 +1,35 @@
+import { randomBytes } from 'node:crypto';
 import GroupModel, { IGroup } from './group.model';
 import GroupMessageModel, { IGroupMessage } from './groupMessage.model';
+import GroupInviteModel from './groupInvite.model';
+import MessageModel from '../chat/chat.model';
 import { UserModel } from '@vext/database';
 import mongoose from 'mongoose';
 import { FriendModel } from '../friends/friends.model';
 import { computePresence, type PresenceStatus } from '../presence/presence.service';
 import { CHAT_CAPTION_MAX_LENGTH, MAX_VOICE_DURATION_MS } from '../chat/chat.service';
 import { isStickerId } from '../chat/chat.stickers';
+
+export const GROUP_INVITE_TOKEN_RE = /^[A-Za-z0-9_-]{8,64}$/;
+export const GROUP_INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+export function buildGroupInviteUrl(token: string): string {
+    const base = (
+        process.env.VEXT_PUBLIC_URL ||
+        process.env.PUBLIC_URL ||
+        process.env.BACKEND_URL ||
+        'https://hoopslive.ch/vext'
+    ).replace(/\/+$/, '');
+    return `${base}/#/groups/invite/${token}`;
+}
+
+export class GroupInviteError extends Error {
+    status: number;
+    constructor(status: number, message: string) {
+        super(message);
+        this.status = status;
+    }
+}
 
 const MEMBER_FIELDS = { username: 1, profile_pic: 1, socket_id: 1, is_bot: 1, presence: 1 };
 
@@ -106,7 +130,7 @@ export class GroupsService {
     }
 
     /**
-     * Invite a member to the group
+     * Invite a member to the group by creating a pending invite link and sending it via DM
      * Requirement: invitee must be friends with at least one existing member
      */
     static async inviteMember(groupId: string, inviterId: string, inviteeId: string): Promise<any> {
@@ -150,11 +174,235 @@ export class GroupsService {
             throw new Error('User must be friends with at least one group member');
         }
 
-        // Add member
-        group.members.push(new mongoose.Types.ObjectId(inviteeId));
-        await group.save();
+        const now = new Date();
+        const expiresAt = new Date(now.getTime() + GROUP_INVITE_TTL_MS);
+        let invite = await GroupInviteModel.findOne({
+            group_id: group._id,
+            invitee_id: inviteeId,
+            status: 'pending',
+            expires_at: { $gt: now }
+        });
 
-        return await GroupsService.getGroup(groupId, inviterId);
+        if (invite) {
+            invite.inviter_id = new mongoose.Types.ObjectId(inviterId);
+            invite.expires_at = expiresAt;
+            await invite.save();
+        } else {
+            invite = await GroupInviteModel.create({
+                token: randomBytes(18).toString('base64url'),
+                group_id: group._id,
+                inviter_id: new mongoose.Types.ObjectId(inviterId),
+                invitee_id: new mongoose.Types.ObjectId(inviteeId),
+                status: 'pending',
+                expires_at: expiresAt
+            });
+        }
+
+        const url = buildGroupInviteUrl(invite.token);
+        const dmContent = `Invitation à rejoindre le groupe « ${group.name} » : ${url}`;
+        const dm = await MessageModel.create({
+            from_user: inviterId,
+            to_user: inviteeId,
+            content: dmContent
+        });
+
+        const groupDto = await GroupsService.getGroup(groupId, inviterId);
+        return {
+            invite: {
+                token: invite.token,
+                url,
+                groupId: group._id.toString(),
+                groupName: group.name,
+                inviterId,
+                inviteeId,
+                status: 'pending' as const,
+                expiresAt: invite.expires_at.toISOString()
+            },
+            dmMessage: {
+                id: dm._id.toString(),
+                content: dm.content,
+                image_url: null,
+                audio_url: null,
+                audio_duration_ms: null,
+                sticker_id: null,
+                created_at: dm.created_at
+            },
+            group: groupDto
+        };
+    }
+
+    /**
+     * Get group invitation preview details by token
+     */
+    static async getInvite(token: string, userId: string): Promise<any> {
+        if (!GROUP_INVITE_TOKEN_RE.test(token)) {
+            throw new GroupInviteError(404, 'Invitation introuvable');
+        }
+
+        const invite = await GroupInviteModel.findOne({ token })
+            .populate('group_id', 'name description members owner_id icon_url')
+            .populate('inviter_id', 'username profile_pic')
+            .lean();
+
+        if (!invite) {
+            throw new GroupInviteError(404, 'Invitation introuvable');
+        }
+
+        const inviteeId = String((invite.invitee_id as any)?._id || invite.invitee_id);
+        const inviterDoc =
+            invite.inviter_id && typeof invite.inviter_id === 'object' && '_id' in invite.inviter_id
+                ? (invite.inviter_id as any)
+                : null;
+        const inviterId = inviterDoc ? inviterDoc._id.toString() : String(invite.inviter_id);
+
+        if (userId !== inviteeId && userId !== inviterId) {
+            throw new GroupInviteError(403, 'Accès refusé à cette invitation');
+        }
+
+        const groupDoc =
+            invite.group_id && typeof invite.group_id === 'object' && '_id' in invite.group_id
+                ? (invite.group_id as any)
+                : null;
+
+        let status: 'pending' | 'accepted' | 'declined' | 'expired' | 'deleted' = invite.status;
+        if (!groupDoc) {
+            status = 'deleted';
+        } else if (status === 'pending' && new Date(invite.expires_at).getTime() <= Date.now()) {
+            status = 'expired';
+        } else if (
+            status === 'pending' &&
+            Array.isArray(groupDoc.members) &&
+            groupDoc.members.some((m: any) => String(m?._id || m) === inviteeId)
+        ) {
+            status = 'accepted';
+        }
+
+        return {
+            token: invite.token,
+            status,
+            canRespond: status === 'pending' && userId === inviteeId,
+            isInviter: userId === inviterId,
+            group: groupDoc
+                ? {
+                      id: groupDoc._id.toString(),
+                      name: groupDoc.name,
+                      description: groupDoc.description,
+                      memberCount: Array.isArray(groupDoc.members) ? groupDoc.members.length : 0,
+                      icon_url: groupDoc.icon_url ?? null
+                  }
+                : null,
+            inviter: {
+                id: inviterId,
+                username: inviterDoc?.username || 'VEXT',
+                profile_pic: inviterDoc?.profile_pic ?? null
+            },
+            expiresAt: new Date(invite.expires_at).toISOString()
+        };
+    }
+
+    /**
+     * Accept a pending group invitation
+     */
+    static async acceptInvite(token: string, userId: string): Promise<{
+        group: any;
+        inviterId: string;
+        token: string;
+        status: 'accepted';
+    }> {
+        if (!GROUP_INVITE_TOKEN_RE.test(token)) {
+            throw new GroupInviteError(404, 'Invitation introuvable');
+        }
+
+        const invite = await GroupInviteModel.findOne({ token });
+        if (!invite) {
+            throw new GroupInviteError(404, 'Invitation introuvable');
+        }
+
+        if (invite.invitee_id.toString() !== userId) {
+            throw new GroupInviteError(403, 'Cette invitation ne vous est pas destinée');
+        }
+
+        if (invite.status === 'declined') {
+            throw new GroupInviteError(400, 'Cette invitation a déjà été refusée');
+        }
+
+        if (invite.status === 'expired' || new Date(invite.expires_at).getTime() <= Date.now()) {
+            if (invite.status === 'pending') {
+                invite.status = 'expired';
+                await invite.save();
+            }
+            throw new GroupInviteError(410, 'Cette invitation a expiré');
+        }
+
+        const group = await GroupModel.findById(invite.group_id);
+        if (!group) {
+            throw new GroupInviteError(404, "Ce groupe n'existe plus");
+        }
+
+        const isAlreadyMember = group.members.some(m => m.toString() === userId);
+        if (!isAlreadyMember) {
+            group.members.push(new mongoose.Types.ObjectId(userId));
+            await group.save();
+        }
+
+        if (invite.status !== 'accepted') {
+            invite.status = 'accepted';
+            invite.responded_at = new Date();
+            await invite.save();
+        }
+
+        return {
+            group: await GroupsService.getGroup(group._id.toString(), userId),
+            inviterId: invite.inviter_id.toString(),
+            token: invite.token,
+            status: 'accepted'
+        };
+    }
+
+    /**
+     * Decline a pending group invitation
+     */
+    static async declineInvite(token: string, userId: string): Promise<{
+        token: string;
+        status: 'declined';
+        groupId: string;
+    }> {
+        if (!GROUP_INVITE_TOKEN_RE.test(token)) {
+            throw new GroupInviteError(404, 'Invitation introuvable');
+        }
+
+        const invite = await GroupInviteModel.findOne({ token });
+        if (!invite) {
+            throw new GroupInviteError(404, 'Invitation introuvable');
+        }
+
+        if (invite.invitee_id.toString() !== userId) {
+            throw new GroupInviteError(403, 'Cette invitation ne vous est pas destinée');
+        }
+
+        if (invite.status === 'accepted') {
+            throw new GroupInviteError(400, 'Cette invitation a déjà été acceptée');
+        }
+
+        if (invite.status === 'expired' || new Date(invite.expires_at).getTime() <= Date.now()) {
+            if (invite.status === 'pending') {
+                invite.status = 'expired';
+                await invite.save();
+            }
+            throw new GroupInviteError(410, 'Cette invitation a expiré');
+        }
+
+        if (invite.status === 'pending') {
+            invite.status = 'declined';
+            invite.responded_at = new Date();
+            await invite.save();
+        }
+
+        return {
+            token: invite.token,
+            status: 'declined',
+            groupId: invite.group_id.toString()
+        };
     }
 
     /**
@@ -224,8 +472,9 @@ export class GroupsService {
 
         const memberIds = Array.from(new Set([...group.members.map(m => m.toString()), userId]));
 
-        // Delete all messages
+        // Delete all messages and invitations
         await GroupMessageModel.deleteMany({ group_id: groupId });
+        await GroupInviteModel.deleteMany({ group_id: groupId });
 
         // Delete group
         await GroupModel.deleteOne({ _id: groupId });

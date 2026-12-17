@@ -74,6 +74,12 @@ const router = createRouter({
                     meta: { requiresAuth: true }
                 },
                 {
+                    path: 'groups/invite/:token',
+                    name: 'group-invite',
+                    component: () => import('../views/GroupInvite.vue'),
+                    meta: { requiresAuth: true }
+                },
+                {
                     path: 'profile',
                     name: 'profile',
                     component: () => import('../views/Profile.vue'),

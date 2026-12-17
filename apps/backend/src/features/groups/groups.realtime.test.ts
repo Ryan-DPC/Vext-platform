@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { createHmac } from 'crypto';
+import * as database from '@vext/database';
 
 const SECRET = 'test-secret-'.padEnd(40, 'x');
 const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
@@ -40,11 +41,12 @@ const GROUP_AFTER_LEAVE = {
 let app: any;
 let wsRelay: typeof import('../../services/wsRelay');
 let GroupsService: typeof import('./groups.service').GroupsService;
+let GroupInviteError: typeof import('./groups.service').GroupInviteError;
 
 beforeAll(async () => {
     process.env.JWT_SECRET = SECRET;
     wsRelay = await import('../../services/wsRelay');
-    GroupsService = (await import('./groups.service')).GroupsService;
+    ({ GroupsService, GroupInviteError } = await import('./groups.service'));
     app = (await import('./groups.routes')).groupsRoutes;
 });
 
@@ -86,11 +88,91 @@ describe('groups lifecycle real-time relays', () => {
         });
     });
 
-    test('POST /:groupId/invite relays group:member-joined to all group members including invitee', async () => {
-        track(spyOn(GroupsService, 'inviteMember').mockResolvedValue(GROUP_AFTER_INVITE as any));
+    test('POST /:groupId/invite sends a DM invite link without relaying group:member-joined', async () => {
+        track(
+            spyOn(GroupsService, 'inviteMember').mockResolvedValue({
+                invite: {
+                    token: 'inviteTok123',
+                    url: 'https://hoopslive.ch/vext/#/groups/invite/inviteTok123',
+                    groupId: GROUP_ID,
+                    groupName: 'Alpha Squad',
+                    inviterId: OWNER_ID,
+                    inviteeId: MEMBER_ID,
+                    status: 'pending',
+                    expiresAt: '2026-12-24T00:00:00.000Z'
+                },
+                dmMessage: {
+                    id: 'dm-1',
+                    content: 'Invitation à rejoindre le groupe « Alpha Squad » : https://hoopslive.ch/vext/#/groups/invite/inviteTok123',
+                    image_url: null,
+                    audio_url: null,
+                    audio_duration_ms: null,
+                    sticker_id: null,
+                    created_at: new Date('2026-12-17T00:00:00.000Z')
+                },
+                group: GROUP_AFTER_LEAVE
+            })
+        );
         const relaySpy = track(spyOn(wsRelay, 'relayToUsers').mockImplementation(async () => true));
+        const pushSpy = track(spyOn(database, 'sendPushToUsers').mockResolvedValue(0 as any));
 
         const res = await jsonRequest(`/${GROUP_ID}/invite`, 'POST', ownerToken, { friendId: MEMBER_ID });
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        expect(body.invited).toBe(true);
+        expect(body.invite.token).toBe('inviteTok123');
+        expect(relaySpy).toHaveBeenCalledTimes(1);
+        expect(relaySpy).toHaveBeenCalledWith(
+            [MEMBER_ID],
+            'chat:message-received',
+            expect.objectContaining({
+                id: 'dm-1',
+                from_user_id: OWNER_ID,
+                to_user_id: MEMBER_ID,
+                from_username: 'Owner#0001',
+                is_from_me: false
+            })
+        );
+        expect(pushSpy).toHaveBeenCalledTimes(1);
+    });
+
+    test('GET /invites/:token returns preview and forwards custom HTTP status on errors', async () => {
+        track(
+            spyOn(GroupsService, 'getInvite').mockResolvedValue({
+                token: 'inviteTok123',
+                status: 'pending',
+                canRespond: true,
+                isInviter: false,
+                group: { id: GROUP_ID, name: 'Alpha Squad', memberCount: 1 },
+                inviter: { id: OWNER_ID, username: 'Owner#0001' },
+                expiresAt: '2026-12-24T00:00:00.000Z'
+            })
+        );
+        const res = await jsonRequest('/invites/inviteTok123', 'GET', memberToken);
+        expect(res.status).toBe(200);
+        expect(await res.json()).toMatchObject({ token: 'inviteTok123', status: 'pending', canRespond: true });
+
+        track(
+            spyOn(GroupsService, 'getInvite').mockImplementation(async () => {
+                throw new GroupInviteError(403, 'Accès refusé');
+            })
+        );
+        const forbidden = await jsonRequest('/invites/inviteTok123', 'GET', memberToken);
+        expect(forbidden.status).toBe(403);
+    });
+
+    test('POST /invites/:token/accept relays group:member-joined to all group members', async () => {
+        track(
+            spyOn(GroupsService, 'acceptInvite').mockResolvedValue({
+                group: GROUP_AFTER_INVITE,
+                inviterId: OWNER_ID,
+                token: 'inviteTok123',
+                status: 'accepted'
+            })
+        );
+        const relaySpy = track(spyOn(wsRelay, 'relayToUsers').mockImplementation(async () => true));
+
+        const res = await jsonRequest('/invites/inviteTok123/accept', 'POST', memberToken);
         expect(res.status).toBe(200);
         expect(relaySpy).toHaveBeenCalledWith([OWNER_ID, MEMBER_ID], 'group:member-joined', {
             groupId: GROUP_ID,
@@ -98,6 +180,22 @@ describe('groups lifecycle real-time relays', () => {
             inviterId: OWNER_ID,
             group: GROUP_AFTER_INVITE
         });
+    });
+
+    test('POST /invites/:token/decline returns declined status without relaying group:member-joined', async () => {
+        track(
+            spyOn(GroupsService, 'declineInvite').mockResolvedValue({
+                token: 'inviteTok123',
+                status: 'declined',
+                groupId: GROUP_ID
+            })
+        );
+        const relaySpy = track(spyOn(wsRelay, 'relayToUsers').mockImplementation(async () => true));
+
+        const res = await jsonRequest('/invites/inviteTok123/decline', 'POST', memberToken);
+        expect(res.status).toBe(200);
+        expect(await res.json()).toEqual({ success: true, status: 'declined' });
+        expect(relaySpy).not.toHaveBeenCalled();
     });
 
     test('POST /:groupId/leave relays group:member-left to remaining members and leaving user', async () => {
