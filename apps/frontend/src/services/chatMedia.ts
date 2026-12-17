@@ -22,6 +22,22 @@ export interface ChatMediaMessage {
   is_from_me: boolean
 }
 
+export interface GroupMediaMessage {
+  id: string
+  group_id: string
+  user: {
+    id: string
+    username: string
+    profile_pic?: string
+  }
+  content: string
+  image_url: string | null
+  audio_url: string | null
+  audio_duration_ms: number | null
+  sticker_id: string | null
+  created_at: string
+}
+
 
 /**
  * Client-side pre-check for a faster feedback loop.
@@ -62,6 +78,38 @@ export async function sendChatVoice(toUserId: string, audio: Blob, durationMs: n
 /** Sends a sticker from the built-in pack and returns the saved message. */
 export async function sendChatSticker(toUserId: string, stickerId: string): Promise<ChatMediaMessage> {
   const response = await axios.post<ChatMediaMessage>('/chat/send-sticker', { toUserId, stickerId })
+  return response.data
+}
+
+/** Uploads an image to a group chat (with an optional caption) and returns the saved message. */
+export async function sendGroupImage(groupId: string, file: File, caption = ''): Promise<GroupMediaMessage> {
+  const form = new FormData()
+  form.append('image', file)
+  if (caption.trim()) form.append('caption', caption.trim())
+
+  const response = await axios.post<GroupMediaMessage>(`/groups/${encodeURIComponent(groupId)}/messages/image`, form, {
+    headers: { 'Content-Type': 'multipart/form-data' }
+  })
+  return response.data
+}
+
+/** Uploads a recorded voice note to a group chat and returns the saved message. */
+export async function sendGroupVoice(groupId: string, audio: Blob, durationMs: number): Promise<GroupMediaMessage> {
+  const form = new FormData()
+  form.append('durationMs', String(Math.max(1, Math.min(MAX_VOICE_DURATION_MS, Math.round(durationMs)))))
+  form.append('audio', audio, 'voice')
+
+  const response = await axios.post<GroupMediaMessage>(`/groups/${encodeURIComponent(groupId)}/messages/voice`, form, {
+    headers: { 'Content-Type': 'multipart/form-data' }
+  })
+  return response.data
+}
+
+/** Sends a sticker from the built-in pack to a group chat and returns the saved message. */
+export async function sendGroupSticker(groupId: string, stickerId: string): Promise<GroupMediaMessage> {
+  const response = await axios.post<GroupMediaMessage>(`/groups/${encodeURIComponent(groupId)}/messages/sticker`, {
+    stickerId
+  })
   return response.data
 }
 

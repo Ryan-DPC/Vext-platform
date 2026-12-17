@@ -71,6 +71,10 @@ export const handleGroupMessage = async (ws: any, type: string, payload: any) =>
                         profile_pic: (userDoc as any)?.profile_pic
                     },
                     content: message.content,
+                    image_url: null,
+                    audio_url: null,
+                    audio_duration_ms: null,
+                    sticker_id: null,
                     created_at: message.created_at
                 };
 

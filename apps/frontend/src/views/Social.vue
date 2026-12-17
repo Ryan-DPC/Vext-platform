@@ -1,16 +1,27 @@
 <script setup lang="ts">
 import { avatarSrc, onAvatarError } from '@/utils/avatar'
 import { splitUsername } from '@/utils/username'
-import { ref, onMounted, computed, nextTick } from 'vue'
+import { ref, onMounted, computed, nextTick, watch } from 'vue'
 import { useFriendsStore } from '../stores/friendsStore'
 import { useToastStore } from '../stores/toastStore'
-import { useGroupStore, type GroupMember } from '../stores/groupStore'
+import { useGroupStore, type GroupMember, type GroupMessage } from '../stores/groupStore'
 import { useChatStore } from '../stores/chatStore'
 import { useUserStore } from '../stores/userStore'
 import { useAlertStore } from '../stores/alertStore'
 import UserAutocomplete from '../components/UserAutocomplete.vue'
 import FriendProfileModal from '../components/FriendProfileModal.vue'
 import UsernameLabel from '../components/UsernameLabel.vue'
+import ChatMessageMedia from '../components/ChatMessageMedia.vue'
+import ChatStickerPicker from '../components/ChatStickerPicker.vue'
+import { useChatImageDraft } from '../composables/useChatImageDraft'
+import { formatDuration, useVoiceRecorder } from '../composables/useVoiceRecorder'
+import {
+  CHAT_IMAGE_ACCEPT,
+  chatMediaErrorMessage,
+  sendGroupImage,
+  sendGroupSticker,
+  sendGroupVoice
+} from '../services/chatMedia'
 
 type SocialTab = 'friends' | 'requests' | 'groups'
 
@@ -30,6 +41,21 @@ const showCreateGroupModal = ref(false)
 const newGroupName = ref('')
 const newGroupDescription = ref('')
 const groupMessage = ref('')
+const groupMessagesContainer = ref<HTMLElement | null>(null)
+const groupFileInput = ref<HTMLInputElement | null>(null)
+const isSendingGroupMedia = ref(false)
+const showGroupStickers = ref(false)
+const { isRecording, elapsedMs, recorderError, start: startRecording, stop: stopRecording, cancel: cancelRecording } =
+  useVoiceRecorder()
+const {
+  pendingImage,
+  previewUrl,
+  imageError,
+  clearImage,
+  onFileInputChange,
+  onPaste,
+  onDrop
+} = useChatImageDraft()
 const showGroupSidebar = ref(false)
 const selectedFriendProfile = ref<any | null>(null)
 const inviteFriendId = ref('')
@@ -174,14 +200,127 @@ const handleCreateGroup = async () => {
   }
 }
 
+const scrollGroupToBottom = () => {
+  if (groupMessagesContainer.value) {
+    groupMessagesContainer.value.scrollTop = groupMessagesContainer.value.scrollHeight
+  }
+}
+
+watch(() => groupStore.activeGroupId, () => {
+  clearImage()
+  cancelRecording()
+  showGroupStickers.value = false
+  imageError.value = ''
+  void nextTick(() => scrollGroupToBottom())
+})
+
+watch(() => groupStore.activeMessages.length, (nextLen, prevLen) => {
+  if (nextLen > prevLen) {
+    void nextTick(() => scrollGroupToBottom())
+  }
+})
+
 const selectGroup = (groupId: string) => {
   groupStore.selectGroup(groupId)
 }
 
-const sendGroupMessage = () => {
-  if (!groupMessage.value.trim()) return
-  groupStore.sendMessage(groupMessage.value)
+const sendGroupMediaMessage = async (
+  groupId: string,
+  optimistic: Partial<GroupMessage>,
+  send: () => Promise<GroupMessage>
+) => {
+  const tempId = 'temp-' + Date.now()
+  groupStore.addOptimisticMessage(groupId, {
+    id: tempId,
+    group_id: groupId,
+    user: {
+      id: currentUserId.value,
+      username: userStore.user?.username || 'Me',
+      profile_pic: userStore.user?.profile_pic
+    },
+    content: '',
+    created_at: new Date().toISOString(),
+    pending: true,
+    ...optimistic
+  })
+  await nextTick()
+  scrollGroupToBottom()
+
+  isSendingGroupMedia.value = true
+  imageError.value = ''
+  try {
+    const saved = await send()
+    groupStore.reconcileOptimisticMessage(groupId, tempId, saved)
+  } catch (error) {
+    groupStore.removeOptimisticMessage(groupId, tempId)
+    imageError.value = chatMediaErrorMessage(error)
+  } finally {
+    isSendingGroupMedia.value = false
+  }
+}
+
+const handleSendGroupImage = async (groupId: string, file: File, caption: string) => {
+  try {
+    await sendGroupMediaMessage(groupId, { content: caption, image_url: previewUrl.value }, () =>
+      sendGroupImage(groupId, file, caption)
+    )
+  } finally {
+    clearImage()
+  }
+}
+
+const handleSendGroupSticker = async (stickerId: string) => {
+  showGroupStickers.value = false
+  const groupId = groupStore.activeGroupId
+  if (!groupId || isSendingGroupMedia.value) return
+  await sendGroupMediaMessage(groupId, { content: '', sticker_id: stickerId }, () =>
+    sendGroupSticker(groupId, stickerId)
+  )
+}
+
+const insertGroupEmoji = (emoji: string) => {
+  groupMessage.value += emoji
+}
+
+const toggleGroupRecording = async () => {
+  const groupId = groupStore.activeGroupId
+  if (!groupId || isSendingGroupMedia.value) return
+  if (!isRecording.value) {
+    imageError.value = ''
+    if (!(await startRecording())) imageError.value = recorderError.value
+    return
+  }
+  const recording = await stopRecording()
+  if (!recording) {
+    imageError.value = recorderError.value
+    return
+  }
+  const localUrl = URL.createObjectURL(recording.blob)
+  try {
+    await sendGroupMediaMessage(
+      groupId,
+      { content: '', audio_url: localUrl, audio_duration_ms: recording.durationMs },
+      () => sendGroupVoice(groupId, recording.blob, recording.durationMs)
+    )
+  } finally {
+    URL.revokeObjectURL(localUrl)
+  }
+}
+
+const sendGroupMessage = async () => {
+  const groupId = groupStore.activeGroupId
+  if (!groupId || isSendingGroupMedia.value || isRecording.value) return
+  const content = groupMessage.value.trim()
+
+  if (pendingImage.value) {
+    groupMessage.value = ''
+    await handleSendGroupImage(groupId, pendingImage.value, content)
+    return
+  }
+
+  if (!content) return
   groupMessage.value = ''
+  groupStore.sendMessage(content)
 }
 
 const handleRemoveFriend = async (friend: any) => {
@@ -462,7 +601,7 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
                 <i class="fas fa-users"></i>
               </button>
             </div>
-            <div class="chat-messages">
+            <div ref="groupMessagesContainer" class="chat-messages">
               <div v-for="msg in groupStore.activeMessages" :key="msg.id" class="message-item">
                 <img :src="avatarSrc(msg.user.profile_pic)" class="msg-avatar" alt="" @error="onAvatarError">
                 <div class="msg-content">
@@ -470,19 +609,96 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
                     <span class="msg-username"><UsernameLabel :username="msg.user.username" /></span>
                     <span class="msg-time">{{ new Date(msg.created_at).toLocaleTimeString() }}</span>
                   </div>
-                  <div class="msg-text">{{ msg.content }}</div>
+                  <div
+                    :class="['msg-text', {
+                      'has-image': msg.image_url,
+                      'is-sticker': msg.sticker_id && !msg.content,
+                      pending: msg.pending
+                    }]"
+                  >
+                    <ChatMessageMedia :message="msg" :image-max-height="260" :sticker-size="120" @loaded="scrollGroupToBottom" />
+                    <div v-if="msg.content" class="msg-body-text">{{ msg.content }}</div>
+                  </div>
                 </div>
               </div>
             </div>
-            <div class="chat-input-box">
-              <input 
-                v-model="groupMessage" 
-                @keyup.enter="sendGroupMessage" 
-                placeholder="Type a message..."
-              >
-              <button @click="sendGroupMessage" class="btn-send">
-                <i class="fas fa-paper-plane"></i>
-              </button>
+            <div class="group-input-area" @dragover.prevent @drop.prevent="onDrop">
+              <div v-if="previewUrl && !isSendingGroupMedia" class="image-draft">
+                <img :src="previewUrl" alt="Aperçu" class="image-draft-thumb">
+                <button type="button" class="image-draft-remove" aria-label="Retirer l'image" @click="clearImage">
+                  ✕
+                </button>
+              </div>
+              <p v-if="imageError" class="image-error">{{ imageError }}</p>
+              <div v-if="isRecording" class="recording-bar">
+                <span class="recording-dot"></span>
+                <span class="recording-time">Enregistrement… {{ formatDuration(elapsedMs) }} / 2:00</span>
+                <button type="button" class="btn-attach" title="Annuler" @click="cancelRecording">
+                  <i class="fas fa-trash"></i>
+                </button>
+                <button type="button" class="btn-send" title="Envoyer le message vocal" @click="toggleGroupRecording">
+                  <i class="fas fa-paper-plane"></i>
+                </button>
+              </div>
+              <div v-else class="chat-input-box">
+                <ChatStickerPicker
+                  v-if="showGroupStickers"
+                  @select="handleSendGroupSticker"
+                  @select-emoji="insertGroupEmoji"
+                  @close="showGroupStickers = false"
+                />
+                <input
+                  ref="groupFileInput"
+                  type="file"
+                  :accept="CHAT_IMAGE_ACCEPT"
+                  class="file-input"
+                  @change="onFileInputChange"
+                >
+                <button
+                  type="button"
+                  class="btn-attach"
+                  title="Envoyer une image"
+                  :disabled="isSendingGroupMedia"
+                  @click="groupFileInput?.click()"
+                >
+                  <i class="fas fa-image"></i>
+                </button>
+                <button
+                  type="button"
+                  class="btn-attach"
+                  title="Stickers et Emojis"
+                  :disabled="isSendingGroupMedia"
+                  @click="showGroupStickers = !showGroupStickers"
+                >
+                  <i class="fas fa-face-smile"></i>
+                </button>
+                <input
+                  v-model="groupMessage"
+                  @keyup.enter="sendGroupMessage"
+                  @paste="onPaste"
+                  :placeholder="pendingImage ? 'Ajouter une légende...' : 'Type a message...'"
+                  maxlength="1000"
+                >
+                <button
+                  v-if="!groupMessage.trim() && !pendingImage"
+                  type="button"
+                  class="btn-send"
+                  title="Message vocal"
+                  :disabled="isSendingGroupMedia"
+                  @click="toggleGroupRecording"
+                >
+                  <i class="fas fa-microphone"></i>
+                </button>
+                <button
+                  v-else
+                  type="button"
+                  class="btn-send"
+                  :disabled="isSendingGroupMedia || (!groupMessage.trim() && !pendingImage)"
+                  @click="sendGroupMessage"
+                >
+                  <i class="fas fa-paper-plane"></i>
+                </button>
+              </div>
             </div>
           </div>
           
@@ -856,21 +1072,129 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
   width: fit-content;
   max-width: 100%;
 }
+.msg-text.has-image {
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.msg-text.has-image .msg-body-text {
+  padding: 0 4px 2px;
+}
+.msg-text.is-sticker {
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+.msg-text.pending {
+  opacity: 0.6;
+}
+.group-input-area {
+  padding: 16px 20px;
+  border-top: 1px solid var(--glass-border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
 .chat-input-box {
-  padding: 20px; border-top: 1px solid var(--glass-border);
-  display: flex; gap: 10px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 .chat-input-box input {
   flex: 1; padding: 12px 16px; background: var(--glass-bg);
   border: 1px solid var(--glass-border); border-radius: 20px;
   color: var(--text-primary);
 }
+.file-input {
+  display: none;
+}
+.btn-attach {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  border: none;
+  background: var(--glass-border);
+  color: var(--text-primary);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background 0.2s, color 0.2s;
+}
+.btn-attach:hover:not(:disabled) {
+  background: #ff7eb3;
+  color: white;
+}
+.btn-attach:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.image-draft {
+  position: relative;
+  display: inline-block;
+  width: fit-content;
+}
+.image-draft-thumb {
+  display: block;
+  max-height: 96px;
+  max-width: 180px;
+  border-radius: 10px;
+  object-fit: cover;
+  border: 1px solid var(--glass-border);
+}
+.image-draft-remove {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 50%;
+  background: #ff5c7a;
+  color: #fff;
+  font-size: 0.7rem;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.image-error {
+  margin: 0;
+  font-size: 0.8rem;
+  color: #ff6b81;
+}
+.recording-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.recording-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #ff3b5c;
+  animation: recording-pulse 1s ease-in-out infinite;
+}
+.recording-time {
+  flex: 1;
+  font-size: 0.9rem;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+@keyframes recording-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
+}
 .btn-send {
-  width: 46px; height: 46px; border-radius: 50%;
+  width: 46px; height: 46px; border-radius: 50%; flex-shrink: 0;
   background: #ff7eb3; border: none; color: white; cursor: pointer;
   display: flex; align-items: center; justify-content: center;
 }
-.btn-send:hover { background: #ff5a9e; }
+.btn-send:hover:not(:disabled) { background: #ff5a9e; }
+.btn-send:disabled { opacity: 0.5; cursor: not-allowed; }
 
 /* Group Sidebar Panel */
 .group-sidebar-panel {

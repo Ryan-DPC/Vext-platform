@@ -6,10 +6,13 @@ import {
   sendChatImage,
   sendChatSticker,
   sendChatVoice,
+  sendGroupImage,
+  sendGroupSticker,
+  sendGroupVoice,
   validateChatImage
 } from './chatMedia'
 import { formatDuration } from '../composables/useVoiceRecorder'
-import { stickerUrl } from '../constants/stickers'
+import { QUICK_EMOJIS, stickerUrl } from '../constants/stickers'
 
 vi.mock('axios', () => ({ default: { post: vi.fn() } }))
 
@@ -94,11 +97,42 @@ describe('sendChatSticker', () => {
   })
 })
 
-describe('stickers and durations', () => {
+describe('group media helpers', () => {
+  beforeEach(() => vi.mocked(axios.post).mockReset())
+
+  it('uploads group image with trimmed caption', async () => {
+    vi.mocked(axios.post).mockResolvedValue({ data: { id: 'g1', image_url: 'https://cdn/g.png' } })
+    const res = await sendGroupImage('grp/1', imageFile('image/png'), '  win  ')
+    const [url, form] = vi.mocked(axios.post).mock.calls[0] as [string, FormData]
+    expect(url).toBe('/groups/grp%2F1/messages/image')
+    expect(form.get('image')).toBeInstanceOf(File)
+    expect(form.get('caption')).toBe('win')
+    expect(res.image_url).toBe('https://cdn/g.png')
+  })
+
+  it('uploads group voice recording with bounded duration', async () => {
+    vi.mocked(axios.post).mockResolvedValue({ data: { id: 'g2', audio_url: 'https://cdn/g.webm' } })
+    await sendGroupVoice('grp1', new Blob([new Uint8Array(4)], { type: 'audio/webm' }), 5400.7)
+    const [url, form] = vi.mocked(axios.post).mock.calls[0] as [string, FormData]
+    expect(url).toBe('/groups/grp1/messages/voice')
+    expect(form.get('durationMs')).toBe('5401')
+    expect(form.get('audio')).toBeInstanceOf(Blob)
+  })
+
+  it('posts group sticker id as JSON', async () => {
+    vi.mocked(axios.post).mockResolvedValue({ data: { id: 'g3', sticker_id: 'clutch' } })
+    const res = await sendGroupSticker('grp1', 'clutch')
+    expect(vi.mocked(axios.post).mock.calls[0]).toEqual(['/groups/grp1/messages/sticker', { stickerId: 'clutch' }])
+    expect(res.sticker_id).toBe('clutch')
+  })
+})
+
+describe('stickers, emojis and durations', () => {
   it('only resolves artwork for known stickers', () => {
     expect(stickerUrl('gg')).toBe('/stickers/gg.png')
     expect(stickerUrl('../secret')).toBeNull()
     expect(stickerUrl(null)).toBeNull()
+    expect(QUICK_EMOJIS.length).toBeGreaterThanOrEqual(24)
   })
 
   it('formats durations as m:ss', () => {

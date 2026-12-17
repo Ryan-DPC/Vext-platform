@@ -337,7 +337,12 @@ const formatTime = (date: string) => {
         <button type="button" class="send-button" @click="toggleRecording">Envoyer</button>
       </div>
       <form v-else @submit.prevent="sendMessage" class="message-form">
-        <ChatStickerPicker v-if="showStickers" @select="sendSticker" @close="showStickers = false" />
+        <ChatStickerPicker
+          v-if="showStickers"
+          @select="sendSticker"
+          @select-emoji="(emoji) => { newMessage += emoji }"
+          @close="showStickers = false"
+        />
         <input
           ref="fileInput"
           type="file"

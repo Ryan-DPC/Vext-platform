@@ -295,7 +295,12 @@ watch(() => props.friend, () => {
         </button>
       </div>
       <form v-else @submit.prevent="sendMessage" class="composer">
-        <ChatStickerPicker v-if="showStickers" @select="sendSticker" @close="showStickers = false" />
+        <ChatStickerPicker
+          v-if="showStickers"
+          @select="sendSticker"
+          @select-emoji="(emoji) => { newMessage += emoji }"
+          @close="showStickers = false"
+        />
         <input
           ref="fileInput"
           type="file"

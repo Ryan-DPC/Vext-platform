@@ -29,3 +29,10 @@ export function stickerUrl(id: string | null | undefined): string | null {
 export function stickerLabel(id: string | null | undefined): string {
   return STICKERS.find((s) => s.id === id)?.label ?? 'Sticker'
 }
+
+export const QUICK_EMOJIS: readonly string[] = [
+  '😀', '😂', '😅', '😍', '😎', '🥺', '😭', '😡',
+  '🤯', '💀', '🔥', '✨', '🎉', '🏆', '🎮', '🕹️',
+  '🎯', '⚔️', '🛡️', '💣', '👍', '👎', '👏', '🙌',
+  '🙏', '💪', '❤️', '💔', '👀', '💯', '🤝', '🚀'
+]
