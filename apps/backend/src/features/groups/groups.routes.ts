@@ -114,9 +114,15 @@ export const groupsRoutes = new Elysia({ prefix: '/api/groups' })
         .post('/create', async ({ body, user, set }) => {
             const { name, description, iconUrl } = body;
             try {
-                const userId = (user as any).id;
+                const userId = String((user as any).id);
                 const created = await GroupsService.createGroup(userId, name, description, iconUrl);
                 const group = await GroupsService.getGroup(created._id.toString(), userId);
+                void relayToUsers([userId], 'group:member-joined', {
+                    groupId: group.id,
+                    memberId: userId,
+                    inviterId: userId,
+                    group
+                });
                 return { success: true, group };
             } catch (err: any) {
                 set.status = 400;
@@ -149,7 +155,19 @@ export const groupsRoutes = new Elysia({ prefix: '/api/groups' })
         .post('/:groupId/invite', async ({ params: { groupId }, body, user, set }) => {
             const { friendId } = body;
             try {
-                const group = await GroupsService.inviteMember(groupId, (user as any).id, friendId);
+                const inviterId = String((user as any).id);
+                const group = await GroupsService.inviteMember(groupId, inviterId, friendId);
+                const memberIds = Array.isArray(group?.members)
+                    ? group.members.map((m: any) => String(m.id)).filter(Boolean)
+                    : [];
+                if (memberIds.length > 0) {
+                    void relayToUsers(memberIds, 'group:member-joined', {
+                        groupId,
+                        memberId: friendId,
+                        inviterId,
+                        group
+                    });
+                }
                 return { success: true, message: 'Member invited successfully', group };
             } catch (err: any) {
                 set.status = 400;
@@ -162,7 +180,14 @@ export const groupsRoutes = new Elysia({ prefix: '/api/groups' })
         // Leave group
         .post('/:groupId/leave', async ({ params: { groupId }, user, set }) => {
             try {
-                await GroupsService.leaveGroup(groupId, (user as any).id);
+                const userId = String((user as any).id);
+                const result = await GroupsService.leaveGroup(groupId, userId);
+                const recipients = Array.from(new Set([...result.remainingMemberIds, userId]));
+                void relayToUsers(recipients, 'group:member-left', {
+                    groupId,
+                    userId,
+                    group: result.group
+                });
                 return { success: true, message: 'Left group successfully' };
             } catch (err: any) {
                 set.status = 400;
@@ -173,7 +198,12 @@ export const groupsRoutes = new Elysia({ prefix: '/api/groups' })
         // Delete group
         .delete('/:groupId', async ({ params: { groupId }, user, set }) => {
             try {
-                await GroupsService.deleteGroup(groupId, (user as any).id);
+                const userId = String((user as any).id);
+                const result = await GroupsService.deleteGroup(groupId, userId);
+                void relayToUsers(result.memberIds, 'group:deleted', {
+                    groupId,
+                    deletedBy: userId
+                });
                 return { success: true, message: 'Group deleted successfully' };
             } catch (err: any) {
                 set.status = 403;

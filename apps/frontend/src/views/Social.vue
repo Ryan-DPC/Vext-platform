@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { avatarSrc, onAvatarError } from '@/utils/avatar'
 import { splitUsername } from '@/utils/username'
-import { ref, onMounted, computed, nextTick, watch } from 'vue'
+import { ref, onMounted, onUnmounted, computed, nextTick, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useFriendsStore } from '../stores/friendsStore'
 import { useToastStore } from '../stores/toastStore'
 import { useGroupStore, type GroupMember, type GroupMessage } from '../stores/groupStore'
@@ -25,6 +26,10 @@ import {
 
 type SocialTab = 'friends' | 'requests' | 'groups'
 
+const TYPING_EMIT_INTERVAL_MS = 1500
+const TYPING_IDLE_STOP_MS = 2500
+
+const { t } = useI18n()
 const friendsStore = useFriendsStore()
 const toastStore = useToastStore()
 const groupStore = useGroupStore()
@@ -60,6 +65,9 @@ const showGroupSidebar = ref(false)
 const selectedFriendProfile = ref<any | null>(null)
 const inviteFriendId = ref('')
 const isGroupActionPending = ref(false)
+let lastGroupTypingSentAt = 0
+let groupTypingIdleTimer: ReturnType<typeof setTimeout> | null = null
+let typingGroupId: string | null = null
 
 const currentUserId = computed(() => String(userStore.user?.id || userStore.user?._id || ''))
 const isActiveGroupOwner = computed(() => groupStore.activeGroup?.owner_id === currentUserId.value)
@@ -102,6 +110,16 @@ const sortedGroupMembers = computed<GroupMember[]>(() => {
   return [...group.members].sort((a, b) => rank(a) - rank(b) || a.username.localeCompare(b.username))
 })
 
+const groupTypingText = computed(() => {
+  const users = groupStore.activeTypingUsers
+  if (!users.length) return ''
+  const names = users.map(u => splitUsername(u.username || '').name || u.username).filter(Boolean)
+  if (names.length === 0) return ''
+  if (names.length === 1) return t('social.chat.typingOne', { name: names[0] })
+  if (names.length === 2) return t('social.chat.typingTwo', { first: names[0], second: names[1] })
+  return t('social.chat.typingMany', { first: names[0], count: names.length - 1 })
+})
+
 const switchTab = (tab: SocialTab) => {
   activeTab.value = tab
   searchQuery.value = ''
@@ -113,13 +131,24 @@ const canAddAsFriend = (member: GroupMember) => !isSelf(member) && !friendIds.va
 
 const memberStatus = (member: GroupMember) => member.status || (member.is_online ? 'online' : 'offline')
 
+const statusLabel = (status?: string) => {
+  if (status === 'online') return t('social.status.online')
+  if (status === 'in-game') return t('social.status.inGameShort')
+  return t('social.status.offline')
+}
+
+const groupMembersLabel = (count: number) =>
+  count === 1
+    ? t('social.groups.membersCountOne', { count })
+    : t('social.groups.membersCountMany', { count })
+
 const handleOpenChat = (friend: any) => {
   chatStore.openChat(friend)
 }
 
 const handleInvite = (friend: any) => {
   chatStore.openChat(friend)
-  toastStore.success(`Invitation envoyée à ${splitUsername(friend.username).name}`)
+  toastStore.success(t('social.toasts.inviteSent', { name: splitUsername(friend.username).name }))
 }
 
 const openProfile = (user: any) => {
@@ -149,21 +178,56 @@ onMounted(async () => {
   groupStore.setupWebSocketListeners()
 })
 
+const stopGroupTypingNow = (groupId: string | null = typingGroupId || groupStore.activeGroupId) => {
+  if (groupTypingIdleTimer) {
+    clearTimeout(groupTypingIdleTimer)
+    groupTypingIdleTimer = null
+  }
+  if (groupId && lastGroupTypingSentAt > 0) {
+    groupStore.sendStopTyping(groupId)
+  }
+  lastGroupTypingSentAt = 0
+  typingGroupId = null
+}
+
+const onGroupMessageInput = () => {
+  const groupId = groupStore.activeGroupId
+  if (!groupId) return
+  if (!groupMessage.value.trim()) {
+    stopGroupTypingNow(groupId)
+    return
+  }
+  const now = Date.now()
+  if (typingGroupId !== groupId || now - lastGroupTypingSentAt >= TYPING_EMIT_INTERVAL_MS) {
+    groupStore.sendTyping(groupId)
+    lastGroupTypingSentAt = now
+    typingGroupId = groupId
+  }
+  if (groupTypingIdleTimer) clearTimeout(groupTypingIdleTimer)
+  groupTypingIdleTimer = setTimeout(() => {
+    stopGroupTypingNow(groupId)
+  }, TYPING_IDLE_STOP_MS)
+}
+
+onUnmounted(() => {
+  stopGroupTypingNow()
+})
+
 const handleAccept = async (requestId: string) => {
   try {
     await friendsStore.acceptFriendRequest(requestId)
-    toastStore.success('Friend request accepted')
-  } catch (e) {
-    toastStore.error('Error accepting request')
+    toastStore.success(t('social.toasts.requestAccepted'))
+  } catch {
+    toastStore.error(t('social.toasts.acceptError'))
   }
 }
 
 const handleReject = async (requestId: string) => {
   try {
     await friendsStore.rejectFriendRequest(requestId)
-    toastStore.info('Friend request rejected')
-  } catch (e) {
-    toastStore.error('Error rejecting request')
+    toastStore.info(t('social.toasts.requestRejected'))
+  } catch {
+    toastStore.error(t('social.toasts.rejectError'))
   }
 }
 
@@ -174,11 +238,11 @@ const handleAddFriend = async () => {
   isSearching.value = true
   try {
     await friendsStore.sendFriendRequest(target)
-    toastStore.success(`Friend request sent to ${splitUsername(target).name}`)
+    toastStore.success(t('social.toasts.requestSent', { name: splitUsername(target).name }))
     addFriendQuery.value = ''
     showAddFriend.value = false
   } catch (e: any) {
-    toastStore.error(e.message || 'Failed to send friend request')
+    toastStore.error(e.message || t('social.toasts.sendRequestError'))
   } finally {
     isSearching.value = false
   }
@@ -186,17 +250,17 @@ const handleAddFriend = async () => {
 
 const handleCreateGroup = async () => {
   if (!newGroupName.value.trim()) {
-    toastStore.error('Group name is required')
+    toastStore.error(t('social.toasts.groupNameRequired'))
     return
   }
   try {
     await groupStore.createGroup(newGroupName.value, newGroupDescription.value)
-    toastStore.success('Group created successfully')
+    toastStore.success(t('social.toasts.groupCreated'))
     newGroupName.value = ''
     newGroupDescription.value = ''
     showCreateGroupModal.value = false
   } catch (e: any) {
-    toastStore.error(e.message || 'Failed to create group')
+    toastStore.error(e.message || t('social.toasts.groupCreateError'))
   }
 }
 
@@ -206,7 +270,13 @@ const scrollGroupToBottom = () => {
   }
 }
 
-watch(() => groupStore.activeGroupId, () => {
+watch(() => groupStore.activeGroupId, (nextId, prevId) => {
+  if (prevId && prevId !== nextId) {
+    stopGroupTypingNow(prevId)
+  }
+  if (!nextId) {
+    showGroupSidebar.value = false
+  }
   clearImage()
   cancelRecording()
   showGroupStickers.value = false
@@ -235,7 +305,7 @@ const sendGroupMediaMessage = async (
     group_id: groupId,
     user: {
       id: currentUserId.value,
-      username: userStore.user?.username || 'Me',
+      username: userStore.user?.username || t('social.me'),
       profile_pic: userStore.user?.profile_pic
     },
     content: '',
@@ -280,6 +350,7 @@ const handleSendGroupSticker = async (stickerId: string) => {
 
 const insertGroupEmoji = (emoji: string) => {
   groupMessage.value += emoji
+  onGroupMessageInput()
 }
 
 const toggleGroupRecording = async () => {
@@ -313,30 +384,32 @@ const sendGroupMessage = async () => {
   const content = groupMessage.value.trim()
 
   if (pendingImage.value) {
+    stopGroupTypingNow(groupId)
     groupMessage.value = ''
     await handleSendGroupImage(groupId, pendingImage.value, content)
     return
   }
 
   if (!content) return
+  stopGroupTypingNow(groupId)
   groupMessage.value = ''
   groupStore.sendMessage(content)
 }
 
 const handleRemoveFriend = async (friend: any) => {
   const confirmed = await alertStore.showConfirm({
-    title: 'Retirer un ami',
-    message: `Retirer ${friend.username} de vos amis ?`,
+    title: t('social.confirm.removeFriendTitle'),
+    message: t('social.confirm.removeFriendMessage', { username: friend.username }),
     type: 'warning',
-    confirmText: 'Retirer',
-    cancelText: 'Annuler'
+    confirmText: t('social.confirm.removeFriendConfirm'),
+    cancelText: t('social.common.cancel')
   })
   if (!confirmed) return
   try {
     await friendsStore.removeFriend(friend.id)
-    toastStore.success(`${splitUsername(friend.username).name} a été retiré de vos amis`)
+    toastStore.success(t('social.toasts.friendRemoved', { name: splitUsername(friend.username).name }))
   } catch (e: any) {
-    toastStore.error(e.response?.data?.message || 'Impossible de retirer cet ami')
+    toastStore.error(e.response?.data?.message || t('social.toasts.removeFriendError'))
   }
 }
 
@@ -347,10 +420,14 @@ const handleInviteToGroup = async () => {
   isGroupActionPending.value = true
   try {
     await groupStore.inviteMember(group.id, inviteFriendId.value)
-    toastStore.success(`${friend ? splitUsername(friend.username).name : 'Ami'} a été ajouté au groupe`)
+    toastStore.success(
+      t('social.toasts.memberAdded', {
+        name: friend ? splitUsername(friend.username).name : t('social.fallbackFriend')
+      })
+    )
     inviteFriendId.value = ''
   } catch (e: any) {
-    toastStore.error(e.message || "Impossible d'ajouter ce membre")
+    toastStore.error(e.message || t('social.toasts.addMemberError'))
   } finally {
     isGroupActionPending.value = false
   }
@@ -360,20 +437,20 @@ const handleLeaveGroup = async () => {
   const group = groupStore.activeGroup
   if (!group) return
   const confirmed = await alertStore.showConfirm({
-    title: 'Quitter le groupe',
-    message: `Quitter le groupe ${group.name} ?`,
+    title: t('social.confirm.leaveGroupTitle'),
+    message: t('social.confirm.leaveGroupMessage', { name: group.name }),
     type: 'warning',
-    confirmText: 'Quitter',
-    cancelText: 'Annuler'
+    confirmText: t('social.confirm.leaveGroupConfirm'),
+    cancelText: t('social.common.cancel')
   })
   if (!confirmed) return
   isGroupActionPending.value = true
   try {
     await groupStore.leaveGroup(group.id)
     showGroupSidebar.value = false
-    toastStore.success(`Vous avez quitté ${group.name}`)
+    toastStore.success(t('social.toasts.leftGroup', { name: group.name }))
   } catch (e: any) {
-    toastStore.error(e.message || 'Impossible de quitter le groupe')
+    toastStore.error(e.message || t('social.toasts.leaveGroupError'))
   } finally {
     isGroupActionPending.value = false
   }
@@ -383,20 +460,20 @@ const handleDeleteGroup = async () => {
   const group = groupStore.activeGroup
   if (!group) return
   const confirmed = await alertStore.showConfirm({
-    title: 'Supprimer le groupe',
-    message: `Supprimer définitivement ${group.name} et ses messages ?`,
+    title: t('social.confirm.deleteGroupTitle'),
+    message: t('social.confirm.deleteGroupMessage', { name: group.name }),
     type: 'warning',
-    confirmText: 'Supprimer',
-    cancelText: 'Annuler'
+    confirmText: t('social.confirm.deleteGroupConfirm'),
+    cancelText: t('social.common.cancel')
   })
   if (!confirmed) return
   isGroupActionPending.value = true
   try {
     await groupStore.deleteGroup(group.id)
     showGroupSidebar.value = false
-    toastStore.success(`${group.name} a été supprimé`)
+    toastStore.success(t('social.toasts.groupDeleted', { name: group.name }))
   } catch (e: any) {
-    toastStore.error(e.message || 'Impossible de supprimer le groupe')
+    toastStore.error(e.message || t('social.toasts.deleteGroupError'))
   } finally {
     isGroupActionPending.value = false
   }
@@ -405,9 +482,9 @@ const handleDeleteGroup = async () => {
 const handleAddFriendFromGroup = async (member: GroupMember) => {
   try {
     await friendsStore.sendFriendRequest(member.username)
-    toastStore.success(`Friend request sent to ${splitUsername(member.username).name}`)
+    toastStore.success(t('social.toasts.requestSent', { name: splitUsername(member.username).name }))
   } catch (e: any) {
-    toastStore.error(e.message || 'Failed to send request')
+    toastStore.error(e.message || t('social.toasts.sendRequestError'))
   }
 }
 </script>
@@ -423,39 +500,39 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
       <!-- Left Panel: Navigation & Lists -->
       <div class="glass-panel sidebar">
         <div class="panel-header">
-          <h2>Social Hub</h2>
+          <h2>{{ t('social.title') }}</h2>
           <div class="user-status-toggle">
             <div class="status-dot online"></div>
-            <span>Online</span>
+            <span>{{ t('social.status.online') }}</span>
             <i class="fas fa-chevron-down"></i>
           </div>
         </div>
 
         <div class="nav-tabs">
           <button :class="{ active: activeTab === 'friends' }" @click="switchTab('friends')">
-            <i class="fas fa-user-friends"></i> Friends
+            <i class="fas fa-user-friends"></i> {{ t('social.tabs.friends') }}
             <span class="badge">{{ friendsStore.friends.length }}</span>
           </button>
           <button :class="{ active: activeTab === 'requests' }" @click="switchTab('requests')">
-            <i class="fas fa-user-clock"></i> Requests
+            <i class="fas fa-user-clock"></i> {{ t('social.tabs.requests') }}
             <span v-if="friendsStore.friendRequests.length > 0" class="badge alert">{{ friendsStore.friendRequests.length }}</span>
           </button>
           <button :class="{ active: activeTab === 'groups' }" @click="switchTab('groups')">
-            <i class="fas fa-users"></i> Groups
+            <i class="fas fa-users"></i> {{ t('social.tabs.groups') }}
           </button>
         </div>
 
         <div class="search-row">
           <div class="search-box">
             <i class="fas fa-search"></i>
-            <input v-model="searchQuery" placeholder="Filter...">
+            <input v-model="searchQuery" :placeholder="t('social.filterPlaceholder')">
           </div>
           <button
             v-if="activeTab === 'friends'"
             type="button"
             class="btn-icon btn-icon-lg"
             :class="{ active: showAddFriend }"
-            :title="showAddFriend ? 'Close' : 'Add a friend'"
+            :title="showAddFriend ? t('social.common.close') : t('social.addFriend')"
             @click="toggleAddFriend"
           >
             <i :class="showAddFriend ? 'fas fa-times' : 'fas fa-user-plus'"></i>
@@ -466,7 +543,7 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
           <div v-if="activeTab === 'friends' && showAddFriend" ref="addFriendPanel" class="add-friend-inline">
             <UserAutocomplete
               v-model="addFriendQuery"
-              placeholder="Username#TAG"
+              :placeholder="t('social.usernameTagPlaceholder')"
               class="social-autocomplete"
               @select="handleAddFriend"
               @keyup.enter="handleAddFriend"
@@ -475,7 +552,7 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
             <button
               type="button"
               class="btn-icon btn-icon-lg"
-              title="Send friend request"
+              :title="t('social.sendFriendRequest')"
               :disabled="isSearching || !addFriendQuery.trim()"
               @click="handleAddFriend"
             >
@@ -490,9 +567,9 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
           <div v-if="activeTab === 'friends'" class="friends-list">
             <div v-if="friendsStore.loaded && friendsStore.friends.length === 0" class="empty-state">
               <i class="fas fa-user-friends"></i>
-              <p>No friends yet</p>
+              <p>{{ t('social.empty.noFriends') }}</p>
               <button v-if="!showAddFriend" type="button" class="btn-ghost" @click="openAddFriend">
-                <i class="fas fa-user-plus"></i> Add a friend
+                <i class="fas fa-user-plus"></i> {{ t('social.addFriend') }}
               </button>
             </div>
             <div v-for="friend in filteredFriends" :key="friend.id" class="list-item">
@@ -505,14 +582,14 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
                   <UsernameLabel :username="friend.username" />
                 </div>
                 <div v-if="friend.currentGame" class="rich-presence-pill">
-                  En jeu : {{ friend.currentGame }}
+                  {{ t('social.status.inGame', { game: friend.currentGame }) }}
                 </div>
-                <div class="item-status">{{ friend.status }}</div>
+                <div class="item-status">{{ statusLabel(friend.status) }}</div>
               </div>
               <div class="item-actions">
-                <button class="btn-icon" title="Message" @click="handleOpenChat(friend)"><i class="fas fa-comment-alt"></i></button>
-                <button class="btn-icon" title="Invite" @click="handleInvite(friend)"><i class="fas fa-gamepad"></i></button>
-                <button class="btn-icon btn-danger-icon" title="Retirer des amis" @click="handleRemoveFriend(friend)"><i class="fas fa-user-minus"></i></button>
+                <button class="btn-icon" :title="t('social.actions.message')" @click="handleOpenChat(friend)"><i class="fas fa-comment-alt"></i></button>
+                <button class="btn-icon" :title="t('social.actions.invite')" @click="handleInvite(friend)"><i class="fas fa-gamepad"></i></button>
+                <button class="btn-icon btn-danger-icon" :title="t('social.actions.removeFriend')" @click="handleRemoveFriend(friend)"><i class="fas fa-user-minus"></i></button>
               </div>
             </div>
           </div>
@@ -520,7 +597,7 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
           <!-- Requests List -->
           <div v-if="activeTab === 'requests'" class="requests-list">
             <div v-if="filteredRequests.length === 0" class="empty-state">
-              No pending requests
+              {{ t('social.empty.noRequests') }}
             </div>
             <div v-for="req in filteredRequests" :key="req.request_id" class="list-item request-item">
               <div class="avatar-wrapper clickable-profile" @click="openProfile({ id: req.user_id, username: req.username, profile_pic: req.profile_pic })">
@@ -530,11 +607,11 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
                 <div class="item-name">
                   <UsernameLabel :username="req.username" />
                 </div>
-                <div class="item-status">Wants to be friends</div>
+                <div class="item-status">{{ t('social.wantsToBeFriends') }}</div>
               </div>
               <div class="req-actions">
-                <button class="btn-icon btn-accept" title="Accept" @click="handleAccept(req.request_id)"><i class="fas fa-check"></i></button>
-                <button class="btn-icon btn-reject" title="Decline" @click="handleReject(req.request_id)"><i class="fas fa-times"></i></button>
+                <button class="btn-icon btn-accept" :title="t('social.actions.accept')" @click="handleAccept(req.request_id)"><i class="fas fa-check"></i></button>
+                <button class="btn-icon btn-reject" :title="t('social.actions.decline')" @click="handleReject(req.request_id)"><i class="fas fa-times"></i></button>
               </div>
             </div>
           </div>
@@ -544,7 +621,7 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
             <div class="groups-top-actions">
               <button @click="showCreateGroupModal = true" class="btn-primary-modern">
                 <i class="fas fa-plus-circle"></i>
-                <span>New Group</span>
+                <span>{{ t('social.groups.newGroup') }}</span>
               </button>
             </div>
             
@@ -552,8 +629,8 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
               <div class="empty-icon">
                 <i class="fas fa-users"></i>
               </div>
-              <h4>No groups yet</h4>
-              <p>Create your first group to collaborate with friends</p>
+              <h4>{{ t('social.empty.noGroupsTitle') }}</h4>
+              <p>{{ t('social.empty.noGroupsSubtitle') }}</p>
             </div>
             
             <div v-else class="groups-grid">
@@ -577,7 +654,7 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
                   <h4>{{ group.name }}</h4>
                   <div class="group-card-meta">
                     <span><i class="fas fa-user"></i> {{ group.members.length }}</span>
-                    <span class="group-status">Active</span>
+                    <span class="group-status">{{ t('social.groups.active') }}</span>
                   </div>
                 </div>
               </div>
@@ -595,9 +672,9 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
             <div class="chat-header">
               <div class="chat-header-info">
                 <h3>{{ groupStore.activeGroup.name }}</h3>
-                <p>{{ groupStore.activeGroup.members.length }} members</p>
+                <p>{{ groupMembersLabel(groupStore.activeGroup.members.length) }}</p>
               </div>
-              <button class="btn-icon" @click="showGroupSidebar = !showGroupSidebar">
+              <button class="btn-icon" :title="t('social.groups.membersTitle')" @click="showGroupSidebar = !showGroupSidebar">
                 <i class="fas fa-users"></i>
               </button>
             </div>
@@ -622,21 +699,24 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
                 </div>
               </div>
             </div>
+            <div v-if="groupTypingText" class="group-typing-indicator">
+              <span>{{ groupTypingText }}</span>
+            </div>
             <div class="group-input-area" @dragover.prevent @drop.prevent="onDrop">
               <div v-if="previewUrl && !isSendingGroupMedia" class="image-draft">
-                <img :src="previewUrl" alt="Aperçu" class="image-draft-thumb">
-                <button type="button" class="image-draft-remove" aria-label="Retirer l'image" @click="clearImage">
+                <img :src="previewUrl" :alt="t('social.chat.imagePreviewAlt')" class="image-draft-thumb">
+                <button type="button" class="image-draft-remove" :aria-label="t('social.chat.removeImage')" @click="clearImage">
                   ✕
                 </button>
               </div>
               <p v-if="imageError" class="image-error">{{ imageError }}</p>
               <div v-if="isRecording" class="recording-bar">
                 <span class="recording-dot"></span>
-                <span class="recording-time">Enregistrement… {{ formatDuration(elapsedMs) }} / 2:00</span>
-                <button type="button" class="btn-attach" title="Annuler" @click="cancelRecording">
+                <span class="recording-time">{{ t('social.chat.recording', { duration: formatDuration(elapsedMs) }) }}</span>
+                <button type="button" class="btn-attach" :title="t('social.common.cancel')" @click="cancelRecording">
                   <i class="fas fa-trash"></i>
                 </button>
-                <button type="button" class="btn-send" title="Envoyer le message vocal" @click="toggleGroupRecording">
+                <button type="button" class="btn-send" :title="t('social.chat.sendVoice')" @click="toggleGroupRecording">
                   <i class="fas fa-paper-plane"></i>
                 </button>
               </div>
@@ -657,7 +737,7 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
                 <button
                   type="button"
                   class="btn-attach"
-                  title="Envoyer une image"
+                  :title="t('social.chat.sendImage')"
                   :disabled="isSendingGroupMedia"
                   @click="groupFileInput?.click()"
                 >
@@ -666,7 +746,7 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
                 <button
                   type="button"
                   class="btn-attach"
-                  title="Stickers et Emojis"
+                  :title="t('social.chat.stickersAndEmojis')"
                   :disabled="isSendingGroupMedia"
                   @click="showGroupStickers = !showGroupStickers"
                 >
@@ -674,16 +754,17 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
                 </button>
                 <input
                   v-model="groupMessage"
+                  @input="onGroupMessageInput"
                   @keyup.enter="sendGroupMessage"
                   @paste="onPaste"
-                  :placeholder="pendingImage ? 'Ajouter une légende...' : 'Type a message...'"
+                  :placeholder="pendingImage ? t('social.chat.captionPlaceholder') : t('social.chat.messagePlaceholder')"
                   maxlength="1000"
                 >
                 <button
                   v-if="!groupMessage.trim() && !pendingImage"
                   type="button"
                   class="btn-send"
-                  title="Message vocal"
+                  :title="t('social.chat.voiceMessage')"
                   :disabled="isSendingGroupMedia"
                   @click="toggleGroupRecording"
                 >
@@ -693,6 +774,7 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
                   v-else
                   type="button"
                   class="btn-send"
+                  :title="t('social.chat.sendMessage')"
                   :disabled="isSendingGroupMedia || (!groupMessage.trim() && !pendingImage)"
                   @click="sendGroupMessage"
                 >
@@ -707,8 +789,8 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
             <div class="icon-circle">
               <i class="fas fa-comments"></i>
             </div>
-            <h2>{{ activeTab === 'groups' ? 'Select a group' : 'Select a conversation' }}</h2>
-            <p>{{ activeTab === 'groups' ? 'Choose a group to start chatting' : 'Choose a friend from the list to start chatting or invite them to a game.' }}</p>
+            <h2>{{ activeTab === 'groups' ? t('social.empty.selectGroupTitle') : t('social.empty.selectConversationTitle') }}</h2>
+            <p>{{ activeTab === 'groups' ? t('social.empty.selectGroupSubtitle') : t('social.empty.selectConversationSubtitle') }}</p>
           </div>
         </div>
 
@@ -716,8 +798,8 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
         <transition name="slide-left">
           <div v-if="showGroupSidebar && groupStore.activeGroup" class="group-sidebar-panel">
             <div class="sidebar-header">
-              <h3>Members</h3>
-              <button @click="showGroupSidebar = false" class="btn-icon-sm">
+              <h3>{{ t('social.groups.membersTitle') }}</h3>
+              <button @click="showGroupSidebar = false" class="btn-icon-sm" :title="t('social.common.close')">
                 <i class="fas fa-times"></i>
               </button>
             </div>
@@ -730,16 +812,16 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
                 <div class="member-info">
                   <div class="member-name clickable-profile" @click="openProfile(member)">
                     <UsernameLabel :username="member.username" />
-                    <i v-if="member.id === groupStore.activeGroup.owner_id" class="fas fa-crown owner-icon" title="Owner"></i>
-                    <span v-if="isSelf(member)" class="self-label">(you)</span>
+                    <i v-if="member.id === groupStore.activeGroup.owner_id" class="fas fa-crown owner-icon" :title="t('social.groups.owner')"></i>
+                    <span v-if="isSelf(member)" class="self-label">{{ t('social.groups.youLabel') }}</span>
                   </div>
-                  <div class="item-status">{{ member.current_game ? `En jeu : ${member.current_game}` : memberStatus(member) }}</div>
+                  <div class="item-status">{{ member.current_game ? t('social.status.inGame', { game: member.current_game }) : statusLabel(memberStatus(member)) }}</div>
                 </div>
                 <button
                   v-if="canAddAsFriend(member)"
                   type="button"
                   class="btn-icon"
-                  title="Add friend"
+                  :title="t('social.addFriend')"
                   @click="handleAddFriendFromGroup(member)"
                 >
                   <i class="fas fa-user-plus"></i>
@@ -749,18 +831,18 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
             <div class="sidebar-actions">
               <div class="invite-row">
                 <select v-model="inviteFriendId" class="invite-select" :disabled="invitableFriends.length === 0">
-                  <option value="" disabled>{{ invitableFriends.length ? 'Ajouter un ami…' : 'Aucun ami à ajouter' }}</option>
+                  <option value="" disabled>{{ invitableFriends.length ? t('social.groups.invitePlaceholder') : t('social.groups.noInvitableFriends') }}</option>
                   <option v-for="friend in invitableFriends" :key="friend.id" :value="friend.id">{{ friend.username }}</option>
                 </select>
-                <button class="btn-icon" title="Ajouter au groupe" :disabled="!inviteFriendId || isGroupActionPending" @click="handleInviteToGroup">
+                <button class="btn-icon" :title="t('social.groups.inviteAction')" :disabled="!inviteFriendId || isGroupActionPending" @click="handleInviteToGroup">
                   <i class="fas fa-user-plus"></i>
                 </button>
               </div>
               <button v-if="isActiveGroupOwner" class="btn-danger-wide" :disabled="isGroupActionPending" @click="handleDeleteGroup">
-                <i class="fas fa-trash"></i> Supprimer le groupe
+                <i class="fas fa-trash"></i> {{ t('social.groups.deleteGroup') }}
               </button>
               <button v-else class="btn-danger-wide" :disabled="isGroupActionPending" @click="handleLeaveGroup">
-                <i class="fas fa-sign-out-alt"></i> Quitter le groupe
+                <i class="fas fa-sign-out-alt"></i> {{ t('social.groups.leaveGroup') }}
               </button>
             </div>
           </div>
@@ -776,24 +858,24 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
       <div v-if="showCreateGroupModal" class="modal-overlay" @click="showCreateGroupModal = false">
         <div class="modal-content" @click.stop>
           <div class="modal-header">
-            <h3>Create New Group</h3>
+            <h3>{{ t('social.createGroupModal.title') }}</h3>
             <button @click="showCreateGroupModal = false" class="btn-close">
               <i class="fas fa-times"></i>
             </button>
           </div>
           <div class="modal-body">
             <div class="form-group">
-              <label>Group Name</label>
-              <input v-model="newGroupName" placeholder="Enter group name" class="form-input">
+              <label>{{ t('social.createGroupModal.nameLabel') }}</label>
+              <input v-model="newGroupName" :placeholder="t('social.createGroupModal.namePlaceholder')" class="form-input">
             </div>
             <div class="form-group">
-              <label>Description (optional)</label>
-              <textarea v-model="newGroupDescription" placeholder="What's this group about?" class="form-textarea"></textarea>
+              <label>{{ t('social.createGroupModal.descriptionLabel') }}</label>
+              <textarea v-model="newGroupDescription" :placeholder="t('social.createGroupModal.descriptionPlaceholder')" class="form-textarea"></textarea>
             </div>
           </div>
           <div class="modal-footer">
-            <button @click="showCreateGroupModal = false" class="btn-secondary">Cancel</button>
-            <button @click="handleCreateGroup" class="btn-primary">Create Group</button>
+            <button @click="showCreateGroupModal = false" class="btn-secondary">{{ t('social.common.cancel') }}</button>
+            <button @click="handleCreateGroup" class="btn-primary">{{ t('social.createGroupModal.submit') }}</button>
           </div>
         </div>
       </div>
@@ -1187,6 +1269,12 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
 @keyframes recording-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.3; }
+}
+.group-typing-indicator {
+  padding: 4px 20px 6px;
+  font-size: 0.8rem;
+  font-style: italic;
+  color: var(--text-secondary);
 }
 .btn-send {
   width: 46px; height: 46px; border-radius: 50%; flex-shrink: 0;

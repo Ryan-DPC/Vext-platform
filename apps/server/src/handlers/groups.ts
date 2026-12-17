@@ -2,6 +2,7 @@ import { WebSocketService } from '../services/websocket.service';
 import { GroupsService } from '../services/groups.service';
 import GroupModel from '../models/group.model';
 import { sendPushToUsers } from '@vext/database';
+import { isValidPayload, sendInvalidPayload, WsSchemas } from '../utils/wsValidation';
 
 export const handleGroupMessage = async (ws: any, type: string, payload: any) => {
     const userId = ws.data.userId;
@@ -9,12 +10,21 @@ export const handleGroupMessage = async (ws: any, type: string, payload: any) =>
 
     switch (type) {
         case 'group:join': {
+            if (!isValidPayload(WsSchemas.groupIdOnly, payload)) {
+                sendInvalidPayload(ws, type);
+                break;
+            }
             const { groupId } = payload;
             console.log(`[group.handler] User ${username} joining group ${groupId}`);
 
             try {
                 // Verify user is a member
                 const group = await GroupsService.getGroup(groupId, userId);
+
+                if (!ws.data.joinedGroups) {
+                    ws.data.joinedGroups = new Set<string>();
+                }
+                ws.data.joinedGroups.add(groupId);
 
                 // Subscribe to group topic
                 ws.subscribe(`group:${groupId}`);
@@ -41,15 +51,11 @@ export const handleGroupMessage = async (ws: any, type: string, payload: any) =>
         }
 
         case 'group:send-message': {
-            const { groupId: msgGroupId, content } = payload;
-
-            if (!content || !msgGroupId) {
-                ws.send(JSON.stringify({
-                    type: 'error',
-                    data: { message: 'Group ID and content are required' }
-                }));
+            if (!isValidPayload(WsSchemas.groupSendMessage, payload) || !payload.content.trim()) {
+                sendInvalidPayload(ws, type);
                 return;
             }
+            const { groupId: msgGroupId, content } = payload;
 
             console.log(`[group.handler] Message from ${username} in group ${msgGroupId}:`, content);
 
@@ -105,10 +111,22 @@ export const handleGroupMessage = async (ws: any, type: string, payload: any) =>
         }
 
         case 'group:leave': {
+            if (!isValidPayload(WsSchemas.groupIdOnly, payload)) {
+                sendInvalidPayload(ws, type);
+                break;
+            }
             const { groupId: leaveGroupId } = payload;
             console.log(`[group.handler] User ${username} leaving group ${leaveGroupId}`);
 
             try {
+                if (ws.data?.joinedGroups?.has(leaveGroupId)) {
+                    ws.data.joinedGroups.delete(leaveGroupId);
+                    ws.publish(`group:${leaveGroupId}`, JSON.stringify({
+                        type: 'group:stop-typing',
+                        data: { groupId: leaveGroupId, userId, username }
+                    }));
+                }
+
                 // Unsubscribe from group topic
                 ws.unsubscribe(`group:${leaveGroupId}`);
 
@@ -127,5 +145,37 @@ export const handleGroupMessage = async (ws: any, type: string, payload: any) =>
             }
             break;
         }
+
+        case 'group:typing':
+        case 'group:stop-typing': {
+            if (!isValidPayload(WsSchemas.groupIdOnly, payload)) {
+                sendInvalidPayload(ws, type);
+                break;
+            }
+            const { groupId: typingGroupId } = payload;
+            if (!ws.data?.joinedGroups?.has(typingGroupId)) {
+                break;
+            }
+            ws.publish(`group:${typingGroupId}`, JSON.stringify({
+                type,
+                data: { groupId: typingGroupId, userId, username }
+            }));
+            break;
+        }
     }
+};
+
+export const handleGroupDisconnect = (ws: any) => {
+    const joinedGroups: Set<string> | undefined = ws?.data?.joinedGroups;
+    if (!joinedGroups || joinedGroups.size === 0) return;
+
+    const userId = ws?.data?.userId;
+    const username = ws?.data?.username;
+    for (const groupId of joinedGroups) {
+        ws.publish(`group:${groupId}`, JSON.stringify({
+            type: 'group:stop-typing',
+            data: { groupId, userId, username }
+        }));
+    }
+    joinedGroups.clear();
 };

@@ -4,7 +4,7 @@ import { handleLobbyMessage, handleLobbyDisconnect } from './handlers/lobby';
 import { handleChatMessage } from './handlers/chat';
 import { handleTransactionMessage } from './handlers/transaction';
 import { handleStickArenaMessage, handleStickArenaDisconnect } from './features/stick-arena/stick-arena.socket';
-import { handleGroupMessage } from './handlers/groups';
+import { handleGroupMessage, handleGroupDisconnect } from './handlers/groups';
 import { allowWsEvent } from './utils/rateLimit';
 
 const WS_RATE_WINDOW_MS = 10_000;
@@ -18,6 +18,15 @@ export function checkWsRateLimit(ws: any, type: string): boolean {
 
     if (type.startsWith('stick-arena:')) {
         return allowWsEvent(`ws:${actorId}:stick_arena`, 300, WS_RATE_WINDOW_MS);
+    }
+
+    if (
+        type === 'group:typing' ||
+        type === 'group:stop-typing' ||
+        type === 'chat:typing' ||
+        type === 'chat:stop-typing'
+    ) {
+        return allowWsEvent(`ws:${actorId}:typing`, 30, WS_RATE_WINDOW_MS);
     }
 
     return allowWsEvent(`ws:${actorId}:general`, 30, WS_RATE_WINDOW_MS);
@@ -110,4 +119,5 @@ export const handleWsMessage = async (ws: any, message: any) => {
 export const handleWsDisconnect = async (ws: any) => {
     handleLobbyDisconnect(ws);
     handleStickArenaDisconnect(ws);
+    handleGroupDisconnect(ws);
 };

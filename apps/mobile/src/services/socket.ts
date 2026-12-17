@@ -152,12 +152,32 @@ class MobileSocketService {
     return this.emit('chat:send-message', { toUserId, content });
   }
 
+  sendChatTyping(toUserId: string): boolean {
+    return this.emit('chat:typing', { toUserId });
+  }
+
+  sendChatStopTyping(toUserId: string): boolean {
+    return this.emit('chat:stop-typing', { toUserId });
+  }
+
   joinGroup(groupId: string): boolean {
     return this.emit('group:join', { groupId });
   }
 
+  leaveGroup(groupId: string): boolean {
+    return this.emit('group:leave', { groupId });
+  }
+
   sendGroupMessage(groupId: string, content: string): boolean {
     return this.emit('group:send-message', { groupId, content });
+  }
+
+  sendGroupTyping(groupId: string): boolean {
+    return this.emit('group:typing', { groupId });
+  }
+
+  sendGroupStopTyping(groupId: string): boolean {
+    return this.emit('group:stop-typing', { groupId });
   }
 }
 

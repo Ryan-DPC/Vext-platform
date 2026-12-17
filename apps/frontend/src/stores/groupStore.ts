@@ -1,6 +1,14 @@
 import { defineStore } from 'pinia';
 import axios from 'axios';
 import { socketService } from '../services/socket';
+import { useUserStore } from './userStore';
+
+const TYPING_TTL_MS = 3500;
+const typingTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function typingTimerKey(groupId: string, userId: string): string {
+    return `${groupId}:${userId}`;
+}
 
 export interface GroupMember {
     id: string;
@@ -39,11 +47,17 @@ export interface GroupMessage {
     pending?: boolean;
 }
 
+export interface GroupTypingUser {
+    userId: string;
+    username: string;
+}
+
 export const useGroupStore = defineStore('groups', {
     state: () => ({
         myGroups: [] as Group[],
         activeGroupId: null as string | null,
         messages: {} as Record<string, GroupMessage[]>,
+        typingByGroup: {} as Record<string, GroupTypingUser[]>,
         isLoading: false,
         listenersRegistered: false
     }),
@@ -56,6 +70,10 @@ export const useGroupStore = defineStore('groups', {
         activeMessages: (state) => {
             if (!state.activeGroupId) return [];
             return state.messages[state.activeGroupId] || [];
+        },
+        activeTypingUsers: (state) => {
+            if (!state.activeGroupId) return [];
+            return state.typingByGroup[state.activeGroupId] || [];
         }
     },
 
@@ -136,6 +154,47 @@ export const useGroupStore = defineStore('groups', {
             }
         },
 
+        upsertGroup(group: Group) {
+            const idx = this.myGroups.findIndex(g => g.id === group.id);
+            if (idx !== -1) {
+                this.myGroups[idx] = group;
+            } else {
+                this.myGroups = [group, ...this.myGroups];
+            }
+        },
+
+        removeGroupLocal(groupId: string) {
+            this.myGroups = this.myGroups.filter(g => g.id !== groupId);
+            delete this.messages[groupId];
+            this.clearGroupTyping(groupId);
+            if (this.activeGroupId === groupId) {
+                this.activeGroupId = null;
+            }
+        },
+
+        updateMemberStatus(userId: string, status: 'online' | 'offline' | 'in-game', gameName?: string | null) {
+            if (!userId) return;
+            const targetId = String(userId);
+            this.myGroups = this.myGroups.map(group => {
+                if (!group.members.some(m => String(m.id) === targetId)) {
+                    return group;
+                }
+                return {
+                    ...group,
+                    members: group.members.map(m =>
+                        String(m.id) !== targetId
+                            ? m
+                            : {
+                                  ...m,
+                                  status,
+                                  is_online: status !== 'offline',
+                                  current_game: status === 'in-game' ? gameName ?? m.current_game ?? null : null
+                              }
+                    )
+                };
+            });
+        },
+
         async leaveGroup(groupId: string) {
             try {
                 await axios.post(`/groups/${groupId}/leave`);
@@ -143,12 +202,7 @@ export const useGroupStore = defineStore('groups', {
                 // Leave WebSocket room
                 socketService.emit('group:leave', { groupId });
 
-                // Remove group from list
-                this.myGroups = this.myGroups.filter(g => g.id !== groupId);
-
-                if (this.activeGroupId === groupId) {
-                    this.activeGroupId = null;
-                }
+                this.removeGroupLocal(groupId);
             } catch (error: any) {
                 throw new Error(error.response?.data?.message || 'Failed to leave group');
             }
@@ -157,11 +211,8 @@ export const useGroupStore = defineStore('groups', {
         async deleteGroup(groupId: string) {
             try {
                 await axios.delete(`/groups/${groupId}`);
-                this.myGroups = this.myGroups.filter(g => g.id !== groupId);
-
-                if (this.activeGroupId === groupId) {
-                    this.activeGroupId = null;
-                }
+                socketService.emit('group:leave', { groupId });
+                this.removeGroupLocal(groupId);
             } catch (error: any) {
                 throw new Error(error.response?.data?.message || 'Failed to delete group');
             }
@@ -201,13 +252,17 @@ export const useGroupStore = defineStore('groups', {
         // WebSocket event handlers
         handleMessageReceived(message: GroupMessage) {
             const groupId = message.group_id;
+            const incomingAuthor = String(message.user?.id || '');
+            if (incomingAuthor) {
+                this.handleUserStopTyping({ groupId, userId: incomingAuthor });
+            }
+
             if (!this.messages[groupId]) {
                 this.messages[groupId] = [];
             }
             const list = this.messages[groupId];
             if (list.some(m => m.id === message.id)) return;
 
-            const incomingAuthor = String(message.user?.id || '');
             const tempIdx = list.findIndex(m => {
                 if (!String(m.id).startsWith('temp-') || String(m.user?.id || '') !== incomingAuthor) return false;
                 if (message.sticker_id && m.sticker_id === message.sticker_id) return true;
@@ -224,21 +279,158 @@ export const useGroupStore = defineStore('groups', {
             list.push(message);
         },
 
+        handleMemberJoined(data: { groupId?: string; memberId?: string; group?: Group }) {
+            if (data?.group?.id) {
+                this.upsertGroup(data.group);
+                return;
+            }
+            if (data?.groupId) {
+                void this.fetchMyGroups();
+            }
+        },
+
+        handleMemberLeft(data: { groupId?: string; userId?: string; group?: Group }) {
+            const groupId = data?.groupId ? String(data.groupId) : data?.group?.id ? String(data.group.id) : '';
+            if (!groupId) return;
+
+            const userStore = useUserStore();
+            const currentUserId = String(userStore.user?.id || userStore.user?._id || '');
+            const leftUserId = data?.userId ? String(data.userId) : '';
+
+            if (leftUserId && currentUserId && leftUserId === currentUserId) {
+                socketService.emit('group:leave', { groupId });
+                this.removeGroupLocal(groupId);
+                return;
+            }
+
+            if (leftUserId) {
+                this.handleUserStopTyping({ groupId, userId: leftUserId });
+            }
+
+            if (data?.group?.id) {
+                this.upsertGroup(data.group);
+                return;
+            }
+
+            void this.fetchMyGroups();
+        },
+
+        handleGroupDeleted(data: { groupId?: string }) {
+            const groupId = data?.groupId ? String(data.groupId) : '';
+            if (!groupId) return;
+            socketService.emit('group:leave', { groupId });
+            this.removeGroupLocal(groupId);
+        },
+
+        handleUserTyping(data: { groupId?: string; userId?: string; username?: string }) {
+            const groupId = data?.groupId ? String(data.groupId) : '';
+            const userId = data?.userId ? String(data.userId) : '';
+            if (!groupId || !userId) return;
+
+            const userStore = useUserStore();
+            const currentUserId = String(userStore.user?.id || userStore.user?._id || '');
+            if (currentUserId && userId === currentUserId) return;
+
+            const username = String(data?.username || '');
+            const current = this.typingByGroup[groupId] || [];
+            const existingIdx = current.findIndex(u => u.userId === userId);
+            const existing = existingIdx >= 0 ? current[existingIdx] : undefined;
+            if (existingIdx === -1) {
+                this.typingByGroup[groupId] = [...current, { userId, username }];
+            } else if (existing && username && existing.username !== username) {
+                const copy = [...current];
+                copy[existingIdx] = { userId, username };
+                this.typingByGroup[groupId] = copy;
+            }
+
+            const key = typingTimerKey(groupId, userId);
+            const existingTimer = typingTimers.get(key);
+            if (existingTimer) {
+                clearTimeout(existingTimer);
+            }
+            typingTimers.set(
+                key,
+                setTimeout(() => {
+                    this.handleUserStopTyping({ groupId, userId });
+                }, TYPING_TTL_MS)
+            );
+        },
+
+        handleUserStopTyping(data: { groupId?: string; userId?: string }) {
+            const groupId = data?.groupId ? String(data.groupId) : '';
+            const userId = data?.userId ? String(data.userId) : '';
+            if (!groupId || !userId) return;
+
+            const key = typingTimerKey(groupId, userId);
+            const timer = typingTimers.get(key);
+            if (timer) {
+                clearTimeout(timer);
+                typingTimers.delete(key);
+            }
+
+            const current = this.typingByGroup[groupId];
+            if (!current) return;
+            const next = current.filter(u => u.userId !== userId);
+            if (next.length === 0) {
+                delete this.typingByGroup[groupId];
+            } else {
+                this.typingByGroup[groupId] = next;
+            }
+        },
+
+        clearGroupTyping(groupId: string) {
+            const prefix = `${groupId}:`;
+            for (const [key, timer] of typingTimers.entries()) {
+                if (key.startsWith(prefix)) {
+                    clearTimeout(timer);
+                    typingTimers.delete(key);
+                }
+            }
+            delete this.typingByGroup[groupId];
+        },
+
+        sendTyping(groupId: string) {
+            if (!groupId) return;
+            socketService.sendGroupTyping(groupId);
+        },
+
+        sendStopTyping(groupId: string) {
+            if (!groupId) return;
+            socketService.sendGroupStopTyping(groupId);
+        },
+
         setupWebSocketListeners() {
             if (this.listenersRegistered) return;
             this.listenersRegistered = true;
+
+            socketService.on('connect', () => {
+                if (this.activeGroupId) {
+                    socketService.emit('group:join', { groupId: this.activeGroupId });
+                }
+            });
+
             socketService.on('group:message-received', (data: GroupMessage) => {
                 this.handleMessageReceived(data);
             });
 
             socketService.on('group:member-joined', (data: any) => {
-                console.log('Member joined:', data);
-                // Optionally refresh group details
+                this.handleMemberJoined(data);
             });
 
             socketService.on('group:member-left', (data: any) => {
-                console.log('Member left:', data);
-                // Optionally refresh group details
+                this.handleMemberLeft(data);
+            });
+
+            socketService.on('group:deleted', (data: any) => {
+                this.handleGroupDeleted(data);
+            });
+
+            socketService.on('group:typing', (data: any) => {
+                this.handleUserTyping(data);
+            });
+
+            socketService.on('group:stop-typing', (data: any) => {
+                this.handleUserStopTyping(data);
             });
         }
     }

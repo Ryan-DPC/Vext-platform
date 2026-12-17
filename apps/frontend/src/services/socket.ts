@@ -5,6 +5,7 @@ import { useLobbyStore } from '../stores/lobbyStore';
 import { useToastStore } from '../stores/toastStore';
 import { useUserStore } from '../stores/userStore';
 import { useNotificationStore } from '../stores/notificationStore';
+import { useGroupStore } from '../stores/groupStore';
 import { OneSignalService } from './OneSignal';
 import router from '../router';
 
@@ -36,6 +37,7 @@ const getSocketUrl = () => {
 class SocketService {
     private socket: NativeSocketService | null = null;
     private listenersRegistered = false;
+    private pendingListeners: Array<{ event: string; callback: (data: any) => void }> = [];
     public isConnected = false;
 
     connect(token: string) {
@@ -52,6 +54,10 @@ class SocketService {
         // Re-use instance if exists but disconnnected, or create new
         if (!this.socket) {
             this.socket = new NativeSocketService(socketUrl);
+            for (const entry of this.pendingListeners) {
+                this.socket.on(entry.event, entry.callback);
+            }
+            this.pendingListeners = [];
         }
 
         // NativeSocketService handles auth via connect(token) which appends query param
@@ -84,6 +90,7 @@ class SocketService {
             console.log('📡 Friend status changed:', data);
             const friendsStore = useFriendsStore();
             friendsStore.updateFriendStatus(data.userId, data.status, data.lobbyId, data.gameName, { platform: data.platform, details: data.details });
+            useGroupStore().updateMemberStatus(data.userId, data.status, data.gameName);
         });
 
         // Friend request notifications
@@ -272,6 +279,8 @@ class SocketService {
     on(event: string, callback: (data: any) => void) {
         if (this.socket) {
             this.socket.on(event, callback);
+        } else {
+            this.pendingListeners.push({ event, callback });
         }
     }
 
@@ -283,6 +292,9 @@ class SocketService {
                 this.socket.removeAllListeners(event);
             }
         }
+        this.pendingListeners = this.pendingListeners.filter((entry) =>
+            entry.event !== event ? true : callback ? entry.callback !== callback : false
+        );
     }
 
     // Specific methods for common actions
@@ -304,6 +316,14 @@ class SocketService {
 
     sendStopTyping(toUserId: string) {
         this.emit('chat:stop-typing', { toUserId });
+    }
+
+    sendGroupTyping(groupId: string) {
+        this.emit('group:typing', { groupId });
+    }
+
+    sendGroupStopTyping(groupId: string) {
+        this.emit('group:stop-typing', { groupId });
     }
 }
 

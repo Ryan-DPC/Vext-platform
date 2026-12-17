@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { handleChatMessage } from './chat';
+import { handleGroupMessage, handleGroupDisconnect } from './groups';
 import { handleLobbyMessage } from './lobby';
 import { stickArenaManager } from '../features/stick-arena/stick-arena.socket';
 import { setWebSocketServer } from '../services/websocket.service';
 import { isWithinRelayLimit } from '../utils/wsValidation';
 
 const FRIEND_ID = '000000000000000000000002';
+const GROUP_ID = '0000000000000000000000e1';
 
 type FakeSocket = {
     id: string;
@@ -163,5 +165,104 @@ describe('isWithinRelayLimit', () => {
         expect(isWithinRelayLimit(cyclic)).toBe(false);
         expect(isWithinRelayLimit(undefined)).toBe(false);
         expect(isWithinRelayLimit({ ok: true })).toBe(true);
+    });
+});
+
+describe('typing and group events', () => {
+    test('chat:typing and chat:stop-typing validate recipient, ignore self, and publish to user topic', async () => {
+        const published = fakeServer();
+        const ws = fakeSocket('a', { userId: '000000000000000000000001', username: 'Alice#0001' });
+
+        await handleChatMessage(ws, 'chat:typing', { toUserId: 'bad-id' });
+        expect(ws.sent[0]?.data?.code).toBe('ERR_VALIDATION');
+
+        await handleChatMessage(ws, 'chat:typing', { toUserId: '000000000000000000000001' });
+        expect(published).toHaveLength(0);
+
+        await handleChatMessage(ws, 'chat:typing', { toUserId: FRIEND_ID });
+        await handleChatMessage(ws, 'chat:stop-typing', { toUserId: FRIEND_ID });
+        expect(published).toEqual([
+            {
+                topic: `user:${FRIEND_ID}`,
+                message: {
+                    type: 'chat:typing',
+                    data: { fromUserId: '000000000000000000000001', fromUsername: 'Alice#0001' }
+                }
+            },
+            {
+                topic: `user:${FRIEND_ID}`,
+                message: {
+                    type: 'chat:stop-typing',
+                    data: { fromUserId: '000000000000000000000001', fromUsername: 'Alice#0001' }
+                }
+            }
+        ]);
+    });
+
+    test('group:join, group:send-message, and group:leave reject malformed payloads', async () => {
+        const ws = fakeSocket('a', { userId: '000000000000000000000001', username: 'Alice#0001' });
+
+        await handleGroupMessage(ws, 'group:join', { groupId: 'bad' });
+        await handleGroupMessage(ws, 'group:send-message', { groupId: GROUP_ID, content: '   ' });
+        await handleGroupMessage(ws, 'group:send-message', { groupId: 'bad', content: 'hi' });
+        await handleGroupMessage(ws, 'group:leave', { groupId: { $ne: null } });
+
+        expect(ws.sent.map((m) => m.data?.code)).toEqual([
+            'ERR_VALIDATION',
+            'ERR_VALIDATION',
+            'ERR_VALIDATION',
+            'ERR_VALIDATION'
+        ]);
+    });
+
+    test('group:typing requires valid groupId and joinedGroups membership, and clears on leave/disconnect', async () => {
+        const ws = fakeSocket('a', {
+            userId: '000000000000000000000001',
+            username: 'Alice#0001',
+            joinedGroups: new Set<string>()
+        });
+
+        await handleGroupMessage(ws, 'group:typing', { groupId: 'not-an-id' });
+        expect(ws.sent[0]?.data?.code).toBe('ERR_VALIDATION');
+
+        // Not in joinedGroups yet -> ignored silently
+        await handleGroupMessage(ws, 'group:typing', { groupId: GROUP_ID });
+        expect(ws.published).toHaveLength(0);
+
+        // Joined -> broadcasts via ws.publish (excludes self)
+        (ws.data.joinedGroups as Set<string>).add(GROUP_ID);
+        await handleGroupMessage(ws, 'group:typing', { groupId: GROUP_ID });
+        await handleGroupMessage(ws, 'group:stop-typing', { groupId: GROUP_ID });
+
+        expect(ws.published).toEqual([
+            {
+                topic: `group:${GROUP_ID}`,
+                message: {
+                    type: 'group:typing',
+                    data: { groupId: GROUP_ID, userId: '000000000000000000000001', username: 'Alice#0001' }
+                }
+            },
+            {
+                topic: `group:${GROUP_ID}`,
+                message: {
+                    type: 'group:stop-typing',
+                    data: { groupId: GROUP_ID, userId: '000000000000000000000001', username: 'Alice#0001' }
+                }
+            }
+        ]);
+
+        // Disconnect clears remaining joinedGroups and emits group:stop-typing
+        ws.published.length = 0;
+        handleGroupDisconnect(ws);
+        expect(ws.published).toEqual([
+            {
+                topic: `group:${GROUP_ID}`,
+                message: {
+                    type: 'group:stop-typing',
+                    data: { groupId: GROUP_ID, userId: '000000000000000000000001', username: 'Alice#0001' }
+                }
+            }
+        ]);
+        expect((ws.data.joinedGroups as Set<string>).size).toBe(0);
     });
 });

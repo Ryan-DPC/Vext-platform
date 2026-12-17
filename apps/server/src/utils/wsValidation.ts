@@ -29,6 +29,16 @@ export const WsSchemas = {
         toUserId: ObjectIdString,
         content: t.String({ minLength: 1, maxLength: WS_LIMITS.chatContent })
     }),
+    chatTyping: t.Object({
+        toUserId: ObjectIdString
+    }),
+    groupIdOnly: t.Object({
+        groupId: ObjectIdString
+    }),
+    groupSendMessage: t.Object({
+        groupId: ObjectIdString,
+        content: t.String({ minLength: 1, maxLength: WS_LIMITS.chatContent })
+    }),
     globalChat: t.Union([
         t.String({ minLength: 1, maxLength: WS_LIMITS.globalChatContent }),
         t.Object({ content: t.String({ minLength: 1, maxLength: WS_LIMITS.globalChatContent }) })
