@@ -254,13 +254,19 @@ describe('flicker-free page loading', () => {
 
     it('shows the store name of Steam games the desktop scan could not name', () => {
       const store = useGameStore()
-      store.steamGames = [{ app_id: '566790', name: 'Steam Game (566790)' }, { app_id: '346110', name: 'ARK: Survival Evolved' }]
+      store.steamGames = [
+        { app_id: '504230', name: 'Steam Game (504230)' },
+        { app_id: '566790', name: 'Steam Game (566790)' },
+        { app_id: '346110', name: 'ARK: Survival Evolved' }
+      ]
       store.covers = {
+        'steam:504230': { poster: 'p', header: 'h', source: 'steam', name: 'Celeste' },
         'steam:566790': { poster: null, header: 'h', source: 'none', name: 'Castle of no Escape 2 OST' },
         'steam:346110': { poster: 'p', header: 'h', source: 'steam', name: 'Something else' }
       }
       const names = store.allUnifiedGames.filter((g: any) => g.platform === 'steam').map((g: any) => g.game_name)
-      expect(names).toEqual(['Castle of no Escape 2 OST', 'ARK: Survival Evolved'])
+      // Once named, the uninstalled soundtrack is hidden like any other auxiliary app
+      expect(names).toEqual(['Celeste', 'ARK: Survival Evolved'])
     })
   })
 })
