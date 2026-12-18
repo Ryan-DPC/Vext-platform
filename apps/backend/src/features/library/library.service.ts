@@ -14,7 +14,6 @@ import Commission from './commissions.model';
 import BlockchainTx from './blockchainTx.model';
 import GameKey from './gameKeys.model';
 
-import { NpmInstaller } from '../../utils/npmInstaller';
 
 // Stub logger
 const logger = {
@@ -272,33 +271,18 @@ export class LibraryService {
     async installGame(userId: string, gameKey: string) {
         try {
             const userIdObj = new mongoose.Types.ObjectId(userId);
-            const ownership = await GameOwnership.findOne({ game_key: gameKey, user_id: userIdObj, status: 'owned' }).populate('game_id').lean();
-            if (!ownership) {
+            // The launcher installs files locally; the server only records the state for this player's copy.
+            const result = await GameOwnership.updateOne(
+                { game_key: gameKey, user_id: userIdObj, status: 'owned' },
+                { $set: { installed: true } }
+            );
+            if (result.matchedCount === 0) {
                 throw new Error('Jeu non trouvé ou non possédé');
             }
-            if (ownership.installed) {
-                return { success: true, message: 'Jeu déjà installé' };
-            }
-
-            const game = ownership.game_id as any;
-            const gameFolderName = game?.folder_name;
-            let gameFolderPath;
-
-            if (gameFolderName) {
-                gameFolderPath = path.join(GAMES_LIBRARY_PATH, gameFolderName);
-
-                try {
-                    if (NpmInstaller.needsNpmInstall(gameFolderPath) && !NpmInstaller.areDependenciesInstalled(gameFolderPath)) {
-                        console.log(`[Library] Installation automatique des dépendances pour ${gameFolderName}...`);
-                        await NpmInstaller.installDependencies(gameFolderPath);
-                    }
-                } catch (npmError: any) {
-                    console.warn(`[Library] ⚠️ Impossible d'installer les dépendances automatiquement:`, npmError.message);
-                }
-            }
-
-            await GameOwnership.updateOne({ game_key: gameKey }, { $set: { installed: true } });
-            return { success: true, message: 'Jeu installé avec succès' };
+            return {
+                success: true,
+                message: result.modifiedCount === 0 ? 'Jeu déjà installé' : 'Jeu installé avec succès'
+            };
         } catch (error) {
             console.error('Erreur lors de l\'installation :', error);
             throw error;
