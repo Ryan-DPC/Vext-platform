@@ -1,6 +1,5 @@
 import { defineStore } from 'pinia'
 import axios from 'axios'
-import { socketService } from '../services/socket'
 import { useUserStore } from './userStore'
 import { createRequestSequence, filterKey, isFresh } from '../utils/requestCache'
 
@@ -104,48 +103,15 @@ export const useMarketplaceStore = defineStore('marketplace', {
             }
         },
         async buyUsedGame(ownershipToken: string, sellerId: string) {
-            return new Promise((resolve, reject) => {
-                let timeoutId: ReturnType<typeof setTimeout> | null = null
-                const cleanup = () => {
-                    if (timeoutId) {
-                        clearTimeout(timeoutId)
-                        timeoutId = null
-                    }
-                    socketService.off('transaction:success', successHandler)
-                    socketService.off('transaction:error', errorHandler)
-                }
-
-                // Listen for success
-                const successHandler = (data: any) => {
-                    cleanup()
-                    this.fetchUsedGames({}, true) // Refresh list
-                    // Refresh user tokens/balance immediately
-                    const userStore = useUserStore()
-                    userStore.fetchProfile()
-                    resolve(data)
-                }
-
-                // Listen for error
-                const errorHandler = (data: any) => {
-                    cleanup()
-                    reject(new Error(data?.message || 'Transaction failed'))
-                }
-
-                socketService.on('transaction:success', successHandler)
-                socketService.on('transaction:error', errorHandler)
-
-                // Emit purchase request
-                socketService.emit('transaction:purchase', {
-                    ownershipToken,
-                    sellerId
-                })
-
-                // Timeout safety
-                timeoutId = setTimeout(() => {
-                    cleanup()
-                    reject(new Error('Transaction timed out'))
-                }, 10000)
-            })
+            try {
+                const response = await axios.post('/library/purchase-used', { ownershipToken, sellerId })
+                return response.data
+            } catch (error: any) {
+                throw new Error(error?.response?.data?.message || 'Transaction failed')
+            } finally {
+                this.fetchUsedGames({}, true)
+                useUserStore().fetchProfile()
+            }
         },
         async sellGame(gameKey: string, askingPrice: number) {
             const response = await axios.post('/game-ownership/sell', {

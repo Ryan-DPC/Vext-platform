@@ -92,55 +92,23 @@ describe('VEXT regression bug suite', () => {
     expect(received).toEqual([{ ok: true }, { ok: 2 }])
   })
 
-  it('resolves buyUsedGame cleanly even without data.game and preserves other socketService listeners', async () => {
-    const sockets: any[] = []
-    class MockWebSocket {
-      static CONNECTING = 0
-      static OPEN = 1
-      readyState = MockWebSocket.OPEN
-      sent: string[] = []
-      onopen: (() => void) | null = null
-      onmessage: ((e: { data: string }) => void) | null = null
-      onerror: ((e: unknown) => void) | null = null
-      onclose: ((e: { code: number }) => void) | null = null
-      constructor(_url: string) {
-        sockets.push(this)
-      }
-      send(data: string) {
-        this.sent.push(data)
-      }
-      close() {
-        this.readyState = 3
-      }
-    }
-    vi.stubGlobal('WebSocket', MockWebSocket as any)
+  it('buys a used game through the REST API and refreshes the marketplace', async () => {
+    const axiosPostSpy = vi.spyOn(axios, 'post').mockResolvedValue({ data: { success: true, price: 12 } })
     const axiosGetSpy = vi.spyOn(axios, 'get').mockResolvedValue({ data: [] })
 
-    try {
-      socketService.connect('jwt-token')
-      const rawWs = sockets[0]
-      rawWs.onopen?.()
+    const marketplaceStore = useMarketplaceStore()
+    await expect(marketplaceStore.buyUsedGame('tok-used-1', 'seller-1')).resolves.toEqual({ success: true, price: 12 })
 
-      const extraObserver = vi.fn()
-      socketService.on('transaction:success', extraObserver)
+    expect(axiosPostSpy).toHaveBeenCalledWith('/library/purchase-used', { ownershipToken: 'tok-used-1', sellerId: 'seller-1' })
+    expect(axiosGetSpy).toHaveBeenCalledWith('/game-ownership/marketplace?')
+  })
 
-      const marketplaceStore = useMarketplaceStore()
-      const buyPromise = marketplaceStore.buyUsedGame('tok-used-1', 'seller-1')
+  it('surfaces the server message when a used game purchase fails', async () => {
+    vi.spyOn(axios, 'post').mockRejectedValue({ response: { data: { message: 'Solde CHF insuffisant.' } } })
+    vi.spyOn(axios, 'get').mockResolvedValue({ data: [] })
 
-      expect(rawWs.sent.some((m: string) => m.includes('transaction:purchase'))).toBe(true)
-
-      rawWs.onmessage?.({ data: JSON.stringify({ type: 'transaction:success', data: { newBalance: 42 } }) })
-
-      await expect(buyPromise).resolves.toEqual({ newBalance: 42 })
-      expect(extraObserver).toHaveBeenCalledTimes(1)
-      expect(axiosGetSpy).toHaveBeenCalledWith('/game-ownership/marketplace?')
-
-      // Ensure extraObserver remains registered after marketplaceStore cleanup
-      rawWs.onmessage?.({ data: JSON.stringify({ type: 'transaction:success', data: { newBalance: 50 } }) })
-      expect(extraObserver).toHaveBeenCalledTimes(2)
-    } finally {
-      vi.unstubAllGlobals()
-    }
+    const marketplaceStore = useMarketplaceStore()
+    await expect(marketplaceStore.buyUsedGame('tok-used-1', 'seller-1')).rejects.toThrow('Solde CHF insuffisant.')
   })
 
   it('resolves previous alertStore promise as false before opening a replacement prompt', async () => {

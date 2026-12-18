@@ -225,14 +225,6 @@ export class GameOwnershipService {
     }
 
     /**
-     * Purchase a used game from marketplace
-     * @deprecated Moved to WebSocket server
-     */
-    static async purchaseUsedGame(_buyerId: string, _ownershipToken: string, _sellerId: string): Promise<any> {
-        throw new Error('This endpoint is deprecated. Please use WebSocket transaction:purchase event.');
-    }
-
-    /**
      * Get market statistics for a specific game
      */
     static async getGameStats(gameKey: string): Promise<any> {
