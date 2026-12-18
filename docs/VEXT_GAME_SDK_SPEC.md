@@ -12,7 +12,7 @@ L'objectif est de permettre à un jeu d'avoir une intégration **minimale (Plug 
 | Élément | Détail technique | État actuel dans Vext |
 | :--- | :--- | :--- |
 | **Extraction & Dossier de travail** | Décompression dans `<installPath>/VEXT/<slug>/` et lancement avec `current_dir` pointant sur ce dossier. | ✅ Implémenté (`launcher.rs`, `installation.rs`) |
-| **Identité & Session Joueur** | Injection au lancement via **arguments CLI** ET **variables d'environnement** :<br>• `--vext-api` / `VEXT_API_URL`<br>• `--vext-token` / `VEXT_TOKEN` (JWT)<br>• `--vext-user-id` / `VEXT_USER` (JSON)<br>• `--vext-username` | ✅ Implémenté (`launcher.rs`, `GameDetails.vue`, `Library.vue`) |
+| **Identité & Session Joueur** | Injection au lancement via **arguments CLI** ET **variables d'environnement** :<br>• `--vext-api` / `VEXT_API_URL`<br>• `VEXT_TOKEN` (jeton de jeu : 12 h, limité aux routes de jeu, transmis uniquement par variable d'environnement)<br>• `--vext-user-id` / `VEXT_USER` (JSON)<br>• `--vext-username` | ✅ Implémenté (`launcher.rs`, `GameDetails.vue`, `Library.vue`) |
 | **Cycle de vie du processus** | Détection lancement/fermeture (`game:status` → `in-game` avec `gameName`, `game:exited` → `online`). | ✅ Implémenté (`launcher.rs`, `App.vue`) |
 | **Mises à jour & Intégrité** | Endpoint `/api/games/<slug>/manifest` + téléchargement `/api/games/files/<slug>/<fichier>`. | ✅ Implémenté (`game-files.routes.ts`) |
 
@@ -33,7 +33,7 @@ L'objectif est de permettre à un jeu d'avoir une intégration **minimale (Plug 
 | Élément | Détail technique | État actuel (`Breachline`) |
 | :--- | :--- | :--- |
 | **Manifeste `manifest.json`** | Fichier à la racine du `.zip` contenant au minimum :<br>`id` (slug), `name` (nom affiché dans *"En jeu - <name>"*), `version`, `entryPoint` (ex: `Breachline.exe`). | ✅ Prêt (`Builds/Windows/manifest.json`) |
-| **Tolérance hors-ligne / hors-launcher** | Si `--vext-token` est absent, le jeu ne doit **pas** crasher : il bascule en mode invité ou propose un login Vext in-game. | ✅ Implémenté (`VextBridge.cs`) |
+| **Tolérance hors-ligne / hors-launcher** | Si `VEXT_TOKEN` est absent, le jeu ne doit **pas** crasher : il bascule en mode invité ou propose un login Vext in-game. | ✅ Implémenté (`VextBridge.cs`) |
 | **Code de sortie propre** | Retourner `0` à la fermeture normale pour que Vext clôture la session de jeu et restaure le statut `online`. | ✅ Natif Unity |
 
 ### 🟡 Optionnel — Paliers d'intégration (le jeu donne « plus ou moins » d'infos)
@@ -67,7 +67,7 @@ Le jeu remonte périodiquement (ou à chaque changement d'état) un objet de pr�
 | Fonctionnalité | Obligatoire ? | Responsable principal | Impact utilisateur |
 | :--- | :---: | :--- | :--- |
 | `manifest.json` (`name`, `version`, `entryPoint`) | **Oui** | Jeu | Installation, lancement, affichage *"En jeu - <name>"* |
-| `--vext-token` / `--vext-username` / `--vext-api` | **Oui** | Launcher | Auto-login sans ressaisir ses identifiants |
+| `VEXT_TOKEN` / `--vext-username` / `--vext-api` | **Oui** | Launcher | Auto-login sans ressaisir ses identifiants |
 | Détection `running` / `exited` | **Oui** | Launcher | Statut *"En jeu"* puis retour *"En ligne"*, temps de jeu |
 | Mode invité / login fallback | **Oui** | Jeu | Jouable même lancé directement hors Vext |
 | Amis & Groupes in-game | Optionnel | Jeu + API | Inviter/voir ses amis directement depuis le jeu |

@@ -66,7 +66,7 @@ pub fn launch_game(
             }
             if let Some(token) = data.token {
                 if !token.is_empty() {
-                    cmd.arg("--vext-token").arg(&token);
+                    // Environment only: command-line arguments are visible to every process on the machine.
                     cmd.env("VEXT_TOKEN", token);
                 }
             }

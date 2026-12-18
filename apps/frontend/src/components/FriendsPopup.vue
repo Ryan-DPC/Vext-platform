@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { getAccessToken } from '../utils/authSession'
+import { requestGameToken } from '../utils/authSession'
 import UsernameLabel from '@/components/UsernameLabel.vue'
 import { avatarSrc, onAvatarError } from '@/utils/avatar'
 import { ref, onMounted, computed } from 'vue'
@@ -135,7 +135,7 @@ async function tryLaunchFriendGame(friend: any, lobbyId: string, spectate: boole
   if (installed) {
     await tauriAPI.launchGame(installPath, folderName, {
       user: userStore.user,
-      token: getAccessToken(),
+      token: await requestGameToken(),
       lobby_id: lobbyId,
       spectate
     })

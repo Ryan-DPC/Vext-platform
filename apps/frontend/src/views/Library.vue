@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { getAccessToken } from '../utils/authSession'
+import { requestGameToken } from '../utils/authSession'
 import { avatarSrc, onAvatarError } from '@/utils/avatar'
 import { ref, onMounted, onUnmounted, computed, watch, nextTick } from 'vue'
 import { useGameStore } from '../stores/gameStore'
@@ -695,7 +695,7 @@ const launchGame = async (gameOrFolder: any) => {
     }
 
     const folderName = typeof gameOrFolder === 'string' ? gameOrFolder : gameOrFolder?.folder_name
-    const token = getAccessToken()
+    const token = await requestGameToken()
     const plainUser = userStore.user ? JSON.parse(JSON.stringify(userStore.user)) : null;
     
     const userData = { user: plainUser, token: token }
