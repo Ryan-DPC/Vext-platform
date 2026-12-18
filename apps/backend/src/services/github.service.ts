@@ -1,10 +1,8 @@
 
 import fs from 'fs';
 import path from 'path';
-import { promisify } from 'util';
 import { Readable } from 'stream';
-// import { pipeline } from 'stream/promises'; // Node 15+
-const pipeline = promisify(require('stream').pipeline);
+import { pipeline } from 'stream/promises';
 
 export class GitHubService {
     private baseUrl = 'https://api.github.com';
