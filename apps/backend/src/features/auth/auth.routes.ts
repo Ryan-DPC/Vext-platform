@@ -17,6 +17,7 @@ import { renderVerifyConfirmPage, renderVerifyResultPage } from './verifyEmailPa
 import {
     changeUserPassword,
     PASSWORD_MAX_LENGTH,
+    PASSWORD_MIN_LENGTH,
     type ChangePasswordErrorCode
 } from './change-password.service';
 
@@ -119,7 +120,7 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
         body: t.Object({
             username: t.String({ minLength: 2, maxLength: 32 }),
             email: t.String({ format: 'email' }),
-            password: t.String({ minLength: 6 }),
+            password: t.String({ minLength: PASSWORD_MIN_LENGTH, maxLength: PASSWORD_MAX_LENGTH }),
             tag: t.String({ minLength: 3, maxLength: 4 })
         })
     })

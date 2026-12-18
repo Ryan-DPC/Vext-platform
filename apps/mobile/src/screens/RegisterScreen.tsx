@@ -73,7 +73,7 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
       fail('email', t.register.emailError);
       return;
     }
-    if (password.length < 6) {
+    if (password.length < 8) {
       fail('password', t.register.passwordError);
       return;
     }
