@@ -251,30 +251,25 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
             return { success: false, message: 'Adresse e-mail requise.' };
         }
 
-        const user = await Users.getUserByEmail(email.toLowerCase().trim());
-        if (!user) {
-            set.status = 404;
-            return { success: false, message: 'Aucun compte associé à cette adresse e-mail.' };
-        }
-
         if (purpose && purpose !== 'email_verify') {
             set.status = 400;
             return { success: false, message: 'Type de demande non pris en charge.' };
         }
-        if (user.is_verified !== false) {
-            return { success: true, alreadyVerified: true, message: 'Cette adresse e-mail est déjà confirmée.' };
+
+        // Same answer whether or not the address has an account, so this route cannot list accounts.
+        const genericAnswer = {
+            success: true,
+            message: 'Si un compte non confirmé utilise cette adresse, un nouveau lien vient d\'être envoyé.'
+        };
+
+        const user = await Users.getUserByEmail(String(email).toLowerCase().trim());
+        if (!user || user.is_verified !== false) {
+            return genericAnswer;
         }
 
         // No poll secret here: this route is not authenticated, so it only re-sends the e-mail.
-        const sent = await sendLinkFor({ id: user.id, email: user.email, username: user.username });
-        if (!sent) {
-            set.status = 500;
-            return { success: false, message: 'Erreur lors de l\'envoi de l\'e-mail. Réessayez plus tard.' };
-        }
-        return {
-            success: true,
-            message: 'Un nouveau lien de confirmation vous a été envoyé par e-mail.'
-        };
+        await sendLinkFor({ id: user.id, email: user.email, username: user.username });
+        return genericAnswer;
     }, {
         body: t.Object({
             email: t.String(),
