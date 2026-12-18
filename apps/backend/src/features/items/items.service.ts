@@ -225,11 +225,6 @@ export class ItemsService {
 
     static async purchaseItem(userId: string, itemId: string) {
         try {
-            const existingItem = await this.getUserItem(userId, itemId);
-            if (existingItem) {
-                throw new Error('Vous possédez déjà cet item');
-            }
-
             const item = await this.getItemById(itemId);
             if (!item) {
                 throw new Error('Item non trouvé');
@@ -239,20 +234,18 @@ export class ItemsService {
                 throw new Error('Cet item est "Legacy" (archivé) et n\'est plus disponible à l\'achat dans la boutique officielle.');
             }
 
-            const user = await Users.getUserById(userId);
-            if (!user) {
-                throw new Error('Utilisateur non trouvé');
+            const price = Math.max(0, Number(item.price || 0));
+
+            // The unique (user_id, item_id) index claims the item first, so parallel purchases of the
+            // same item fail here; the conditional debit then makes parallel purchases of different items safe.
+            const userItemId = await this.addUserItem(userId, itemId, null);
+
+            const debited = price === 0 || await Users.decrementTokensIfSufficient(userId, price);
+            if (!debited) {
+                await UserItemModel.deleteOne({ _id: userItemId });
+                const user = await Users.getUserById(userId);
+                throw new Error(`Solde insuffisant. Vous avez ${user?.tokens ?? 0} tokens, prix: ${price} tokens`);
             }
-
-            if ((user.tokens || 0) < (item.price || 0)) {
-                throw new Error(`Solde insuffisant. Vous avez ${user.tokens} tokens, prix: ${item.price} tokens`);
-            }
-
-            const newTokens = (user.tokens || 0) - (item.price || 0);
-            await Users.updateUserTokens(userId, newTokens);
-
-            const userImageUrl = null;
-            await this.addUserItem(userId, itemId, userImageUrl);
 
             if (item.item_type === 'profile_picture') {
                 const equippedPDP = await this.getEquippedItem(userId, 'profile_picture');
@@ -265,16 +258,17 @@ export class ItemsService {
                 transaction_id: `tx_${crypto.randomBytes(8).toString('hex')}`,
                 from_address: userId,
                 to_address: 'system_store',
-                amount: item.price,
+                amount: price,
                 transaction_type: 'item_purchase',
                 currency: 'VTX',
                 item_id: itemId,
                 timestamp: new Date()
             });
 
+            const updatedUser = await Users.getUserById(userId);
             return {
                 success: true,
-                remainingTokens: newTokens,
+                remainingTokens: updatedUser?.tokens ?? 0,
                 item: item
             };
         } catch (error) {

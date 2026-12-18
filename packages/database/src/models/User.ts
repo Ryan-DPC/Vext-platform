@@ -266,6 +266,13 @@ export class Users {
         return res.modifiedCount;
     }
 
+    /** Atomically removes tokens only if the user has enough; returns false otherwise. */
+    static async decrementTokensIfSufficient(id: string, amount: number, session: ClientSession | null = null): Promise<boolean> {
+        const options = session ? { session } : {};
+        const res = await UserModel.updateOne({ _id: id, tokens: { $gte: amount } }, { $inc: { tokens: -amount } }, options);
+        return res.modifiedCount > 0;
+    }
+
     static async updateUserBalance(userId: string, currency: string, amount: number, session: ClientSession | null = null): Promise<number> {
         const updateField = `balances.${currency.toLowerCase()}`;
         const options = session ? { session } : {};
