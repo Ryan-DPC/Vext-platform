@@ -17,9 +17,6 @@ function notifyGameAdded(userId: string, gameName: string | undefined): void {
 
 export const libraryRoutes = new Elysia({ prefix: '/api/library' })
     .use(authPlugin)
-    .get('/blockchain-stats', () => {
-        return libraryService.getBlockchainStats();
-    })
 
     // Auth required group
     .guard({

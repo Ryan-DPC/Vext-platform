@@ -5,7 +5,6 @@ import crypto from 'crypto';
 import mongoose from 'mongoose';
 import { beginTx } from '../../utils/mongoTx';
 
-import { Blockchain, Transaction } from '../../services/blockchain.service';
 import { generateGameKey, isValidKeyFormat } from '../../utils/gameKeys';
 import { GameModel as Games } from '../games/game.model';
 import { Users } from '@vext/database';
@@ -26,12 +25,10 @@ const logger = {
 const GAMES_LIBRARY_PATH = process.env.GAMES_LIBRARY_PATH || path.resolve(process.cwd(), '../../../../games');
 
 export class LibraryService {
-    blockchain: Blockchain;
     platformCommissionRate: number;
     developerCommissionRate: number;
 
     constructor() {
-        this.blockchain = new Blockchain();
         this.platformCommissionRate = 0.1; // 10% for platform
         this.developerCommissionRate = 0.05; // 5% for developer
     }
@@ -109,13 +106,11 @@ export class LibraryService {
             claimedKeyId = claimed.keyId;
             const gameKey = claimed.gameKey;
 
-            const transaction = new Transaction(
-                `user_${userId}`,
-                `platform_${gameObjectId}`,
-                gamePriceCHF,
-                'game_purchase',
-                gameObjectId.toString()
-            );
+            const transaction = {
+                transactionId: crypto.randomUUID(),
+                fromAddress: `user_${userId}`,
+                toAddress: `platform_${gameObjectId}`
+            };
 
             await GameOwnership.create([{
                 user_id: userIdObj,
@@ -141,8 +136,8 @@ export class LibraryService {
 
             await BlockchainTx.create([{
                 transaction_id: transaction.transactionId,
-                from_address: transaction.fromAddress!,
-                to_address: transaction.toAddress!,
+                from_address: transaction.fromAddress,
+                to_address: transaction.toAddress,
                 amount: gamePriceCHF,
                 transaction_type: 'game_purchase',
                 game_id: gameObjectId,
@@ -150,13 +145,6 @@ export class LibraryService {
             }], { session });
 
             await session.commitTransaction();
-
-            try {
-                this.blockchain.createTransaction(transaction);
-                this.blockchain.minePendingTransactions('platform_wallet');
-            } catch {
-                // The in-memory chain is informational only.
-            }
 
             const updatedUser = await Users.getUserById(userId);
             return {
@@ -526,15 +514,6 @@ export class LibraryService {
             console.error('Erreur lors de l\'annulation de la vente:', error);
             throw error;
         }
-    }
-
-    getBlockchainStats() {
-        return {
-            totalBlocks: this.blockchain.chain.length,
-            totalTransactions: this.blockchain.chain.reduce((total: number, block: any) => total + block.transactions.length, 0),
-            pendingTransactions: this.blockchain.pendingTransactions.length,
-            isChainValid: this.blockchain.isChainValid()
-        };
     }
 
     async redeemKey(userId: string, key: string) {
