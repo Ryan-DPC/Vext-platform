@@ -7,12 +7,18 @@ class MobileSocketService {
   private ws: WebSocket | null = null;
   private baseUrl: string = '';
   private token: string | null = null;
+  private tokenProvider: (() => Promise<string | null>) | null = null;
   private shouldReconnect = false;
   private reconnectAttempts = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private listeners = new Map<string, Set<EventListener>>();
   private connectionListeners = new Set<ConnectionListener>();
   public isConnected = false;
+
+  /** Supplies a valid access token before each reconnection (the first one expires after 15 minutes). */
+  setTokenProvider(provider: (() => Promise<string | null>) | null) {
+    this.tokenProvider = provider;
+  }
 
   connect(apiBaseUrl: string, token: string) {
     const targetUrl = deriveWebSocketUrl(apiBaseUrl);
@@ -70,9 +76,12 @@ class MobileSocketService {
       if (this.shouldReconnect && this.token) {
         const delay = Math.min(1000 * Math.pow(2, this.reconnectAttempts), 30000);
         this.reconnectAttempts += 1;
-        this.reconnectTimer = setTimeout(() => {
+        this.reconnectTimer = setTimeout(async () => {
           this.reconnectTimer = null;
-          this.openSocket();
+          if (this.tokenProvider) {
+            this.token = (await this.tokenProvider().catch(() => null)) ?? this.token;
+          }
+          if (this.shouldReconnect) this.openSocket();
         }, delay);
       }
     };

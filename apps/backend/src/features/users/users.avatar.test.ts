@@ -5,7 +5,7 @@ import { createHmac } from 'crypto';
 const SECRET = 'test-secret-'.padEnd(40, 'x');
 const b64 = (o: any) => Buffer.from(JSON.stringify(o)).toString('base64url');
 function token(payload: any) {
-    const h = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64(payload)}`;
+    const h = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ typ: 'access', exp: Math.floor(Date.now() / 1000) + 3600, ...(payload as object) })}`;
     return `${h}.${createHmac('sha256', SECRET).update(h).digest('base64url')}`;
 }
 const user = token({ id: '000000000000000000000001', username: 'u#0001', isAdmin: false });

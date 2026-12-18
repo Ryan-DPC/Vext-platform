@@ -41,7 +41,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // Detach this phone first, while the API still has the auth token.
     await unregisterPushNotifications();
     mobileSocket.disconnect();
-    apiClient.setToken(null);
+    await apiClient.logout();
     setToken(null);
     setUser(null);
     await mobileStorage.clearToken();
@@ -54,9 +54,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     apiClient.setUnauthorizedHandler(() => {
       void logout();
     });
+    apiClient.setSessionRenewedHandler((renewedToken, renewedRefreshToken) => {
+      setToken(renewedToken);
+      void mobileStorage.setSession(renewedToken, renewedRefreshToken);
+    });
+    mobileSocket.setTokenProvider(() => apiClient.getFreshToken());
     return () => {
       unsubscribeWs();
       apiClient.setUnauthorizedHandler(null);
+      apiClient.setSessionRenewedHandler(null);
+      mobileSocket.setTokenProvider(null);
     };
   }, [logout]);
 
@@ -70,7 +77,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const storedToken = await mobileStorage.getToken();
         if (!storedToken || cancelled) return;
 
-        apiClient.setToken(storedToken);
+        apiClient.setSession(storedToken, await mobileStorage.getRefreshToken());
         // Retry briefly on network errors (e.g. Wi-Fi still waking up); a 401 fails at once.
         let profile: VextUser | null = null;
         for (let attempt = 0; attempt < 3 && !profile; attempt++) {
@@ -83,14 +90,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
         if (cancelled || !profile) return;
 
-        setToken(storedToken);
+        // getMe may have renewed the access token: connect with the current one.
+        const currentToken = (await apiClient.getFreshToken()) ?? storedToken;
+        setToken(currentToken);
         setUser(profile);
-        mobileSocket.connect(DEFAULT_API_URL, storedToken);
+        mobileSocket.connect(DEFAULT_API_URL, currentToken);
       } catch (err: any) {
         // Only forget the session when the server rejects it; a network error at launch
         // (no connection, server restarting) must not log the user out.
         if (!cancelled && err?.status === 401) {
-          apiClient.setToken(null);
+          apiClient.setSession(null, null);
           await mobileStorage.clearToken();
         }
       } finally {
@@ -107,9 +116,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const establishSession = useCallback(
-    async (newToken: string, initialUser: VextUser) => {
-      await mobileStorage.setToken(newToken);
-      apiClient.setToken(newToken);
+    async (newToken: string, initialUser: VextUser, refreshToken?: string) => {
+      await mobileStorage.setSession(newToken, refreshToken ?? null);
+      apiClient.setSession(newToken, refreshToken ?? null);
       setToken(newToken);
       setUser(initialUser);
       mobileSocket.connect(apiClient.getBaseUrl(), newToken);
@@ -127,7 +136,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const login = useCallback(
     async (identifier: string, password: string) => {
       const res = await apiClient.login(identifier, password);
-      await establishSession(res.token, res.user);
+      await establishSession(res.token, res.user, res.refreshToken);
     },
     [establishSession]
   );
@@ -149,7 +158,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!pending.verificationId || !pending.pollSecret) return 'invalid';
       const res = await apiClient.verificationStatus(pending.verificationId, pending.pollSecret);
       if (res.status === 'verified' && res.token && res.user) {
-        await establishSession(res.token, res.user);
+        await establishSession(res.token, res.user, res.refreshToken);
       }
       return res.status;
     },

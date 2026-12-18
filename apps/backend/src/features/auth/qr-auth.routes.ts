@@ -1,8 +1,7 @@
-import { bearerToken, verifyAuthToken } from '../../utils/auth';
+import { bearerToken, verifyAuthToken, type TokenSubject } from '../../utils/auth';
+import { sessionService, type SessionTokens } from './session.service';
 import { Elysia, t } from 'elysia';
-import { jwt } from '@elysiajs/jwt';
 import { UserModel } from '@vext/database';
-import { JWT_SECRET } from '../../config/jwt';
 import { allowShared, clientIp } from '../../utils/rateLimit';
 import { QrAuthError, QrAuthService, sanitizeAuthUser } from './qr-auth.service';
 
@@ -10,6 +9,7 @@ export interface QrAuthRoutesDeps {
     service?: QrAuthService;
     findUserById?: (userId: string) => Promise<any | null>;
     verifyPassword?: (plain: string, hash: string) => Promise<boolean>;
+    issueSession?: (subject: TokenSubject) => Promise<SessionTokens>;
 }
 
 const defaultFindUserById = async (userId: string) => {
@@ -22,15 +22,14 @@ export function createQrAuthRoutes(deps: QrAuthRoutesDeps = {}) {
     const service = deps.service ?? new QrAuthService();
     const findUserById = deps.findUserById ?? defaultFindUserById;
     const verifyPassword = deps.verifyPassword ?? ((plain: string, hash: string) => Bun.password.verify(plain, hash));
+    const issueSession = deps.issueSession ?? ((subject: TokenSubject) => sessionService.issue(subject));
 
     return new Elysia({ prefix: '/api/auth/qr' })
-        .use(jwt({
-            name: 'jwt',
-            secret: JWT_SECRET
-        }))
         .derive(({ headers }) => {
             const token = bearerToken(headers);
-            return { authUser: token ? verifyAuthToken(token) : null };
+            const verified = token ? verifyAuthToken(token) : null;
+            // Approving a QR login needs a full account token, never a game token.
+            return { authUser: verified?.scope === 'access' ? verified : null };
         })
         .post('/session', async ({ body, headers, set }) => {
             const ip = clientIp(headers);
@@ -58,7 +57,7 @@ export function createQrAuthRoutes(deps: QrAuthRoutesDeps = {}) {
                 platform: t.Optional(t.String())
             }))
         })
-        .post('/poll', async ({ body, headers, jwt, set }) => {
+        .post('/poll', async ({ body, headers, set }) => {
             const ip = clientIp(headers);
             if (!(await allowShared(`qr-poll:${ip}`, 180, 5 * 60_000))) {
                 set.status = 429;
@@ -88,16 +87,12 @@ export function createQrAuthRoutes(deps: QrAuthRoutesDeps = {}) {
                 }
 
                 const safeUser = sanitizeAuthUser(user)!;
-                const token = await jwt.sign({
-                    id: safeUser.id,
-                    username: safeUser.username,
-                    isAdmin: Boolean(safeUser.isAdmin)
-                });
+                const session = await issueSession({ id: safeUser.id, username: safeUser.username, isAdmin: safeUser.isAdmin === true });
 
                 return {
                     success: true,
                     status: 'approved',
-                    token,
+                    ...session,
                     user: safeUser
                 };
             } catch (err: any) {

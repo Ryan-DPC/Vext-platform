@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { getAccessToken } from '../utils/authSession'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, RouterLink } from 'vue-router'
 import axios from 'axios'
@@ -290,7 +291,7 @@ const launchGame = async () => {
         await statsService.startSession(game.value.slug);
         await tauriAPI.launchGame(installPath, game.value.slug, {
             user: userStore.user,
-            token: localStorage.getItem('token') || sessionStorage.getItem('token')
+            token: getAccessToken()
         })
     } catch (err: any) {
         resetRunning()

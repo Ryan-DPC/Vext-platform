@@ -1,6 +1,7 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
 import { useUserStore } from '../stores/userStore'
 import MainLayout from '../components/MainLayout.vue'
+import { clearSession, getAccessToken } from '../utils/authSession'
 
 const router = createRouter({
     history: createWebHashHistory(),
@@ -141,15 +142,14 @@ router.beforeEach(async (to, _from, next) => {
     }
 
     // Check if we have a token but not authenticated yet
-    const token = localStorage.getItem('token') || sessionStorage.getItem('token')
+    const token = getAccessToken()
     if (token && !userStore.isAuthenticated) {
         // Token exists, try to fetch profile
         try {
             await userStore.fetchProfile()
         } catch (e) {
             // Token is invalid, clear it
-            localStorage.removeItem('token')
-            sessionStorage.removeItem('token')
+            clearSession()
         }
     }
 

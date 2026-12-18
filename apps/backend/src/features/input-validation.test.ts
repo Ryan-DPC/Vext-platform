@@ -8,7 +8,7 @@ import { createHmac } from 'crypto';
 const SECRET = 'test-secret-'.padEnd(40, 'x'); // must match the other route tests: config/jwt is shared in the process
 const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
 function token(payload: Record<string, unknown>) {
-    const h = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64(payload)}`;
+    const h = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ typ: 'access', exp: Math.floor(Date.now() / 1000) + 3600, ...(payload as object) })}`;
     return `${h}.${createHmac('sha256', SECRET).update(h).digest('base64url')}`;
 }
 

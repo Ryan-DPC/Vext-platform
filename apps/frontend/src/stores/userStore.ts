@@ -6,6 +6,7 @@ import { useFriendsStore } from './friendsStore'
 import { useSteamPurchaseStore } from './steamPurchaseStore'
 import { useItemStore } from './itemStore'
 import { useMarketplaceStore } from './marketplaceStore'
+import { endSession, getAccessToken, saveSession } from '../utils/authSession'
 
 function sanitizeUser(user: any) {
     if (user && user.profile_pic) {
@@ -71,14 +72,7 @@ export const useUserStore = defineStore('user', {
                 const response = await axios.post('/auth/login', { username: identifier, password })
                 if (response.data && response.data.token) {
                     const token = response.data.token
-
-                    if (remember) {
-                        localStorage.setItem('token', token)
-                        sessionStorage.removeItem('token')
-                    } else {
-                        sessionStorage.setItem('token', token)
-                        localStorage.removeItem('token')
-                    }
+                    saveSession({ token, refreshToken: response.data.refreshToken }, remember)
 
                     this.isAuthenticated = true
 
@@ -96,16 +90,10 @@ export const useUserStore = defineStore('user', {
                 this.isLoading = false
             }
         },
-        async loginWithToken(token: string, remember: boolean = true, initialUser?: any) {
+        async loginWithToken(token: string, remember: boolean = true, initialUser?: any, refreshToken?: string) {
             this.isLoading = true
             try {
-                if (remember) {
-                    localStorage.setItem('token', token)
-                    sessionStorage.removeItem('token')
-                } else {
-                    sessionStorage.setItem('token', token)
-                    localStorage.removeItem('token')
-                }
+                saveSession({ token, refreshToken }, remember)
 
                 this.isAuthenticated = true
                 if (initialUser) {
@@ -131,7 +119,7 @@ export const useUserStore = defineStore('user', {
         },
         initializeAuth() {
             // Check both storages
-            const token = localStorage.getItem('token') || sessionStorage.getItem('token')
+            const token = getAccessToken()
 
             if (token && !socketService.isConnected) {
                 console.log('🔌 Connecting to WebSocket (initializeAuth)...')
@@ -140,8 +128,7 @@ export const useUserStore = defineStore('user', {
             return !!token
         },
         logout() {
-            localStorage.removeItem('token')
-            sessionStorage.removeItem('token')
+            void endSession()
             this.user = null
             this.isAuthenticated = false
             this.friends = []

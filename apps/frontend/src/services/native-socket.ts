@@ -1,4 +1,5 @@
 import { ref } from 'vue';
+import { getFreshAccessToken } from '../utils/authSession';
 
 export const wsConnected = ref(false);
 
@@ -75,9 +76,11 @@ export class NativeSocketService {
                     this.maxReconnectInterval
                 );
                 this.reconnectAttempts += 1;
-                this.reconnectTimer = setTimeout(() => {
+                this.reconnectTimer = setTimeout(async () => {
                     this.reconnectTimer = null;
-                    this.connect(token);
+                    // The first token may have expired meanwhile: reconnect with a fresh one.
+                    const freshToken = token ? (await getFreshAccessToken()) ?? token : undefined;
+                    if (this.shouldReconnect) this.connect(freshToken);
                 }, delay);
             }
         };

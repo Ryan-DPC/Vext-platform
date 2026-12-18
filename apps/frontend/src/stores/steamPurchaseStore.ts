@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { useGameStore } from './gameStore'
 import { useToastStore } from './toastStore'
 import tauriAPI from '../tauri-adapter'
+import { getAccessToken } from '../utils/authSession'
 
 const STORAGE_KEY = 'vext_pending_steam_purchases'
 const POLL_MS = 20_000
@@ -121,7 +122,7 @@ export const useSteamPurchaseStore = defineStore('steamPurchase', {
             window.addEventListener('focus', () => {
                 if (this.pending.length > 0) {
                     this.check()
-                } else if (localStorage.getItem('token') || sessionStorage.getItem('token')) {
+                } else if (getAccessToken()) {
                     // Achat fait pendant que Vext était ouvert : on relit la bibliothèque (au plus 1×/min)
                     const now = Date.now()
                     if (now - this.lastCheck > IDLE_REFRESH_MS) {

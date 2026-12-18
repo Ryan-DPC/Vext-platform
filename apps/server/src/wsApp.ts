@@ -16,6 +16,14 @@ export interface WsAppOptions {
     onDisconnect?: (ws: any) => Promise<void>;
 }
 
+/** Accepts only tokens that expire and carry a known type (access or game). */
+function isCurrentToken(payload: any): boolean {
+    return Boolean(payload)
+        && typeof payload.exp === 'number'
+        && (payload.typ === 'access' || payload.typ === 'game')
+        && Boolean(payload.id || payload.userId);
+}
+
 /** Constant-time comparison of the relay secret sent by the backend. */
 function isValidRelaySecret(received: string | undefined, expected: string): boolean {
     if (typeof received !== 'string') return false;
@@ -82,7 +90,8 @@ export function createWsApp(options: WsAppOptions) {
                     : token;
                 const payload = await jwtTool.verify(rawToken);
 
-                if (!payload) {
+                // Only short-lived tokens (access, or game for game clients) open a socket.
+                if (!isCurrentToken(payload)) {
                     console.log('WS Auth Failed: Invalid token');
                     ws.send(JSON.stringify({ type: 'error', message: 'Invalid token' }));
                     ws.close();
@@ -97,7 +106,7 @@ export function createWsApp(options: WsAppOptions) {
 
                 ws.data.userId = userId;
                 ws.data.username = username;
-                ws.data.isAdmin = !!payload.isAdmin;
+                ws.data.isAdmin = payload.typ === 'access' && payload.isAdmin === true;
 
                 console.log(`🔌 Client connected: ${userId} (${username})`);
 
