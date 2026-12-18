@@ -184,7 +184,7 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
         return {
             success: true,
             token,
-            user
+            user: sanitizeAuthUser(user)
         };
     }, {
         body: t.Object({
@@ -229,7 +229,7 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
             success: true,
             message: 'Votre adresse e-mail a été vérifiée avec succès !',
             token,
-            user: { ...user, id: (user as any)._id.toString() }
+            user: sanitizeAuthUser({ ...user, id: (user as any)._id.toString() })
         };
     }, {
         body: t.Object({
