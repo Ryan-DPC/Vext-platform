@@ -1,24 +1,11 @@
 import { Elysia, t } from 'elysia';
-import { jwt } from '@elysiajs/jwt';
-import { JWT_SECRET } from '../../config/jwt';
+import { authPlugin } from '../../utils/auth';
 import { redisService } from '../../services/redis.service';
 import { getR2QuotaStatus, setR2AllowOverage } from '../../services/r2.service';
 import { GameModel } from '../games/game.model';
 
 export const adminRoutes = new Elysia({ prefix: '/api/admin' })
-    .use(jwt({
-        name: 'jwt',
-        secret: JWT_SECRET
-    }))
-    .derive(async ({ headers, jwt }) => {
-        const auth = headers['authorization'];
-        if (!auth || !auth.startsWith('Bearer ')) {
-            return { user: null };
-        }
-        const token = auth.slice(7);
-        const payload = await jwt.verify(token);
-        return { user: payload };
-    })
+    .use(authPlugin)
     .onBeforeHandle(({ user, set }) => {
         if (!user || !(user as any).isAdmin) {
             set.status = 403;

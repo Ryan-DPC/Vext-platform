@@ -1,4 +1,5 @@
 import { allowShared, clientIp } from '../../utils/rateLimit';
+import { bearerToken, verifyAuthToken } from '../../utils/auth';
 import { t, Elysia } from 'elysia';
 import { jwt } from '@elysiajs/jwt';
 import { JWT_SECRET } from '../../config/jwt';
@@ -311,9 +312,9 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
         })
     })
     .post('/change-password', async ({ body, jwt, set, headers }) => {
-        const auth = headers['authorization'];
-        const payload = auth?.startsWith('Bearer ') ? await jwt.verify(auth.slice(7)) : false;
-        if (!payload || !payload.id) {
+        const token = bearerToken(headers);
+        const payload = token ? verifyAuthToken(token) : null;
+        if (!payload) {
             set.status = 401;
             return { success: false, message: 'Unauthorized' };
         }

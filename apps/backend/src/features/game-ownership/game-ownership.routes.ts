@@ -1,7 +1,6 @@
 
 import { Elysia, t } from 'elysia';
-import { jwt } from '@elysiajs/jwt';
-import { JWT_SECRET } from '../../config/jwt';
+import { authPlugin } from '../../utils/auth';
 import { GameOwnershipService } from './game-ownership.service';
 import { BoundedString, LIMITS } from '../../utils/validation';
 
@@ -10,19 +9,7 @@ const OwnershipToken = () => BoundedString(LIMITS.token);
 const Price = () => t.Numeric({ minimum: 0, maximum: LIMITS.askingPrice });
 
 export const gameOwnershipRoutes = new Elysia({ prefix: '/api/game-ownership' })
-    .use(jwt({
-        name: 'jwt',
-        secret: JWT_SECRET
-    }))
-    .derive(async ({ headers, jwt }) => {
-        const auth = headers['authorization'];
-        if (!auth || !auth.startsWith('Bearer ')) {
-            return { user: null };
-        }
-        const token = auth.slice(7);
-        const payload = await jwt.verify(token);
-        return { user: payload };
-    })
+    .use(authPlugin)
     .get('/marketplace', async ({ query, user }) => {
         const userId = user ? (user as any).id : null;
         const filters = {

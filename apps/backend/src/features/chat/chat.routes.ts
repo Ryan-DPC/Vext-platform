@@ -1,7 +1,6 @@
 
 import { Elysia, t } from 'elysia';
-import { jwt } from '@elysiajs/jwt';
-import { JWT_SECRET } from '../../config/jwt';
+import { authPlugin } from '../../utils/auth';
 import { ChatService, CHAT_CAPTION_MAX_LENGTH, MAX_VOICE_DURATION_MS, messagePreview, SavedMediaMessage } from './chat.service';
 import { relayToUsers } from '../../services/wsRelay';
 import { sendPushToUsers } from '@vext/database';
@@ -102,19 +101,7 @@ function respond<T>(set: RouteSet, result: T | Failure) {
 }
 
 export const chatRoutes = new Elysia({ prefix: '/api/chat' })
-    .use(jwt({
-        name: 'jwt',
-        secret: JWT_SECRET
-    }))
-    .derive(async ({ headers, jwt }) => {
-        const auth = headers['authorization'];
-        if (!auth || !auth.startsWith('Bearer ')) {
-            return { user: null };
-        }
-        const token = auth.slice(7);
-        const payload = await jwt.verify(token);
-        return { user: payload };
-    })
+    .use(authPlugin)
     .onBeforeHandle(({ user, set }) => {
         if (!user) {
             set.status = 401;

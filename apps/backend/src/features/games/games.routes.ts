@@ -2,8 +2,7 @@ import { randomBytes } from 'crypto';
 import { allowShared, clientIp } from '../../utils/rateLimit';
 
 import { Elysia, t } from 'elysia';
-import { jwt } from '@elysiajs/jwt';
-import { JWT_SECRET } from '../../config/jwt';
+import { authPlugin } from '../../utils/auth';
 import { GamesService, type GameSearchFilters } from './games.service';
 import { errorResponse } from '../../utils/error';
 
@@ -24,19 +23,7 @@ function parseGameFilters(query: Record<string, string | undefined>): GameSearch
 }
 
 export const gamesRoutes = new Elysia({ prefix: '/api/games' })
-    .use(jwt({
-        name: 'jwt',
-        secret: JWT_SECRET
-    }))
-    .derive(async ({ headers, jwt }) => {
-        const auth = headers['authorization'];
-        if (!auth || !auth.startsWith('Bearer ')) {
-            return { user: null };
-        }
-        const token = auth.slice(7);
-        const payload = await jwt.verify(token);
-        return { user: payload };
-    })
+    .use(authPlugin)
     .get('/all', async ({ query }) => {
         const filters = parseGameFilters(query as Record<string, string | undefined>);
         const hasFilters = Object.values(filters).some((v) => v !== undefined);

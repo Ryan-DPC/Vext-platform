@@ -1,26 +1,10 @@
 
 import { Elysia, t } from 'elysia';
-import { jwt } from '@elysiajs/jwt';
-import { JWT_SECRET } from '../../config/jwt';
+import { authPlugin } from '../../utils/auth';
 import { StatsService } from './stats.service';
 
 export const statsRoutes = new Elysia({ prefix: '/api/stats' })
-    .use(jwt({
-        name: 'jwt',
-        secret: JWT_SECRET
-    }))
-    .derive(async ({ headers, jwt }) => {
-        const auth = headers['authorization'];
-        if (!auth || !auth.startsWith('Bearer ')) {
-            return { user: null };
-        }
-        const token = auth.slice(7);
-        const payload = await jwt.verify(token);
-        if (!payload) {
-            return { user: null };
-        }
-        return { user: payload };
-    })
+    .use(authPlugin)
     .onBeforeHandle(({ user, set }) => {
         if (!user) {
             set.status = 401;

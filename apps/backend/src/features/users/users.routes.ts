@@ -1,7 +1,6 @@
 
 import { Elysia, t } from 'elysia';
-import { jwt } from '@elysiajs/jwt';
-import { JWT_SECRET } from '../../config/jwt';
+import { authPlugin } from '../../utils/auth';
 import { UsersService } from './users.service';
 import { BadgesService } from './badges.service';
 import { registerPushToken, removePushToken } from '@vext/database';
@@ -12,22 +11,7 @@ import path from 'path';
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 
 export const usersRoutes = new Elysia({ prefix: '/api/users' })
-    .use(jwt({
-        name: 'jwt',
-        secret: JWT_SECRET
-    }))
-    .derive(async ({ headers, jwt }) => {
-        const auth = headers['authorization'];
-        if (!auth || !auth.startsWith('Bearer ')) {
-            return { user: null };
-        }
-        const token = auth.slice(7);
-        const payload = await jwt.verify(token);
-        if (!payload) {
-            return { user: null };
-        }
-        return { user: payload };
-    })
+    .use(authPlugin)
     .onBeforeHandle(({ user, set }) => {
         if (!user) {
             set.status = 401;

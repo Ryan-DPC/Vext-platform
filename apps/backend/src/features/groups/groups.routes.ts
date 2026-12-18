@@ -1,6 +1,5 @@
 import { Elysia, t } from 'elysia';
-import { jwt } from '@elysiajs/jwt';
-import { JWT_SECRET } from '../../config/jwt';
+import { authPlugin } from '../../utils/auth';
 import { GroupsService } from './groups.service';
 import { relayToUsers } from '../../services/wsRelay';
 import { sendPushToUsers } from '@vext/database';
@@ -89,19 +88,7 @@ function deliverGroupMessage(groupId: string, user: any, message: any, group: an
 }
 
 export const groupsRoutes = new Elysia({ prefix: '/api/groups' })
-    .use(jwt({
-        name: 'jwt',
-        secret: JWT_SECRET
-    }))
-    .derive(async ({ headers, jwt }) => {
-        const auth = headers['authorization'];
-        if (!auth || !auth.startsWith('Bearer ')) {
-            return { user: null };
-        }
-        const token = auth.slice(7);
-        const payload = await jwt.verify(token);
-        return { user: payload };
-    })
+    .use(authPlugin)
     .guard({
         beforeHandle: ({ user, set }: any) => {
             if (!user) {

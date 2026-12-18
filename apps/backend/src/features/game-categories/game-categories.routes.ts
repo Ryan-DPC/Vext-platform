@@ -1,7 +1,6 @@
 
 import { Elysia, t } from 'elysia';
-import { jwt } from '@elysiajs/jwt';
-import { JWT_SECRET } from '../../config/jwt';
+import { authPlugin } from '../../utils/auth';
 import { GameCategoriesService } from './game-categories.service';
 import { BoundedString, LIMITS, ObjectIdString } from '../../utils/validation';
 
@@ -11,19 +10,7 @@ const CategoryName = () => BoundedString(LIMITS.categoryName);
 const CategoryIcon = () => BoundedString(LIMITS.categoryIcon, 0);
 
 export const gameCategoriesRoutes = new Elysia({ prefix: '/api/game-categories' })
-    .use(jwt({
-        name: 'jwt',
-        secret: JWT_SECRET
-    }))
-    .derive(async ({ headers, jwt }) => {
-        const auth = headers['authorization'];
-        if (!auth || !auth.startsWith('Bearer ')) {
-            return { user: null };
-        }
-        const token = auth.slice(7);
-        const payload = await jwt.verify(token);
-        return { user: payload };
-    })
+    .use(authPlugin)
     .guard({
         beforeHandle: ({ user, set }: any) => {
             if (!user) {

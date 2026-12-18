@@ -1,7 +1,6 @@
 
 import { Elysia, t } from 'elysia';
-import { jwt } from '@elysiajs/jwt';
-import { JWT_SECRET } from '../../config/jwt';
+import { authPlugin } from '../../utils/auth';
 import { libraryService } from './library.service';
 import { WebSocketService } from '../../services/websocket.service';
 import { notifyUser } from '../notifications/notifications.service';
@@ -17,19 +16,7 @@ function notifyGameAdded(userId: string, gameName: string | undefined): void {
 }
 
 export const libraryRoutes = new Elysia({ prefix: '/api/library' })
-    .use(jwt({
-        name: 'jwt',
-        secret: JWT_SECRET
-    }))
-    .derive(async ({ headers, jwt }) => {
-        const auth = headers['authorization'];
-        if (!auth || !auth.startsWith('Bearer ')) {
-            return { user: null };
-        }
-        const token = auth.slice(7);
-        const payload = await jwt.verify(token);
-        return { user: payload };
-    })
+    .use(authPlugin)
     .get('/blockchain-stats', () => {
         return libraryService.getBlockchainStats();
     })
@@ -236,13 +223,8 @@ export const libraryRoutes = new Elysia({ prefix: '/api/library' })
         })
     )
     // Public loose guard for Marketplace (optional auth)
-    .get('/marketplace', async ({ headers, jwt, query }) => {
-        let authUser: any = null;
-        const auth = headers['authorization'];
-        if (auth && auth.startsWith('Bearer ')) {
-            const token = auth.slice(7);
-            authUser = await jwt.verify(token);
-        }
+    .get('/marketplace', async ({ user, query }) => {
+        const authUser = user;
 
         const filters = {
             minPrice: query.minPrice,

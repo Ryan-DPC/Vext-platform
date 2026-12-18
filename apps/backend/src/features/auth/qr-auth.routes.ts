@@ -1,3 +1,4 @@
+import { bearerToken, verifyAuthToken } from '../../utils/auth';
 import { Elysia, t } from 'elysia';
 import { jwt } from '@elysiajs/jwt';
 import { UserModel } from '@vext/database';
@@ -27,27 +28,9 @@ export function createQrAuthRoutes(deps: QrAuthRoutesDeps = {}) {
             name: 'jwt',
             secret: JWT_SECRET
         }))
-        .derive(async ({ headers, jwt }) => {
-            const auth = headers['authorization'];
-            if (!auth || !auth.startsWith('Bearer ')) {
-                return { authUser: null as { id: string; username?: string; isAdmin?: boolean } | null };
-            }
-            try {
-                const token = auth.slice(7);
-                const payload: any = await jwt.verify(token);
-                if (!payload || !payload.id) {
-                    return { authUser: null };
-                }
-                return {
-                    authUser: {
-                        id: String(payload.id),
-                        username: payload.username ? String(payload.username) : undefined,
-                        isAdmin: Boolean(payload.isAdmin)
-                    }
-                };
-            } catch {
-                return { authUser: null };
-            }
+        .derive(({ headers }) => {
+            const token = bearerToken(headers);
+            return { authUser: token ? verifyAuthToken(token) : null };
         })
         .post('/session', async ({ body, headers, set }) => {
             const ip = clientIp(headers);

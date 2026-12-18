@@ -1,16 +1,9 @@
 import { Elysia, t } from 'elysia';
-import { jwt } from '@elysiajs/jwt';
-import { JWT_SECRET } from '../../config/jwt';
+import { authPlugin } from '../../utils/auth';
 import { UserModel } from '@vext/database';
 
 export const platformsRoutes = new Elysia({ prefix: '/api/platforms' })
-    .use(jwt({ name: 'jwt', secret: JWT_SECRET }))
-    .derive(async ({ headers, jwt }) => {
-        const auth = headers['authorization'];
-        if (!auth || !auth.startsWith('Bearer ')) return { user: null };
-        const payload = await jwt.verify(auth.slice(7));
-        return { user: payload || null };
-    })
+    .use(authPlugin)
     .post('/epic/link/start', async ({ user, set }) => {
         if (!user) {
             set.status = 401;
