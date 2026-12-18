@@ -41,12 +41,14 @@ describe('upload d\'avatar (refus avant tout accès base)', () => {
         expect((await upload(new File([big], 'big.png'))).status).toBe(413);
     });
 
-    test('URL d\'avatar JSON invalide refusée', async () => {
-        const res = await app.handle(new Request('http://localhost/api/users/avatar', {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${user}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ avatarUrl: 'javascript:alert(1)' })
-        }));
-        expect(res.status).toBe(400);
+    test('avatar given as a URL is refused: only uploads are accepted', async () => {
+        for (const avatarUrl of ['javascript:alert(1)', 'https://tracker.example/pixel.png']) {
+            const res = await app.handle(new Request('http://localhost/api/users/avatar', {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${user}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ avatarUrl })
+            }));
+            expect(res.status).toBe(415);
+        }
     });
 });
