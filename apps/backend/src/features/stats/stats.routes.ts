@@ -44,10 +44,10 @@ export const statsRoutes = new Elysia({ prefix: '/api/stats' })
         })
     })
 
-    .post('/session/end', async ({ body, set }) => {
+    .post('/session/end', async ({ body, user, set }) => {
         try {
             const { sessionId } = body;
-            const result = await StatsService.endSession(sessionId);
+            const result = await StatsService.endSession(user!.id as string, sessionId);
             return result;
         } catch (error: any) {
             set.status = 500;
