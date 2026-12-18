@@ -44,6 +44,22 @@ class RedisService {
         return await this.client.set(key, value, { EX: ttlSeconds });
     }
 
+    /**
+     * Increments a fixed-window counter and returns its new value.
+     * Returns null without waiting when Redis is not ready, so callers can fall back.
+     */
+    async incrementWindow(key: string, windowMs: number): Promise<number | null> {
+        if (!this.client.isReady) {
+            if (!this.client.isOpen) void this.connect().catch(() => undefined);
+            return null;
+        }
+        const count = await this.client.incr(key);
+        if (count === 1) {
+            await this.client.pExpire(key, windowMs);
+        }
+        return count;
+    }
+
     async del(key: string) {
         if (!this.isConnected) await this.connect();
         return await this.client.del(key);

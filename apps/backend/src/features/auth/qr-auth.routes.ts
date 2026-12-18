@@ -2,7 +2,7 @@ import { Elysia, t } from 'elysia';
 import { jwt } from '@elysiajs/jwt';
 import { UserModel } from '@vext/database';
 import { JWT_SECRET } from '../../config/jwt';
-import { allow, clientIp } from '../../utils/rateLimit';
+import { allowShared, clientIp } from '../../utils/rateLimit';
 import { QrAuthError, QrAuthService, sanitizeAuthUser } from './qr-auth.service';
 
 export interface QrAuthRoutesDeps {
@@ -51,7 +51,7 @@ export function createQrAuthRoutes(deps: QrAuthRoutesDeps = {}) {
         })
         .post('/session', async ({ body, headers, set }) => {
             const ip = clientIp(headers);
-            if (!allow(`qr-session:${ip}`, 20, 5 * 60_000)) {
+            if (!(await allowShared(`qr-session:${ip}`, 20, 5 * 60_000))) {
                 set.status = 429;
                 return { success: false, message: 'Trop de demandes de session QR. Réessayez dans quelques minutes.' };
             }
@@ -77,7 +77,7 @@ export function createQrAuthRoutes(deps: QrAuthRoutesDeps = {}) {
         })
         .post('/poll', async ({ body, headers, jwt, set }) => {
             const ip = clientIp(headers);
-            if (!allow(`qr-poll:${ip}`, 180, 5 * 60_000)) {
+            if (!(await allowShared(`qr-poll:${ip}`, 180, 5 * 60_000))) {
                 set.status = 429;
                 return { success: false, message: 'Trop de requêtes de vérification.' };
             }
@@ -132,7 +132,7 @@ export function createQrAuthRoutes(deps: QrAuthRoutesDeps = {}) {
                 set.status = 401;
                 return { success: false, message: 'Authentification requise.' };
             }
-            if (!allow(`qr-inspect:${authUser.id}`, 30, 5 * 60_000)) {
+            if (!(await allowShared(`qr-inspect:${authUser.id}`, 30, 5 * 60_000))) {
                 set.status = 429;
                 return { success: false, message: 'Trop de scans effectués. Patientez un instant.' };
             }
@@ -155,7 +155,7 @@ export function createQrAuthRoutes(deps: QrAuthRoutesDeps = {}) {
                 return { success: false, message: 'Authentification requise.' };
             }
             // Per-session attempts are capped in the service; this caps guessing across sessions.
-            if (!allow(`qr-approve:${authUser.id}`, 20, 5 * 60_000)) {
+            if (!(await allowShared(`qr-approve:${authUser.id}`, 20, 5 * 60_000))) {
                 set.status = 429;
                 return { success: false, message: 'Trop de tentatives. Patientez quelques minutes.' };
             }
@@ -206,7 +206,7 @@ export function createQrAuthRoutes(deps: QrAuthRoutesDeps = {}) {
                 set.status = 401;
                 return { success: false, message: 'Authentification requise.' };
             }
-            if (!allow(`qr-device-key:${authUser.id}`, 5, 15 * 60_000)) {
+            if (!(await allowShared(`qr-device-key:${authUser.id}`, 5, 15 * 60_000))) {
                 set.status = 429;
                 return { success: false, message: 'Trop de tentatives. Réessayez plus tard.' };
             }

@@ -8,7 +8,7 @@ import { sendPushToUsers } from '@vext/database';
 import { BoundedString, LIMITS, OBJECT_ID_PATTERN, ObjectIdString } from '../../utils/validation';
 import { deleteStoredMediaFile, detectImageExt, storeMediaFile } from '../../utils/media';
 import { detectAudioExt } from '../../utils/audio';
-import { allow } from '../../utils/rateLimit';
+import { allowShared } from '../../utils/rateLimit';
 import { logger } from '../../utils/logger';
 import { STICKER_IDS } from './chat.stickers';
 
@@ -39,7 +39,7 @@ async function readMultipart(request: Request, rateKey: string, rateMax: number)
     if (!(request.headers.get('content-type') || '').includes('multipart/form-data')) {
         return fail(415, 'multipart/form-data attendu.');
     }
-    if (!allow(rateKey, rateMax, MEDIA_RATE_WINDOW_MS)) {
+    if (!(await allowShared(rateKey, rateMax, MEDIA_RATE_WINDOW_MS))) {
         return fail(429, 'Trop de messages envoyés, réessayez dans quelques minutes.');
     }
     try {
@@ -212,7 +212,7 @@ export const chatRoutes = new Elysia({ prefix: '/api/chat' })
     .post('/send-sticker', async ({ body, user, set }) => {
         const from = senderOf(user);
         if (body.toUserId === from.id) return respond(set, fail(400, 'Destinataire invalide.'));
-        if (!allow(`chat-sticker:${from.id}`, STICKER_RATE_MAX, MEDIA_RATE_WINDOW_MS)) {
+        if (!(await allowShared(`chat-sticker:${from.id}`, STICKER_RATE_MAX, MEDIA_RATE_WINDOW_MS))) {
             return respond(set, fail(429, 'Trop de messages envoyés, réessayez dans quelques minutes.'));
         }
         try {

@@ -1,4 +1,4 @@
-import { allow, clientIp } from '../../utils/rateLimit';
+import { allowShared, clientIp } from '../../utils/rateLimit';
 import { t, Elysia } from 'elysia';
 import { jwt } from '@elysiajs/jwt';
 import { JWT_SECRET } from '../../config/jwt';
@@ -61,7 +61,7 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
         secret: JWT_SECRET
     }))
     .post('/register', async ({ body, set, headers }) => {
-        if (!allow(`register:${clientIp(headers)}`, 10, 60 * 60_000)) {
+        if (!(await allowShared(`register:${clientIp(headers)}`, 10, 60 * 60_000))) {
             set.status = 429;
             return { success: false, message: 'Trop de tentatives. Réessayez plus tard.' };
         }
@@ -125,7 +125,7 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
     })
     .post('/login', async ({ body, jwt, set, headers }) => {
         const { username: identifier, password } = body as any;
-        if (!allow(`login:${clientIp(headers)}:${String(identifier).toLowerCase()}`, 10, 15 * 60_000)) {
+        if (!(await allowShared(`login:${clientIp(headers)}:${String(identifier).toLowerCase()}`, 10, 15 * 60_000))) {
             set.status = 429;
             return { success: false, message: 'Trop de tentatives de connexion. Réessayez dans quelques minutes.' };
         }
@@ -194,7 +194,7 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
     })
     .post('/verify-code', async ({ body, jwt, set, headers }) => {
         const { email, code, purpose } = body as any;
-        if (!allow(`verify:${clientIp(headers)}:${String(email).toLowerCase()}`, 10, 15 * 60_000)) {
+        if (!(await allowShared(`verify:${clientIp(headers)}:${String(email).toLowerCase()}`, 10, 15 * 60_000))) {
             set.status = 429;
             return { success: false, message: 'Trop de tentatives. Réessayez dans quelques minutes.' };
         }
@@ -239,7 +239,7 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
         })
     })
     .post('/resend-code', async ({ body, set, headers }) => {
-        if (!allow(`resend:${clientIp(headers)}`, 5, 15 * 60_000)) {
+        if (!(await allowShared(`resend:${clientIp(headers)}`, 5, 15 * 60_000))) {
             set.status = 429;
             return { success: false, message: 'Trop de demandes. Réessayez plus tard.' };
         }
@@ -281,7 +281,7 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
         })
     })
     .post('/verification-status', async ({ body, jwt, set, headers }) => {
-        if (!allow(`verify-status:${clientIp(headers)}`, 240, 5 * 60_000)) {
+        if (!(await allowShared(`verify-status:${clientIp(headers)}`, 240, 5 * 60_000))) {
             set.status = 429;
             return { success: false, message: 'Trop de requêtes. Réessayez dans un instant.' };
         }
@@ -323,7 +323,7 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
         }
         const userId = String(payload.id);
 
-        if (!allow(`change-password:${userId}`, 5, 15 * 60_000)) {
+        if (!(await allowShared(`change-password:${userId}`, 5, 15 * 60_000))) {
             set.status = 429;
             return { success: false, message: 'Trop de tentatives. Réessayez dans quelques minutes.' };
         }
@@ -353,7 +353,7 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
     })
     .post('/verify-email', async ({ body, headers }) => {
         const token = String((body as any)?.token || '');
-        if (!allow(`verify-email:${clientIp(headers)}`, 30, 15 * 60_000)) {
+        if (!(await allowShared(`verify-email:${clientIp(headers)}`, 30, 15 * 60_000))) {
             return new Response(renderVerifyResultPage('rate-limited'), { headers: HTML_HEADERS });
         }
         const result = await confirmVerificationToken(token);

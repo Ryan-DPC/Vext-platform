@@ -1,5 +1,5 @@
 import { randomBytes } from 'crypto';
-import { allow, clientIp } from '../../utils/rateLimit';
+import { allowShared, clientIp } from '../../utils/rateLimit';
 
 import { Elysia, t } from 'elysia';
 import { jwt } from '@elysiajs/jwt';
@@ -153,14 +153,14 @@ export const gamesRoutes = new Elysia({ prefix: '/api/games' })
             downloadUrl: t.Optional(t.String())
         })
     })
-    .post('/breachline/rooms', ({ body, headers, set }) => {
+    .post('/breachline/rooms', async ({ body, headers, set }) => {
         const now = Date.now();
         for (const [k, v] of breachlineRooms.entries()) {
             if (now - v.createdAt > BREACHLINE_ROOM_TTL_MS) breachlineRooms.delete(k);
         }
 
         const hostIp = clientIp(headers);
-        if (!allow(`breachline-room:${hostIp}`, BREACHLINE_ROOMS_PER_IP_PER_HOUR, 60 * 60_000)) {
+        if (!(await allowShared(`breachline-room:${hostIp}`, BREACHLINE_ROOMS_PER_IP_PER_HOUR, 60 * 60_000))) {
             set.status = 429;
             return errorResponse('ERR_RATE_LIMIT', 'Trop de salons créés. Réessayez plus tard.');
         }
