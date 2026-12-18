@@ -75,6 +75,15 @@ describe('createWsApp (/ and /ws)', () => {
         expect(body).toEqual({ ok: true, service: 'vext-ws' });
     });
 
+    test('/internal/publish refuses a wrong relay secret', async () => {
+        const res = await fetch(`http://127.0.0.1:${port}/internal/publish`, {
+            method: 'POST',
+            headers: { Connection: 'close', 'Content-Type': 'application/json', 'x-internal-secret': 'wrong' },
+            body: JSON.stringify({ topics: ['user:x'], type: 't', data: {} })
+        });
+        expect(res.status).toBe(403);
+    });
+
     test('ws://.../ws?token=<JWT> s’ouvre, reste connecté et reçoit les messages relayés /internal/publish', async () => {
         const validToken = await signTestJwt({ id: 'user-mobile-1', username: 'MobileTester#0001' });
 

@@ -1,5 +1,5 @@
 import { Elysia, t } from 'elysia';
-import { createHash } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { cors } from '@elysiajs/cors';
 import { jwt } from '@elysiajs/jwt';
 import { UsersService } from './services/users.service';
@@ -8,10 +8,20 @@ import { ConnectionRegistry } from './services/connectionRegistry';
 
 export interface WsAppOptions {
     jwtSecret: string;
+    /** Secret of the backend relay; defaults to WS_RELAY_SECRET, then to a value derived from jwtSecret. */
+    relaySecret?: string;
     allowedOrigins?: (string | RegExp)[];
     usersService?: Pick<typeof UsersService, 'saveSocketId' | 'removeSocketId' | 'getFriends'>;
     onMessage?: (ws: any, message: any) => Promise<void>;
     onDisconnect?: (ws: any) => Promise<void>;
+}
+
+/** Constant-time comparison of the relay secret sent by the backend. */
+function isValidRelaySecret(received: string | undefined, expected: string): boolean {
+    if (typeof received !== 'string') return false;
+    const a = Buffer.from(received);
+    const b = Buffer.from(expected);
+    return a.length === b.length && timingSafeEqual(a, b);
 }
 
 /**
@@ -26,6 +36,9 @@ export function createWsApp(options: WsAppOptions) {
         onMessage = handleWsMessage,
         onDisconnect = handleWsDisconnect
     } = options;
+    const relaySecret = options.relaySecret
+        || process.env.WS_RELAY_SECRET
+        || createHash('sha256').update(`vext-ws-relay:${jwtSecret}`).digest('hex');
 
     let currentServer: any = null;
     const getServer = () => app.server ?? currentServer;
@@ -153,8 +166,7 @@ export function createWsApp(options: WsAppOptions) {
         .get('/health', () => ({ ok: true, service: 'vext-ws' }))
         // Relais interne : le backend publie un événement vers des topics `user:<id>`
         .post('/internal/publish', ({ body, headers, set }) => {
-            const expected = createHash('sha256').update(`vext-ws-relay:${jwtSecret}`).digest('hex');
-            if (headers['x-internal-secret'] !== expected) {
+            if (!isValidRelaySecret(headers['x-internal-secret'], relaySecret)) {
                 set.status = 403;
                 return { ok: false };
             }

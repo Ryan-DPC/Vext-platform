@@ -3,14 +3,17 @@ import { logger } from '../utils/logger';
 import { JWT_SECRET } from '../config/jwt';
 
 /**
- * Relais vers le serveur WebSocket (vext-ws) : le backend n'a pas les sockets des clients,
- * il demande au serveur WS de publier un événement sur les topics `user:<id>`.
+ * Relay to the WebSocket server (vext-ws): the backend does not hold client sockets,
+ * so it asks the WS server to publish an event on `user:<id>` topics.
  */
 const WS_INTERNAL_URL = (process.env.WS_INTERNAL_URL || 'http://vext-ws:3002').replace(/\/$/, '');
 
-/** Secret partagé dérivé du JWT_SECRET commun aux deux services (jamais transmis en clair). */
+/**
+ * Shared secret of the relay: WS_RELAY_SECRET when set (recommended, independent from user tokens),
+ * otherwise a value derived from JWT_SECRET for deployments that have not set it yet.
+ */
 export const internalRelaySecret = (jwtSecret: string) =>
-    createHash('sha256').update(`vext-ws-relay:${jwtSecret}`).digest('hex');
+    process.env.WS_RELAY_SECRET || createHash('sha256').update(`vext-ws-relay:${jwtSecret}`).digest('hex');
 
 export async function relayToUsers(userIds: string[], type: string, data: unknown): Promise<boolean> {
     const secret = JWT_SECRET;
@@ -27,7 +30,7 @@ export async function relayToUsers(userIds: string[], type: string, data: unknow
         });
         return res.ok;
     } catch (err: any) {
-        logger.warn(`[wsRelay] publication impossible: ${err?.message || err}`);
+        logger.warn(`[wsRelay] publish failed: ${err?.message || err}`);
         return false;
     }
 }
