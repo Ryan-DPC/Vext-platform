@@ -5,7 +5,7 @@ import { createHmac } from 'crypto';
 const SECRET = 'test-secret-'.padEnd(40, 'x');
 const b64 = (o: any) => Buffer.from(JSON.stringify(o)).toString('base64url');
 function token(payload: any) {
-    const h = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64(payload)}`;
+    const h = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ typ: 'access', exp: Math.floor(Date.now() / 1000) + 3600, ...(payload as object) })}`;
     return `${h}.${createHmac('sha256', SECRET).update(h).digest('base64url')}`;
 }
 const user = token({ id: '000000000000000000000001', username: 'u#0001', isAdmin: false });
@@ -41,12 +41,14 @@ describe('upload d\'avatar (refus avant tout accès base)', () => {
         expect((await upload(new File([big], 'big.png'))).status).toBe(413);
     });
 
-    test('URL d\'avatar JSON invalide refusée', async () => {
-        const res = await app.handle(new Request('http://localhost/api/users/avatar', {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${user}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ avatarUrl: 'javascript:alert(1)' })
-        }));
-        expect(res.status).toBe(400);
+    test('avatar given as a URL is refused: only uploads are accepted', async () => {
+        for (const avatarUrl of ['javascript:alert(1)', 'https://tracker.example/pixel.png']) {
+            const res = await app.handle(new Request('http://localhost/api/users/avatar', {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${user}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ avatarUrl })
+            }));
+            expect(res.status).toBe(415);
+        }
     });
 });

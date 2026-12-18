@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { UserModel } from '@vext/database';
-import { FriendModel } from '../friends/friends.model';
-import GroupModel from '../groups/group.model';
+import { FriendModel } from '@vext/database';
+import { GroupModel } from '@vext/database';
 import { relayToUsers } from '../../services/wsRelay';
 
 export const TEST_BOT_USERNAME = 'VextBot#0000';

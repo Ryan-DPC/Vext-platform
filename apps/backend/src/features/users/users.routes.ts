@@ -1,7 +1,6 @@
 
 import { Elysia, t } from 'elysia';
-import { jwt } from '@elysiajs/jwt';
-import { JWT_SECRET } from '../../config/jwt';
+import { authPlugin } from '../../utils/auth';
 import { UsersService } from './users.service';
 import { BadgesService } from './badges.service';
 import { registerPushToken, removePushToken } from '@vext/database';
@@ -12,22 +11,7 @@ import path from 'path';
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
 
 export const usersRoutes = new Elysia({ prefix: '/api/users' })
-    .use(jwt({
-        name: 'jwt',
-        secret: JWT_SECRET
-    }))
-    .derive(async ({ headers, jwt }) => {
-        const auth = headers['authorization'];
-        if (!auth || !auth.startsWith('Bearer ')) {
-            return { user: null };
-        }
-        const token = auth.slice(7);
-        const payload = await jwt.verify(token);
-        if (!payload) {
-            return { user: null };
-        }
-        return { user: payload };
-    })
+    .use(authPlugin)
     .onBeforeHandle(({ user, set }) => {
         if (!user) {
             set.status = 401;
@@ -58,7 +42,8 @@ export const usersRoutes = new Elysia({ prefix: '/api/users' })
             language: t.Optional(t.String()),
             bio: t.Optional(t.String()),
             social_links: t.Optional(t.Any()), // Using Any for flexibility, could be Record
-            notification_preferences: t.Optional(t.Any())
+            notification_preferences: t.Optional(t.Any()),
+            currentPassword: t.Optional(t.String({ maxLength: 128 }))
         })
     })
 
@@ -85,47 +70,37 @@ export const usersRoutes = new Elysia({ prefix: '/api/users' })
         body: t.Object({ token: t.String({ minLength: 1, maxLength: 200 }) })
     })
 
-    // Upload Avatar (simplified via JSON for now, assuming external upload service or separate multipart handler)
-    // Note: The original used multipart/form-data. For now, we assume frontend sends URL after upload.
-    // If multipart upload is needed within Elysia, it requires specific plugin.
+    // Avatar upload (multipart/form-data, field "avatar"); the image is stored on Vext storage.
     .post('/avatar', async ({ user, request, set }) => {
         try {
             const type = request.headers.get('content-type') || '';
-            let avatarUrl: string | null = null;
-
-            if (type.includes('multipart/form-data')) {
-                // Upload d'image : le client envoie le champ « avatar » (voir Profile.vue)
-                const file = (await request.formData()).get('avatar');
-                if (!(file instanceof File)) {
-                    set.status = 400;
-                    return { success: false, message: 'Fichier avatar manquant.' };
-                }
-                if (file.size > MAX_AVATAR_BYTES) {
-                    set.status = 413;
-                    return { success: false, message: 'Image trop lourde (2 Mo maximum).' };
-                }
-                const bytes = new Uint8Array(await file.arrayBuffer());
-                const ext = detectImageExt(bytes);
-                if (!ext) {
-                    set.status = 400;
-                    return { success: false, message: 'Format non supporté (PNG, JPEG, GIF ou WebP).' };
-                }
-                const dir = path.resolve(process.env.STORAGE_PATH || './storage', 'avatars');
-                fs.mkdirSync(dir, { recursive: true });
-                // Nom généré côté serveur : jamais celui du client
-                const name = `${user!.id}_${Date.now()}.${ext}`;
-                await Bun.write(path.join(dir, name), bytes);
-                const base = (process.env.STORAGE_PUBLIC_URL || `${process.env.BACKEND_URL || ''}/storage`).replace(/\/$/, '');
-                avatarUrl = `${base}/avatars/${name}`;
-            } else {
-                const body: any = await request.json().catch(() => ({}));
-                const url = String(body?.avatarUrl || '');
-                if (url.length > 500 || !/^(https:\/\/|\/)/.test(url)) {
-                    set.status = 400;
-                    return { success: false, message: "URL d'avatar invalide." };
-                }
-                avatarUrl = url;
+            // Only uploaded files are accepted: an external URL would let a third party log every viewer's IP.
+            if (!type.includes('multipart/form-data')) {
+                set.status = 415;
+                return { success: false, message: 'Envoyez une image (multipart/form-data, champ « avatar »).' };
             }
+            const file = (await request.formData()).get('avatar');
+            if (!(file instanceof File)) {
+                set.status = 400;
+                return { success: false, message: 'Fichier avatar manquant.' };
+            }
+            if (file.size > MAX_AVATAR_BYTES) {
+                set.status = 413;
+                return { success: false, message: 'Image trop lourde (2 Mo maximum).' };
+            }
+            const bytes = new Uint8Array(await file.arrayBuffer());
+            const ext = detectImageExt(bytes);
+            if (!ext) {
+                set.status = 400;
+                return { success: false, message: 'Format non supporté (PNG, JPEG, GIF ou WebP).' };
+            }
+            const dir = path.resolve(process.env.STORAGE_PATH || './storage', 'avatars');
+            fs.mkdirSync(dir, { recursive: true });
+            // Server-generated name, never the client's
+            const name = `${user!.id}_${Date.now()}.${ext}`;
+            await Bun.write(path.join(dir, name), bytes);
+            const base = (process.env.STORAGE_PUBLIC_URL || `${process.env.BACKEND_URL || ''}/storage`).replace(/\/$/, '');
+            const avatarUrl = `${base}/avatars/${name}`;
 
             const result = await UsersService.updateAvatar(user!.id as string, avatarUrl);
             return { success: true, ...result };

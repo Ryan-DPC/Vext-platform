@@ -1,8 +1,8 @@
-import GroupModel, { IGroup } from './group.model';
-import GroupMessageModel, { IGroupMessage } from './groupMessage.model';
+import { GroupModel, type IGroup } from '@vext/database';
+import { GroupMessageModel, type IGroupMessage } from '@vext/database';
 import { UserModel } from '@vext/database';
 import mongoose from 'mongoose';
-import { FriendModel } from '../friends/friends.model';
+import { FriendModel } from '@vext/database';
 import { computePresence, type PresenceStatus } from '../presence/presence.service';
 import { CHAT_CAPTION_MAX_LENGTH, MAX_VOICE_DURATION_MS } from '../chat/chat.service';
 import { isStickerId } from '../chat/chat.stickers';

@@ -27,8 +27,8 @@ const handleSubmit = async () => {
         return
     }
 
-    if (password.value.length < 6) {
-        toastStore.error('Le mot de passe doit contenir au moins 6 caractères.')
+    if (password.value.length < 8) {
+        toastStore.error('Le mot de passe doit contenir au moins 8 caractères.')
         return
     }
 

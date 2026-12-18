@@ -38,4 +38,3 @@ groupMessageSchema.pre('validate', function (next) {
 groupMessageSchema.index({ group_id: 1, created_at: -1 });
 
 export const GroupMessageModel: Model<IGroupMessage> = mongoose.models.GroupMessage || mongoose.model<IGroupMessage>('GroupMessage', groupMessageSchema);
-export default GroupMessageModel;

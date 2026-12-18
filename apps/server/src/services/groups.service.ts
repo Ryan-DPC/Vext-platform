@@ -1,6 +1,4 @@
-import GroupModel from '../models/group.model';
-import { GroupMessageModel } from '../models/groupMessage.model';
-import User from '../models/user.model'; // Ensure User model is registered
+import { FriendModel, GroupModel, GroupMessageModel, UserModel } from '@vext/database';
 import mongoose from 'mongoose';
 
 export interface IGroup {
@@ -118,34 +116,31 @@ export class GroupsService {
             throw new Error('Group not found');
         }
 
-        // Verify inviter is a member
         const isInviterMember = group.members.some(m => m.toString() === inviterId);
         if (!isInviterMember) {
             throw new Error('You are not a member of this group');
         }
 
-        // Check if user is already a member
         const isAlreadyMember = group.members.some(m => m.toString() === inviteeId);
         if (isAlreadyMember) {
             throw new Error('User is already a member');
         }
 
-        // Verify invitee is friends with at least one member
-        const invitee = await User.findById(inviteeId);
-        if (!invitee) {
+        if (!mongoose.isValidObjectId(inviteeId) || !(await UserModel.exists({ _id: inviteeId }))) {
             throw new Error('User not found');
         }
 
-        const inviteeFriends = invitee.friends.map((f: any) => f.toString());
-        const hasCommonFriend = group.members.some(memberId =>
-            inviteeFriends.includes(memberId.toString())
-        );
+        // Friendships live in the friends collection, not on the user document.
+        const hasCommonFriend = await FriendModel.exists({
+            user_id: inviteeId,
+            friend_id: { $in: group.members },
+            status: 'accepted'
+        });
 
         if (!hasCommonFriend) {
             throw new Error('User must be friends with at least one group member');
         }
 
-        // Add member
         group.members.push(new mongoose.Types.ObjectId(inviteeId));
         await group.save();
 

@@ -1,7 +1,8 @@
+import { randomBytes } from 'crypto';
+import { allowShared, clientIp } from '../../utils/rateLimit';
 
 import { Elysia, t } from 'elysia';
-import { jwt } from '@elysiajs/jwt';
-import { JWT_SECRET } from '../../config/jwt';
+import { authPlugin } from '../../utils/auth';
 import { GamesService, type GameSearchFilters } from './games.service';
 import { errorResponse } from '../../utils/error';
 
@@ -22,19 +23,7 @@ function parseGameFilters(query: Record<string, string | undefined>): GameSearch
 }
 
 export const gamesRoutes = new Elysia({ prefix: '/api/games' })
-    .use(jwt({
-        name: 'jwt',
-        secret: JWT_SECRET
-    }))
-    .derive(async ({ headers, jwt }) => {
-        const auth = headers['authorization'];
-        if (!auth || !auth.startsWith('Bearer ')) {
-            return { user: null };
-        }
-        const token = auth.slice(7);
-        const payload = await jwt.verify(token);
-        return { user: payload };
-    })
+    .use(authPlugin)
     .get('/all', async ({ query }) => {
         const filters = parseGameFilters(query as Record<string, string | undefined>);
         const hasFilters = Object.values(filters).some((v) => v !== undefined);
@@ -151,35 +140,34 @@ export const gamesRoutes = new Elysia({ prefix: '/api/games' })
             downloadUrl: t.Optional(t.String())
         })
     })
-    .post('/:id/install', async ({ params: { id }, user, set }) => {
-        try {
-            const userId = user ? (user as any).id : ''; // Pass empty string if no user, service checks it. Or explicit null.
-            return await GamesService.installGame(id, userId);
-        } catch (err: any) {
-            set.status = 500;
-            return errorResponse('ERR_INTERNAL', err.message);
-        }
-    })
-    .post('/breachline/rooms', async ({ body, headers }) => {
+    .post('/breachline/rooms', async ({ body, headers, set }) => {
         const now = Date.now();
         for (const [k, v] of breachlineRooms.entries()) {
             if (now - v.createdAt > BREACHLINE_ROOM_TTL_MS) breachlineRooms.delete(k);
         }
-        const rawFwd = headers['x-forwarded-for'] || headers['x-real-ip'] || '';
-        const clientIp = rawFwd.split(',')[0].trim();
-        const hostIp = (body?.hostIp && body.hostIp.trim()) || clientIp || '127.0.0.1';
-        const port = body?.port && body.port > 0 ? body.port : 7777;
-        let code = '';
-        for (let i = 0; i < 10; i++) {
-            code = Math.random().toString(36).slice(2, 8).toUpperCase();
-            if (code.length === 6 && !breachlineRooms.has(code)) break;
+
+        const hostIp = clientIp(headers);
+        if (!(await allowShared(`breachline-room:${hostIp}`, BREACHLINE_ROOMS_PER_IP_PER_HOUR, 60 * 60_000))) {
+            set.status = 429;
+            return errorResponse('ERR_RATE_LIMIT', 'Trop de salons créés. Réessayez plus tard.');
         }
+        if (breachlineRooms.size >= BREACHLINE_MAX_ROOMS) {
+            set.status = 503;
+            return errorResponse('ERR_INTERNAL', 'Trop de salons ouverts. Réessayez dans quelques minutes.');
+        }
+
+        // The host is always the caller: a room can never point players to a third-party address.
+        const port = body?.port ?? BREACHLINE_DEFAULT_PORT;
+        let code = '';
+        do {
+            code = generateRoomCode();
+        } while (breachlineRooms.has(code));
+
         breachlineRooms.set(code, { code, hostIp, port, createdAt: now });
         return { success: true, code, hostIp, port };
     }, {
         body: t.Optional(t.Object({
-            hostIp: t.Optional(t.String()),
-            port: t.Optional(t.Number())
+            port: t.Optional(t.Integer({ minimum: 1024, maximum: 65535 }))
         }))
     })
     .get('/breachline/rooms/:code', ({ params: { code }, set }) => {
@@ -194,5 +182,16 @@ export const gamesRoutes = new Elysia({ prefix: '/api/games' })
     });
 
 const BREACHLINE_ROOM_TTL_MS = 30 * 60 * 1000;
+const BREACHLINE_MAX_ROOMS = 5_000;
+const BREACHLINE_ROOMS_PER_IP_PER_HOUR = 30;
+const BREACHLINE_DEFAULT_PORT = 7777;
+const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function generateRoomCode(): string {
+    const bytes = randomBytes(6);
+    let code = '';
+    for (const byte of bytes) code += ROOM_CODE_ALPHABET[byte % ROOM_CODE_ALPHABET.length];
+    return code;
+}
 const breachlineRooms = new Map<string, { code: string; hostIp: string; port: number; createdAt: number }>();
 

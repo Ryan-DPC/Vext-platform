@@ -1,6 +1,5 @@
 import { Elysia, t } from 'elysia';
-import { jwt } from '@elysiajs/jwt';
-import { JWT_SECRET } from '../../config/jwt';
+import { authPlugin } from '../../utils/auth';
 import { GroupsService } from './groups.service';
 import { relayToUsers } from '../../services/wsRelay';
 import { sendPushToUsers } from '@vext/database';
@@ -8,7 +7,7 @@ import { CHAT_CAPTION_MAX_LENGTH, MAX_VOICE_DURATION_MS, messagePreview } from '
 import { STICKER_IDS } from '../chat/chat.stickers';
 import { deleteStoredMediaFile, detectImageExt, storeMediaFile } from '../../utils/media';
 import { detectAudioExt } from '../../utils/audio';
-import { allow } from '../../utils/rateLimit';
+import { allowShared } from '../../utils/rateLimit';
 import { OBJECT_ID_PATTERN } from '../../utils/validation';
 import { logger } from '../../utils/logger';
 
@@ -40,7 +39,7 @@ async function readMultipart(request: Request, rateKey: string, rateMax: number)
     if (!(request.headers.get('content-type') || '').includes('multipart/form-data')) {
         return fail(415, 'multipart/form-data attendu.');
     }
-    if (!allow(rateKey, rateMax, MEDIA_RATE_WINDOW_MS)) {
+    if (!(await allowShared(rateKey, rateMax, MEDIA_RATE_WINDOW_MS))) {
         return fail(429, 'Trop de messages envoyés, réessayez dans quelques minutes.');
     }
     try {
@@ -89,19 +88,7 @@ function deliverGroupMessage(groupId: string, user: any, message: any, group: an
 }
 
 export const groupsRoutes = new Elysia({ prefix: '/api/groups' })
-    .use(jwt({
-        name: 'jwt',
-        secret: JWT_SECRET
-    }))
-    .derive(async ({ headers, jwt }) => {
-        const auth = headers['authorization'];
-        if (!auth || !auth.startsWith('Bearer ')) {
-            return { user: null };
-        }
-        const token = auth.slice(7);
-        const payload = await jwt.verify(token);
-        return { user: payload };
-    })
+    .use(authPlugin)
     .guard({
         beforeHandle: ({ user, set }: any) => {
             if (!user) {
@@ -326,7 +313,7 @@ export const groupsRoutes = new Elysia({ prefix: '/api/groups' })
         .post('/:groupId/messages/sticker', async ({ params: { groupId }, body, user, set }) => {
             const userId = String((user as any).id);
             if (!OBJECT_ID_RE.test(groupId)) return respond(set, fail(400, 'Groupe invalide.'));
-            if (!allow(`group-sticker:${userId}`, STICKER_RATE_MAX, MEDIA_RATE_WINDOW_MS)) {
+            if (!(await allowShared(`group-sticker:${userId}`, STICKER_RATE_MAX, MEDIA_RATE_WINDOW_MS))) {
                 return respond(set, fail(429, 'Trop de messages envoyés, réessayez dans quelques minutes.'));
             }
 

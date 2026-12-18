@@ -9,3 +9,7 @@ export * from './models/EmailVerificationLink';
 
 export * from './push';
 export * from './models/Notification';
+export * from './models/Friend';
+export * from './models/Group';
+export * from './models/GroupMessage';
+export * from './models/Message';

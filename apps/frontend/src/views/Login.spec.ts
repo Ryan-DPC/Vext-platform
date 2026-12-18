@@ -181,6 +181,7 @@ describe('Login.vue (QR Quick Auth)', () => {
                     success: true,
                     status: 'approved',
                     token: 'jwt-qr-token',
+                    refreshToken: 'refresh-qr-token',
                     user: { id: 'u1', username: 'Ryan#0001' }
                 }
             })
@@ -198,7 +199,7 @@ describe('Login.vue (QR Quick Auth)', () => {
         expect(loginWithTokenSpy).toHaveBeenCalledWith('jwt-qr-token', false, {
             id: 'u1',
             username: 'Ryan#0001'
-        })
+        }, 'refresh-qr-token')
         expect(pushMock).toHaveBeenCalledWith('/home')
     })
 

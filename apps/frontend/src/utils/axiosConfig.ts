@@ -1,5 +1,6 @@
 import axios from 'axios'
 import { useUserStore } from '../stores/userStore'
+import { clearSession, getAccessToken, getFreshAccessToken, refreshAccessToken } from './authSession'
 
 const getBaseURL = () => {
     // If VITE_API_URL is explicitly set and not pointing to old render domain
@@ -19,16 +20,20 @@ let isHandlingUnauthorized = false
 function redactSensitive(data: unknown): unknown {
     if (!data || typeof data !== 'object' || data instanceof FormData) return data
     const clone: Record<string, unknown> = { ...(data as Record<string, unknown>) }
-    for (const key of ['password', 'currentPassword', 'newPassword', 'confirmPassword', 'token']) {
+    for (const key of ['password', 'currentPassword', 'newPassword', 'confirmPassword', 'token', 'refreshToken']) {
         if (key in clone) clone[key] = '[REDACTED]'
     }
     return clone
 }
 
 // Request interceptor - automatically add Authorization header
+const AUTH_ROUTES_WITHOUT_TOKEN = ['/auth/login', '/auth/refresh', '/auth/logout', '/auth/register']
+
+const isPublicAuthRoute = (url?: string) => AUTH_ROUTES_WITHOUT_TOKEN.some((route) => url?.includes(route))
+
 axios.interceptors.request.use(
-    (config) => {
-        const token = localStorage.getItem('token') || sessionStorage.getItem('token')
+    async (config) => {
+        const token = isPublicAuthRoute(config.url) ? getAccessToken() : await getFreshAccessToken()
         if (token) {
             config.headers.Authorization = `Bearer ${token}`
         }
@@ -55,17 +60,27 @@ axios.interceptors.response.use(
         }
         return response
     },
-    (error) => {
+    async (error) => {
+        // Expired access token: renew it once and replay the request.
+        const original = error.config
+        if (error.response?.status === 401 && original && !original._retriedAfterRefresh && !isPublicAuthRoute(original.url)) {
+            original._retriedAfterRefresh = true
+            const token = await refreshAccessToken()
+            if (token) {
+                original.headers = { ...(original.headers ?? {}), Authorization: `Bearer ${token}` }
+                return axios(original)
+            }
+        }
+
         // Handle 401 Unauthorized - logout cleanly to reset Pinia state and stop pollers
-        if (error.response?.status === 401 && !error.config?.url?.includes('/auth/login')) {
+        if (error.response?.status === 401 && !isPublicAuthRoute(error.config?.url)) {
             console.warn('⚠️ Unauthorized access, redirecting to login...')
             if (!isHandlingUnauthorized) {
                 isHandlingUnauthorized = true
                 try {
                     useUserStore().logout()
                 } catch {
-                    localStorage.removeItem('token')
-                    sessionStorage.removeItem('token')
+                    clearSession()
                     if (window.location.hash !== '#/login') {
                         window.location.hash = '#/login'
                     }

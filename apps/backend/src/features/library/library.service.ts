@@ -5,7 +5,6 @@ import crypto from 'crypto';
 import mongoose from 'mongoose';
 import { beginTx } from '../../utils/mongoTx';
 
-import { Blockchain, Transaction } from '../../services/blockchain.service';
 import { generateGameKey, isValidKeyFormat } from '../../utils/gameKeys';
 import { GameModel as Games } from '../games/game.model';
 import { Users } from '@vext/database';
@@ -14,7 +13,6 @@ import Commission from './commissions.model';
 import BlockchainTx from './blockchainTx.model';
 import GameKey from './gameKeys.model';
 
-import { NpmInstaller } from '../../utils/npmInstaller';
 
 // Stub logger
 const logger = {
@@ -27,12 +25,10 @@ const logger = {
 const GAMES_LIBRARY_PATH = process.env.GAMES_LIBRARY_PATH || path.resolve(process.cwd(), '../../../../games');
 
 export class LibraryService {
-    blockchain: Blockchain;
     platformCommissionRate: number;
     developerCommissionRate: number;
 
     constructor() {
-        this.blockchain = new Blockchain();
         this.platformCommissionRate = 0.1; // 10% for platform
         this.developerCommissionRate = 0.05; // 5% for developer
     }
@@ -76,174 +72,45 @@ export class LibraryService {
     }
 
     async purchaseGame(userId: string, gameId: string | any) {
-        // Need to be careful with transactions in Mongoose, ensuring replica set/sessions work or fallback
-        // For simplicity, we keep the session logic but wrap in try/catch to warn if transactions aren't supported (e.g. standalone mongo)
-        const session: mongoose.ClientSession | null = await beginTx();
+        const game = await this.findGameForPurchase(String(gameId).trim());
+        const gameObjectId = game._id as mongoose.Types.ObjectId;
+        const userIdObj = new mongoose.Types.ObjectId(userId);
+
+        const alreadyOwned = await GameOwnership.exists({ user_id: userIdObj, game_id: gameObjectId, status: 'owned' });
+        if (alreadyOwned) {
+            throw new Error('Vous possédez déjà ce jeu.');
+        }
+
+        const gamePriceCHF = Math.round(Number(game.price || 0) * 100) / 100;
+        if (!Number.isFinite(gamePriceCHF) || gamePriceCHF < 0) {
+            throw new Error('Prix du jeu invalide.');
+        }
+
+        const session = await beginTx();
+        const inTransaction = session.inTransaction();
+        let debited = false;
+        let claimedKeyId: mongoose.Types.ObjectId | null = null;
 
         try {
-            const gameIdStr = String(gameId).trim();
-            let folderName: string | null = null;
-
-            if (!mongoose.Types.ObjectId.isValid(gameIdStr)) {
-                folderName = gameIdStr;
-                logger.info(`[Library] Non-ObjectId detected, using as folder_name: ${folderName}`);
-            }
-
-            // Custom finder logic
-            let game: any = null;
-            if (mongoose.Types.ObjectId.isValid(gameIdStr)) {
-                game = await Games.findById(gameIdStr);
-            } else {
-                game = await Games.findOne({ folder_name: gameIdStr });
-            }
-
-            if (!game && folderName) {
-                game = await Games.findOne({ folder_name: folderName });
-            }
-
-            if (!game) {
-                throw new Error(`Jeu non trouvé (ID: ${gameIdStr})`);
-            }
-
-            const gameObjectId = game._id;
-            const userIdObj = new mongoose.Types.ObjectId(userId);
-
-            const existingQuery = GameOwnership.findOne({
-                user_id: userIdObj,
-                game_id: gameObjectId,
-                status: 'owned'
-            });
-            if (session) existingQuery.session(session);
-            const existing = await existingQuery.lean();
-
-            if (existing) {
-                throw new Error('Vous possédez déjà ce jeu.');
-            }
-
-            const user = await Users.getUserById(userId);
-            if (!user) {
-                throw new Error('Utilisateur non trouvé');
-            }
-
-            const gamePriceCHF = game.price || 0;
-
-            let gameKey: string | null = null;
-            const keyQuery = GameKey.findOne({
-                game_id: gameObjectId,
-                is_used: false
-            });
-            if (session) keyQuery.session(session);
-            const availableKey = await keyQuery.lean();
-
-            if (availableKey) {
-                gameKey = availableKey.key;
-                const updateQuery = GameKey.updateOne({ _id: availableKey._id }, {
-                    $set: { is_used: true, used_by: userIdObj, used_at: new Date() }
-                });
-                if (session) updateQuery.session(session);
-                await updateQuery;
-            } else {
-                // Generate logic
-                let uniqueFound = false;
-                while (!uniqueFound) {
-                    gameKey = generateGameKey();
-                    const q1 = GameOwnership.findOne({ game_key: gameKey });
-                    const q2 = GameKey.findOne({ key: gameKey });
-                    if (session) { q1.session(session); q2.session(session); }
-
-                    const exists = await q1 || await q2;
-                    if (!exists) uniqueFound = true;
+            // Debit first and only if the balance covers the price: concurrent purchases can never overdraw.
+            if (gamePriceCHF > 0) {
+                debited = await Users.decrementBalanceIfSufficient(userId, 'CHF', gamePriceCHF, session);
+                if (!debited) {
+                    const user = await Users.getUserById(userId);
+                    const userCHF = Number(user?.balances?.chf || 0);
+                    throw new Error(`Solde CHF insuffisant. Vous avez ${userCHF.toFixed(2)} CHF, prix: ${gamePriceCHF.toFixed(2)} CHF`);
                 }
             }
 
-            // Ensure gameKey is string
-            if (!gameKey) throw new Error("Failed to generate key");
+            const claimed = await this.claimGameKey(gameObjectId, userIdObj, session);
+            claimedKeyId = claimed.keyId;
+            const gameKey = claimed.gameKey;
 
-            const userCHF = user.balances?.chf || 0;
-            if (gamePriceCHF > 0 && userCHF < gamePriceCHF) {
-                throw new Error(`Solde CHF insuffisant. Vous avez ${userCHF.toFixed(2)} CHF, prix: ${gamePriceCHF.toFixed(2)} CHF`);
-            }
-
-            let gameType: 'web' | 'exe' = 'web';
-            try {
-                const gameManifestPath = path.join(GAMES_LIBRARY_PATH, game.folder_name || '', 'manifest.json');
-                if (fs.existsSync(gameManifestPath)) {
-                    const manifest = JSON.parse(fs.readFileSync(gameManifestPath, 'utf8'));
-                    if (manifest.platform === 'exe' || manifest.entryPoint?.endsWith('.exe')) {
-                        gameType = 'exe';
-                    }
-                }
-            } catch (e) { }
-
-            let transaction: Transaction | null = null;
-
-            if (gamePriceCHF === 0) {
-                transaction = new Transaction(
-                    `user_${userId}`,
-                    `platform_${gameObjectId}`,
-                    0,
-                    'game_purchase',
-                    gameObjectId.toString()
-                );
-
-                const ownOps = GameOwnership.create([{
-                    user_id: userIdObj,
-                    game_id: gameObjectId,
-                    game_key: gameKey,
-                    game_name: game.game_name,
-                    purchase_price: 0,
-                    current_price: 0,
-                    status: 'owned',
-                    for_sale: false,
-                    installed: false,
-                    game_type: gameType
-                }], { session: session || undefined });
-
-                const txOps = BlockchainTx.create([{
-                    transaction_id: transaction.transactionId,
-                    from_address: transaction.fromAddress!,
-                    to_address: transaction.toAddress!,
-                    amount: 0,
-                    transaction_type: 'game_purchase',
-                    game_id: gameObjectId,
-                    game_key: gameKey
-                }], { session: session || undefined });
-
-                await Promise.all([ownOps, txOps]);
-
-                if (session) await session.commitTransaction();
-
-                try {
-                    this.blockchain.createTransaction(transaction);
-                    this.blockchain.minePendingTransactions('platform_wallet');
-                } catch (bcError) {
-                    // ignore
-                }
-
-                return {
-                    success: true,
-                    gameKey,
-                    remainingBalance: userCHF
-                };
-            }
-
-            // Paid Game Logic
-            transaction = new Transaction(
-                `user_${userId}`,
-                `platform_${gameObjectId}`,
-                gamePriceCHF,
-                'game_purchase',
-                gameObjectId.toString()
-            );
-
-            const platformCommission = Math.floor(gamePriceCHF * this.platformCommissionRate);
-            const developerCommission = Math.floor(gamePriceCHF * this.developerCommissionRate);
-
-            // We need a session-aware decrement. The generic Users.decrementBalance might not support session arg injection easily unless modified.
-            // For now assuming it works or we manually do it.
-            // Users.decrementBalance(userId, 'CHF', gamePriceCHF, session) signature assumes we updated Users Service.
-            // But Users service in Elysia has simple decrement. We might need to handle session inside it or ignore session safety there.
-            await Users.decrementBalance(userId, 'CHF', gamePriceCHF); // Assuming synchronous enough or risking slight race without session propagation
+            const transaction = {
+                transactionId: crypto.randomUUID(),
+                fromAddress: `user_${userId}`,
+                toAddress: `platform_${gameObjectId}`
+            };
 
             await GameOwnership.create([{
                 user_id: userIdObj,
@@ -255,64 +122,104 @@ export class LibraryService {
                 status: 'owned',
                 for_sale: false,
                 installed: false,
-                game_type: gameType
-            }], { session: session || undefined });
+                game_type: this.detectGameType(game.folder_name)
+            }], { session });
 
-            await Commission.create([{
-                transaction_id: transaction.transactionId,
-                recipient_type: 'platform',
-                recipient_id: null,
-                amount: platformCommission,
-                percentage: this.platformCommissionRate
-            }], { session: session || undefined });
-
-            await Commission.create([{
-                transaction_id: transaction.transactionId,
-                recipient_type: 'developer',
-                recipient_id: game.developer || null,
-                amount: developerCommission,
-                percentage: this.developerCommissionRate
-            }], { session: session || undefined });
+            if (gamePriceCHF > 0) {
+                const platformCommission = Math.round(gamePriceCHF * this.platformCommissionRate * 100) / 100;
+                const developerCommission = Math.round(gamePriceCHF * this.developerCommissionRate * 100) / 100;
+                await Commission.create([
+                    { transaction_id: transaction.transactionId, recipient_type: 'platform', recipient_id: null, amount: platformCommission, percentage: this.platformCommissionRate },
+                    { transaction_id: transaction.transactionId, recipient_type: 'developer', recipient_id: game.developer || null, amount: developerCommission, percentage: this.developerCommissionRate }
+                ], { session, ordered: true });
+            }
 
             await BlockchainTx.create([{
                 transaction_id: transaction.transactionId,
-                from_address: transaction.fromAddress!,
-                to_address: transaction.toAddress!,
-                amount: transaction.amount,
-                transaction_type: transaction.type,
+                from_address: transaction.fromAddress,
+                to_address: transaction.toAddress,
+                amount: gamePriceCHF,
+                transaction_type: 'game_purchase',
                 game_id: gameObjectId,
                 game_key: gameKey
-            }], { session: session || undefined });
+            }], { session });
 
-            if (session) await session.commitTransaction();
-
-            try {
-                this.blockchain.createTransaction(transaction);
-                this.blockchain.minePendingTransactions('platform_wallet');
-            } catch (bcError) {
-                // ignore
-            }
+            await session.commitTransaction();
 
             const updatedUser = await Users.getUserById(userId);
-            const finalCHF = updatedUser?.balances?.chf || 0;
-
             return {
                 success: true,
                 gameKey,
-                transactionId: transaction?.transactionId || null,
-                remainingBalance: finalCHF,
-                game_name: game.game_name // Added for frontend notification
+                transactionId: transaction.transactionId,
+                remainingBalance: Number(updatedUser?.balances?.chf || 0),
+                game_name: game.game_name
             };
-
         } catch (error) {
-            console.error('Erreur lors de l\'achat du jeu :', error);
-            if (session && session.inTransaction()) {
+            if (inTransaction) {
                 await session.abortTransaction();
+            } else {
+                // Without a replica set nothing is rolled back for us: undo the debit and the key claim.
+                if (debited) await Users.incrementBalance(userId, 'CHF', gamePriceCHF);
+                if (claimedKeyId) await GameKey.updateOne({ _id: claimedKeyId }, { $set: { is_used: false, used_by: null, used_at: null } });
             }
+            console.error('Erreur lors de l\'achat du jeu :', error);
             throw error;
         } finally {
-            if (session) session.endSession();
+            await session.endSession();
         }
+    }
+
+    private async findGameForPurchase(gameIdStr: string): Promise<any> {
+        const game = mongoose.Types.ObjectId.isValid(gameIdStr)
+            ? await Games.findById(gameIdStr)
+            : await Games.findOne({ folder_name: gameIdStr });
+        if (!game) {
+            throw new Error(`Jeu non trouvé (ID: ${gameIdStr})`);
+        }
+        return game;
+    }
+
+    /** Takes an unused key from the pool with a conditional update, or generates a new unique one. */
+    private async claimGameKey(
+        gameObjectId: mongoose.Types.ObjectId,
+        userIdObj: mongoose.Types.ObjectId,
+        session: mongoose.ClientSession
+    ): Promise<{ gameKey: string; keyId: mongoose.Types.ObjectId | null }> {
+        const pooled = await GameKey.findOneAndUpdate(
+            { game_id: gameObjectId, is_used: false },
+            { $set: { is_used: true, used_by: userIdObj, used_at: new Date() } },
+            { session, new: true }
+        ).lean();
+        if (pooled) {
+            return { gameKey: pooled.key, keyId: pooled._id as mongoose.Types.ObjectId };
+        }
+
+        for (let attempt = 0; attempt < 10; attempt++) {
+            const candidate = generateGameKey();
+            const [ownershipHit, keyHit] = await Promise.all([
+                GameOwnership.exists({ game_key: candidate }).session(session),
+                GameKey.exists({ key: candidate }).session(session)
+            ]);
+            if (!ownershipHit && !keyHit) {
+                return { gameKey: candidate, keyId: null };
+            }
+        }
+        throw new Error('Impossible de générer une clé de jeu unique.');
+    }
+
+    private detectGameType(folderName: string | undefined): 'web' | 'exe' {
+        try {
+            const manifestPath = path.join(GAMES_LIBRARY_PATH, folderName || '', 'manifest.json');
+            if (fs.existsSync(manifestPath)) {
+                const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+                if (manifest.platform === 'exe' || manifest.entryPoint?.endsWith('.exe')) {
+                    return 'exe';
+                }
+            }
+        } catch {
+            // Unreadable manifest: keep the default type.
+        }
+        return 'web';
     }
 
     async listGameForSale(gameKey: string, askingPrice: number, sellerId: string) {
@@ -349,125 +256,21 @@ export class LibraryService {
         }
     }
 
-    async purchaseUsedGame(buyerId: string, gameKey: string, sellerId: string) {
-        try {
-            const sellerIdObj = new mongoose.Types.ObjectId(sellerId);
-            const listing = await GameOwnership.findOne({
-                game_key: gameKey,
-                user_id: sellerIdObj,
-                for_sale: true,
-                status: 'listed_for_sale'
-            }).lean();
-
-            if (!listing) {
-                throw new Error('Jeu non disponible à la vente');
-            }
-
-            const askingPrice = listing.asking_price || 0;
-            if (!Number.isFinite(askingPrice) || askingPrice <= 0) {
-                throw new Error('Prix de vente invalide');
-            }
-
-            const buyer = await Users.getUserById(buyerId);
-            const buyerCHF = buyer?.balances?.chf || 0;
-            if (!buyer || buyerCHF < askingPrice) {
-                throw new Error(`Solde CHF insuffisant. Vous avez ${buyerCHF.toFixed(2)} CHF, prix: ${askingPrice.toFixed(2)} CHF`);
-            }
-
-            const platformCommission = Math.floor(askingPrice * 0.05);
-            const developerCommission = Math.floor(askingPrice * 0.02);
-            const sellerAmount = askingPrice - platformCommission - developerCommission;
-
-            const gameIdStr = listing.game_id ? listing.game_id.toString() : null;
-
-            const transaction = new Transaction(
-                `user_${buyerId}`,
-                `user_${sellerId}`,
-                askingPrice,
-                'game_sale',
-                gameIdStr
-            );
-
-            this.blockchain.createTransaction(transaction);
-
-            const buyerIdObj = new mongoose.Types.ObjectId(buyerId);
-
-            await GameOwnership.updateOne(
-                { game_key: gameKey },
-                {
-                    $set: {
-                        user_id: buyerIdObj,
-                        status: 'owned',
-                        current_price: askingPrice,
-                        for_sale: false,
-                        asking_price: null,
-                        listed_at: null,
-                    }
-                }
-            );
-
-            await Users.decrementBalance(buyerId, 'CHF', askingPrice);
-            const seller = await Users.getUserById(sellerId);
-            const sellerCHF = seller?.balances?.chf || 0;
-            // update balance logic needs to be robust, ideally atomic inc
-            await Users.updateUserBalance(sellerId, 'CHF', sellerCHF + sellerAmount);
-
-            let developerId = null;
-            if (listing.game_id) {
-                const game = await Games.findById(listing.game_id.toString());
-                if (game) developerId = game.developer;
-            }
-
-            await Commission.create({ transaction_id: transaction.transactionId, recipient_type: 'platform', recipient_id: null, amount: platformCommission, percentage: 0.05 });
-            await Commission.create({ transaction_id: transaction.transactionId, recipient_type: 'developer', recipient_id: developerId, amount: developerCommission, percentage: 0.02 });
-            await BlockchainTx.create({ transaction_id: transaction.transactionId, from_address: transaction.fromAddress!, to_address: transaction.toAddress!, amount: transaction.amount, transaction_type: transaction.type, game_id: listing.game_id, game_key: gameKey });
-
-            this.blockchain.minePendingTransactions('platform_wallet');
-
-            return {
-                success: true,
-                transactionId: transaction.transactionId,
-                sellerAmount,
-                platformCommission,
-                developerCommission
-            };
-
-        } catch (error) {
-            console.error('Erreur lors de l\'achat d\'occasion :', error);
-            throw error;
-        }
-    }
-
     async installGame(userId: string, gameKey: string) {
         try {
             const userIdObj = new mongoose.Types.ObjectId(userId);
-            const ownership = await GameOwnership.findOne({ game_key: gameKey, user_id: userIdObj, status: 'owned' }).populate('game_id').lean();
-            if (!ownership) {
+            // The launcher installs files locally; the server only records the state for this player's copy.
+            const result = await GameOwnership.updateOne(
+                { game_key: gameKey, user_id: userIdObj, status: 'owned' },
+                { $set: { installed: true } }
+            );
+            if (result.matchedCount === 0) {
                 throw new Error('Jeu non trouvé ou non possédé');
             }
-            if (ownership.installed) {
-                return { success: true, message: 'Jeu déjà installé' };
-            }
-
-            const game = ownership.game_id as any;
-            const gameFolderName = game?.folder_name;
-            let gameFolderPath;
-
-            if (gameFolderName) {
-                gameFolderPath = path.join(GAMES_LIBRARY_PATH, gameFolderName);
-
-                try {
-                    if (NpmInstaller.needsNpmInstall(gameFolderPath) && !NpmInstaller.areDependenciesInstalled(gameFolderPath)) {
-                        console.log(`[Library] Installation automatique des dépendances pour ${gameFolderName}...`);
-                        await NpmInstaller.installDependencies(gameFolderPath);
-                    }
-                } catch (npmError: any) {
-                    console.warn(`[Library] ⚠️ Impossible d'installer les dépendances automatiquement:`, npmError.message);
-                }
-            }
-
-            await GameOwnership.updateOne({ game_key: gameKey }, { $set: { installed: true } });
-            return { success: true, message: 'Jeu installé avec succès' };
+            return {
+                success: true,
+                message: result.modifiedCount === 0 ? 'Jeu déjà installé' : 'Jeu installé avec succès'
+            };
         } catch (error) {
             console.error('Erreur lors de l\'installation :', error);
             throw error;
@@ -711,15 +514,6 @@ export class LibraryService {
             console.error('Erreur lors de l\'annulation de la vente:', error);
             throw error;
         }
-    }
-
-    getBlockchainStats() {
-        return {
-            totalBlocks: this.blockchain.chain.length,
-            totalTransactions: this.blockchain.chain.reduce((total: number, block: any) => total + block.transactions.length, 0),
-            pendingTransactions: this.blockchain.pendingTransactions.length,
-            isChainValid: this.blockchain.isChainValid()
-        };
     }
 
     async redeemKey(userId: string, key: string) {

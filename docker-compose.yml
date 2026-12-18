@@ -11,6 +11,7 @@ services:
       - MONGODB_URI=${MONGODB_URI}
       - REDIS_URL=${REDIS_URL}
       - JWT_SECRET=${JWT_SECRET}
+      - WS_RELAY_SECRET=${WS_RELAY_SECRET:-}
       - WS_URL=http://vext-backend:3001
       - WS_INTERNAL_URL=http://vext-ws:3002
       - BACKEND_URL=https://hoopslive.ch/vext
@@ -33,7 +34,7 @@ services:
       - R2_PUBLIC_URL=${R2_PUBLIC_URL:-}
       - R2_ALLOW_OVERAGE=${R2_ALLOW_OVERAGE:-false}
       - R2_MAX_STORAGE_BYTES=${R2_MAX_STORAGE_BYTES:-}
-      - ADMIN_ALERT_EMAIL=${ADMIN_ALERT_EMAIL:-ryandepina@icloud.com}
+      - ADMIN_ALERT_EMAIL=${ADMIN_ALERT_EMAIL:-}
       - R2_ALERT_WEBHOOK_URL=${R2_ALERT_WEBHOOK_URL:-}
       - STRIPE_SECRET_KEY=${STRIPE_SECRET_KEY:-}
       - STRIPE_WEBHOOK_SECRET=${STRIPE_WEBHOOK_SECRET:-}
@@ -58,6 +59,7 @@ services:
       - MONGODB_URI=${MONGODB_URI}
       - REDIS_URL=${REDIS_URL}
       - JWT_SECRET=${JWT_SECRET}
+      - WS_RELAY_SECRET=${WS_RELAY_SECRET:-}
       - CORS_ORIGINS=${CORS_ORIGINS:-}
     networks:
       - db-network

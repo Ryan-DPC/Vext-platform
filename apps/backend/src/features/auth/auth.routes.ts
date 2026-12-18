@@ -1,7 +1,7 @@
-import { allow, clientIp } from '../../utils/rateLimit';
+import { allowShared, clientIp } from '../../utils/rateLimit';
+import { authPlugin, bearerToken, signGameToken, verifyAuthToken } from '../../utils/auth';
+import { sessionService } from './session.service';
 import { t, Elysia } from 'elysia';
-import { jwt } from '@elysiajs/jwt';
-import { JWT_SECRET } from '../../config/jwt';
 import { Users, UserModel, sendPushToUsers } from '@vext/database';
 import { pickDefaultAvatarUrl } from '../users/defaultAvatar';
 import { sendWelcomeNotifications } from '../notifications/welcome';
@@ -17,6 +17,7 @@ import { renderVerifyConfirmPage, renderVerifyResultPage } from './verifyEmailPa
 import {
     changeUserPassword,
     PASSWORD_MAX_LENGTH,
+    PASSWORD_MIN_LENGTH,
     type ChangePasswordErrorCode
 } from './change-password.service';
 
@@ -56,12 +57,9 @@ const HTML_HEADERS = {
 };
 
 export const authRoutes = new Elysia({ prefix: '/api/auth' })
-    .use(jwt({
-        name: 'jwt',
-        secret: JWT_SECRET
-    }))
+    .use(authPlugin)
     .post('/register', async ({ body, set, headers }) => {
-        if (!allow(`register:${clientIp(headers)}`, 10, 60 * 60_000)) {
+        if (!(await allowShared(`register:${clientIp(headers)}`, 10, 60 * 60_000))) {
             set.status = 429;
             return { success: false, message: 'Trop de tentatives. Réessayez plus tard.' };
         }
@@ -119,13 +117,13 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
         body: t.Object({
             username: t.String({ minLength: 2, maxLength: 32 }),
             email: t.String({ format: 'email' }),
-            password: t.String({ minLength: 6 }),
+            password: t.String({ minLength: PASSWORD_MIN_LENGTH, maxLength: PASSWORD_MAX_LENGTH }),
             tag: t.String({ minLength: 3, maxLength: 4 })
         })
     })
-    .post('/login', async ({ body, jwt, set, headers }) => {
+    .post('/login', async ({ body, set, headers }) => {
         const { username: identifier, password } = body as any;
-        if (!allow(`login:${clientIp(headers)}:${String(identifier).toLowerCase()}`, 10, 15 * 60_000)) {
+        if (!(await allowShared(`login:${clientIp(headers)}:${String(identifier).toLowerCase()}`, 10, 15 * 60_000))) {
             set.status = 429;
             return { success: false, message: 'Trop de tentatives de connexion. Réessayez dans quelques minutes.' };
         }
@@ -172,19 +170,15 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
             };
         }
 
-        const token = await jwt.sign({
-            id: user.id,
-            username: user.username,
-            isAdmin: user.isAdmin
-        });
+        const session = await sessionService.issue({ id: String(user.id), username: user.username, isAdmin: user.isAdmin === true });
 
         // Security alert on the user's phones (the device signing in has no push token yet).
         void sendPushToUsers([String(user.id)], { kind: 'new-login' });
 
         return {
             success: true,
-            token,
-            user
+            ...session,
+            user: sanitizeAuthUser(user)
         };
     }, {
         body: t.Object({
@@ -192,9 +186,9 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
             password: t.String()
         })
     })
-    .post('/verify-code', async ({ body, jwt, set, headers }) => {
+    .post('/verify-code', async ({ body, set, headers }) => {
         const { email, code, purpose } = body as any;
-        if (!allow(`verify:${clientIp(headers)}:${String(email).toLowerCase()}`, 10, 15 * 60_000)) {
+        if (!(await allowShared(`verify:${clientIp(headers)}:${String(email).toLowerCase()}`, 10, 15 * 60_000))) {
             set.status = 429;
             return { success: false, message: 'Trop de tentatives. Réessayez dans quelques minutes.' };
         }
@@ -219,17 +213,13 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
             return { success: false, message: 'Utilisateur introuvable.' };
         }
 
-        const token = await jwt.sign({
-            id: (user as any)._id.toString(),
-            username: user.username,
-            isAdmin: user.isAdmin
-        });
+        const session = await sessionService.issue({ id: (user as any)._id.toString(), username: user.username, isAdmin: user.isAdmin === true });
 
         return {
             success: true,
             message: 'Votre adresse e-mail a été vérifiée avec succès !',
-            token,
-            user: { ...user, id: (user as any)._id.toString() }
+            ...session,
+            user: sanitizeAuthUser({ ...user, id: (user as any)._id.toString() })
         };
     }, {
         body: t.Object({
@@ -239,7 +229,7 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
         })
     })
     .post('/resend-code', async ({ body, set, headers }) => {
-        if (!allow(`resend:${clientIp(headers)}`, 5, 15 * 60_000)) {
+        if (!(await allowShared(`resend:${clientIp(headers)}`, 5, 15 * 60_000))) {
             set.status = 429;
             return { success: false, message: 'Trop de demandes. Réessayez plus tard.' };
         }
@@ -250,38 +240,33 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
             return { success: false, message: 'Adresse e-mail requise.' };
         }
 
-        const user = await Users.getUserByEmail(email.toLowerCase().trim());
-        if (!user) {
-            set.status = 404;
-            return { success: false, message: 'Aucun compte associé à cette adresse e-mail.' };
-        }
-
         if (purpose && purpose !== 'email_verify') {
             set.status = 400;
             return { success: false, message: 'Type de demande non pris en charge.' };
         }
-        if (user.is_verified !== false) {
-            return { success: true, alreadyVerified: true, message: 'Cette adresse e-mail est déjà confirmée.' };
+
+        // Same answer whether or not the address has an account, so this route cannot list accounts.
+        const genericAnswer = {
+            success: true,
+            message: 'Si un compte non confirmé utilise cette adresse, un nouveau lien vient d\'être envoyé.'
+        };
+
+        const user = await Users.getUserByEmail(String(email).toLowerCase().trim());
+        if (!user || user.is_verified !== false) {
+            return genericAnswer;
         }
 
         // No poll secret here: this route is not authenticated, so it only re-sends the e-mail.
-        const sent = await sendLinkFor({ id: user.id, email: user.email, username: user.username });
-        if (!sent) {
-            set.status = 500;
-            return { success: false, message: 'Erreur lors de l\'envoi de l\'e-mail. Réessayez plus tard.' };
-        }
-        return {
-            success: true,
-            message: 'Un nouveau lien de confirmation vous a été envoyé par e-mail.'
-        };
+        await sendLinkFor({ id: user.id, email: user.email, username: user.username });
+        return genericAnswer;
     }, {
         body: t.Object({
             email: t.String(),
             purpose: t.Optional(t.String())
         })
     })
-    .post('/verification-status', async ({ body, jwt, set, headers }) => {
-        if (!allow(`verify-status:${clientIp(headers)}`, 240, 5 * 60_000)) {
+    .post('/verification-status', async ({ body, set, headers }) => {
+        if (!(await allowShared(`verify-status:${clientIp(headers)}`, 240, 5 * 60_000))) {
             set.status = 429;
             return { success: false, message: 'Trop de requêtes. Réessayez dans un instant.' };
         }
@@ -302,28 +287,24 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
             return { success: false, status: 'invalid', message: 'Utilisateur introuvable.' };
         }
 
-        const token = await jwt.sign({
-            id: user.id,
-            username: user.username,
-            isAdmin: Boolean(user.isAdmin)
-        });
-        return { success: true, status: 'verified', token, user };
+        const session = await sessionService.issue({ id: user.id, username: user.username, isAdmin: user.isAdmin === true });
+        return { success: true, status: 'verified', ...session, user };
     }, {
         body: t.Object({
             verificationId: t.String({ minLength: 1, maxLength: 64 }),
             pollSecret: t.String({ minLength: 1, maxLength: 128 })
         })
     })
-    .post('/change-password', async ({ body, jwt, set, headers }) => {
-        const auth = headers['authorization'];
-        const payload = auth?.startsWith('Bearer ') ? await jwt.verify(auth.slice(7)) : false;
-        if (!payload || !payload.id) {
+    .post('/change-password', async ({ body, set, headers }) => {
+        const token = bearerToken(headers);
+        const payload = token ? verifyAuthToken(token) : null;
+        if (!payload || payload.scope !== 'access') {
             set.status = 401;
             return { success: false, message: 'Unauthorized' };
         }
         const userId = String(payload.id);
 
-        if (!allow(`change-password:${userId}`, 5, 15 * 60_000)) {
+        if (!(await allowShared(`change-password:${userId}`, 5, 15 * 60_000))) {
             set.status = 429;
             return { success: false, message: 'Trop de tentatives. Réessayez dans quelques minutes.' };
         }
@@ -334,12 +315,45 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
             set.status = error.status;
             return { success: false, code: result.code, message: error.message };
         }
-        return { success: true, message: 'Mot de passe modifié.' };
+        // A new password ends every other session; this device gets a fresh one.
+        await sessionService.revokeAll(userId);
+        const session = await sessionService.issue({ id: userId, username: payload.username, isAdmin: payload.isAdmin });
+        return { success: true, message: 'Mot de passe modifié.', ...session };
     }, {
         body: t.Object({
             currentPassword: t.String({ minLength: 1, maxLength: PASSWORD_MAX_LENGTH }),
             newPassword: t.String({ minLength: 1, maxLength: PASSWORD_MAX_LENGTH })
         })
+    })
+    // Renews the access token. The refresh token is single-use: a new one comes back each time.
+    .post('/refresh', async ({ body, set, headers }) => {
+        if (!(await allowShared(`refresh:${clientIp(headers)}`, 120, 15 * 60_000))) {
+            set.status = 429;
+            return { success: false, message: 'Trop de requêtes. Réessayez dans un instant.' };
+        }
+        const outcome = await sessionService.refresh(body.refreshToken);
+        if (!outcome.ok) {
+            set.status = 401;
+            return { success: false, code: outcome.reason, message: 'Session expirée. Reconnectez-vous.' };
+        }
+        return { success: true, ...outcome.tokens };
+    }, {
+        body: t.Object({ refreshToken: t.String({ minLength: 16, maxLength: 256 }) })
+    })
+    // Ends this device's session.
+    .post('/logout', async ({ body }) => {
+        await sessionService.revoke(body.refreshToken);
+        return { success: true };
+    }, {
+        body: t.Object({ refreshToken: t.String({ minLength: 16, maxLength: 256 }) })
+    })
+    // Short-lived token for a game executable: it only reaches game routes (see GAME_TOKEN_ROUTES).
+    .post('/game-token', ({ user, set }) => {
+        if (!user || user.scope !== 'access') {
+            set.status = 401;
+            return { success: false, message: 'Unauthorized' };
+        }
+        return { success: true, token: signGameToken(user) };
     })
     // Page opened from the e-mail. GET only shows a button, so mail scanners that prefetch
     // links don't confirm the address on the user's behalf.
@@ -353,7 +367,7 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
     })
     .post('/verify-email', async ({ body, headers }) => {
         const token = String((body as any)?.token || '');
-        if (!allow(`verify-email:${clientIp(headers)}`, 30, 15 * 60_000)) {
+        if (!(await allowShared(`verify-email:${clientIp(headers)}`, 30, 15 * 60_000))) {
             return new Response(renderVerifyResultPage('rate-limited'), { headers: HTML_HEADERS });
         }
         const result = await confirmVerificationToken(token);

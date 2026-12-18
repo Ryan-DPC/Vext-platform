@@ -60,12 +60,22 @@ export function buildQrPayload(challengeId: string): string {
     return `vext://qr-login?c=${encodeURIComponent(challengeId)}`;
 }
 
+/** Fields of a user document that must never leave the server. */
+const PRIVATE_USER_FIELDS = [
+    'password',
+    'resetPasswordToken',
+    'resetPasswordExpires',
+    'push_tokens',
+    'socket_id',
+    '__v'
+] as const;
+
 export function sanitizeAuthUser<T extends Record<string, any>>(user: T | null): Record<string, any> | null {
     if (!user) return null;
     const copy: Record<string, any> = { ...user };
-    delete copy.password;
-    delete copy.resetPasswordToken;
-    delete copy.resetPasswordExpires;
+    for (const field of PRIVATE_USER_FIELDS) {
+        delete copy[field];
+    }
     if (!copy.id && copy._id) {
         copy.id = String(copy._id);
     } else if (copy.id) {

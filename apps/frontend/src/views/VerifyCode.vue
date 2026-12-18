@@ -62,7 +62,7 @@ const checkStatus = async () => {
             stopPolling()
             state.value = 'signing-in'
             clearPendingVerification()
-            await userStore.loginWithToken(res.data.token, pending.value.remember ?? true, res.data.user)
+            await userStore.loginWithToken(res.data.token, pending.value.remember ?? true, res.data.user, res.data.refreshToken)
             router.push('/home')
         } else if (status === 'expired') {
             stopPolling()

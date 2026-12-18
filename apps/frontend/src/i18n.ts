@@ -18,6 +18,7 @@ export const messages = {
             account: {
                 username: 'Username',
                 email: 'Email',
+                current_password: 'Current password (required to change your email)',
                 language: 'Language',
                 bio: 'Bio',
                 social_links: 'Social Links',
@@ -207,6 +208,7 @@ export const messages = {
             account: {
                 username: 'Nom d\'utilisateur',
                 email: 'Email',
+                current_password: 'Mot de passe actuel (requis pour changer d\'e-mail)',
                 language: 'Langue',
                 bio: 'Biographie',
                 social_links: 'Réseaux Sociaux',
@@ -396,6 +398,7 @@ export const messages = {
             account: {
                 username: 'Nombre de usuario',
                 email: 'Correo electrónico',
+                current_password: 'Contraseña actual (necesaria para cambiar el correo)',
                 language: 'Idioma',
                 bio: 'Biografía',
                 social_links: 'Redes Sociales',

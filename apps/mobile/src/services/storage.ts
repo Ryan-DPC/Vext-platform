@@ -3,6 +3,7 @@ import * as SecureStore from 'expo-secure-store';
 import { DEFAULT_API_URL, normalizeServerUrl } from '../utils/qrAuth';
 
 const TOKEN_KEY = 'vext_mobile_auth_token';
+const REFRESH_TOKEN_KEY = 'vext_mobile_refresh_token';
 const SERVER_URL_KEY = 'vext_mobile_server_url';
 const THEME_KEY = 'vext_mobile_theme';
 const LANGUAGE_KEY = 'vext_mobile_language';
@@ -53,7 +54,16 @@ async function removeItem(key: string): Promise<void> {
 export const mobileStorage = {
   getToken: () => getItem(TOKEN_KEY),
   setToken: (token: string) => setItem(TOKEN_KEY, token),
-  clearToken: () => removeItem(TOKEN_KEY),
+  getRefreshToken: () => getItem(REFRESH_TOKEN_KEY),
+  async setSession(token: string, refreshToken: string | null): Promise<void> {
+    await setItem(TOKEN_KEY, token);
+    if (refreshToken) await setItem(REFRESH_TOKEN_KEY, refreshToken);
+    else await removeItem(REFRESH_TOKEN_KEY);
+  },
+  async clearToken(): Promise<void> {
+    await removeItem(TOKEN_KEY);
+    await removeItem(REFRESH_TOKEN_KEY);
+  },
 
   getTheme: () => getItem(THEME_KEY),
   setTheme: (theme: string) => setItem(THEME_KEY, theme),

@@ -1,23 +1,10 @@
 
 import { Elysia, t } from 'elysia';
-import { jwt } from '@elysiajs/jwt';
-import { JWT_SECRET } from '../../config/jwt';
+import { authPlugin } from '../../utils/auth';
 import { itemsService } from './items.service';
 
 export const itemsRoutes = new Elysia({ prefix: '/api/items' })
-    .use(jwt({
-        name: 'jwt',
-        secret: JWT_SECRET
-    }))
-    .derive(async ({ headers, jwt }) => {
-        const auth = headers['authorization'];
-        if (auth && auth.startsWith('Bearer ')) {
-            const token = auth.slice(7);
-            const payload = await jwt.verify(token);
-            return { user: payload };
-        }
-        return { user: null };
-    })
+    .use(authPlugin)
     .get('/all', async ({ user, query }) => {
         // Build filters? The route just calls getAll.
         return await itemsService.getAll(user ? (user as any).id : null, query);

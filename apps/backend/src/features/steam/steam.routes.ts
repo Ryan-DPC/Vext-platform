@@ -1,6 +1,5 @@
 import { Elysia, t } from 'elysia';
-import { jwt } from '@elysiajs/jwt';
-import { JWT_SECRET } from '../../config/jwt';
+import { authPlugin } from '../../utils/auth';
 import { Users } from '@vext/database';
 import { SteamService } from './steam.service';
 
@@ -33,22 +32,7 @@ function renderCallbackHtml(success: boolean, title: string, message: string) {
 }
 
 export const steamRoutes = new Elysia({ prefix: '/api/steam' })
-    .use(jwt({
-        name: 'jwt',
-        secret: JWT_SECRET
-    }))
-    .derive(async ({ headers, jwt }) => {
-        const auth = headers['authorization'];
-        if (!auth || !auth.startsWith('Bearer ')) {
-            return { user: null };
-        }
-        const token = auth.slice(7);
-        const payload = await jwt.verify(token);
-        if (!payload) {
-            return { user: null };
-        }
-        return { user: payload };
-    })
+    .use(authPlugin)
     // Public OpenID callback invoked by Steam redirect
     .get('/callback', async ({ query, set }) => {
         set.headers['Content-Type'] = 'text/html; charset=utf-8';

@@ -6,12 +6,15 @@ import { createWsApp } from './wsApp';
 
 const TEST_JWT_SECRET = 'test_ws_app_jwt_secret_at_least_32_characters_long';
 
-async function signTestJwt(payload: { id: string; username: string; isAdmin?: boolean }): Promise<string> {
+async function signTestJwt(
+    payload: { id: string; username: string; isAdmin?: boolean },
+    claims: Record<string, unknown> = { typ: 'access', exp: Math.floor(Date.now() / 1000) + 3600 }
+): Promise<string> {
     let signed = '';
     const helper = new Elysia()
         .use(jwt({ name: 'jwt', secret: TEST_JWT_SECRET }))
         .get('/sign', async ({ jwt }) => {
-            signed = await jwt.sign(payload);
+            signed = await jwt.sign({ ...payload, ...claims } as any);
             return { token: signed };
         });
     await helper.handle(new Request('http://localhost/sign'));
@@ -73,6 +76,15 @@ describe('createWsApp (/ and /ws)', () => {
         expect(res.status).toBe(200);
         const body = (await res.json()) as { ok: boolean; service: string };
         expect(body).toEqual({ ok: true, service: 'vext-ws' });
+    });
+
+    test('/internal/publish refuses a wrong relay secret', async () => {
+        const res = await fetch(`http://127.0.0.1:${port}/internal/publish`, {
+            method: 'POST',
+            headers: { Connection: 'close', 'Content-Type': 'application/json', 'x-internal-secret': 'wrong' },
+            body: JSON.stringify({ topics: ['user:x'], type: 't', data: {} })
+        });
+        expect(res.status).toBe(403);
     });
 
     test('ws://.../ws?token=<JWT> s’ouvre, reste connecté et reçoit les messages relayés /internal/publish', async () => {
@@ -171,6 +183,19 @@ describe('createWsApp (/ and /ws)', () => {
 
         expect(result.closed).toBe(true);
         expect(result.msg).toEqual({ type: 'error', message: 'Invalid token' });
+    });
+
+    test('a token without expiry (issued before short-lived tokens) is refused', async () => {
+        const legacyToken = await signTestJwt({ id: 'legacy-user', username: 'Legacy#0001' }, {});
+        const msg = await new Promise<any>((resolve, reject) => {
+            const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${legacyToken}`);
+            socketsToCleanup.push(ws);
+            let received: any = null;
+            const timer = setTimeout(() => reject(new Error('Expected close on legacy token')), 4000);
+            ws.onmessage = (event) => { received = JSON.parse(String(event.data)); };
+            ws.onclose = () => { clearTimeout(timer); resolve(received); };
+        });
+        expect(msg).toEqual({ type: 'error', message: 'Invalid token' });
     });
 });
 

@@ -1,9 +1,9 @@
 import { afterEach, beforeAll, describe, expect, mock, spyOn, test } from 'bun:test';
 import mongoose from 'mongoose';
 import { UserModel } from '@vext/database';
-import { FriendModel } from '../friends/friends.model';
-import GroupModel from './group.model';
-import GroupMessageModel from './groupMessage.model';
+import { FriendModel } from '@vext/database';
+import { GroupModel } from '@vext/database';
+import { GroupMessageModel } from '@vext/database';
 
 const SECRET = 'test-secret-'.padEnd(40, 'x');
 const GROUP_ID = '507f1f77bcf86cd799439001';

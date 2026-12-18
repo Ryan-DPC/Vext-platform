@@ -47,10 +47,25 @@ export class ApiError extends Error {
   }
 }
 
+/** Seconds left before a JWT expires (null when it cannot be read). */
+export function secondsUntilExpiry(token: string, nowMs: number = Date.now()): number | null {
+  try {
+    const part = token.split('.')[1];
+    if (!part) return null;
+    const payload = JSON.parse(atob(part.replace(/-/g, '+').replace(/_/g, '/')));
+    return typeof payload.exp === 'number' ? payload.exp - Math.floor(nowMs / 1000) : null;
+  } catch {
+    return null;
+  }
+}
+
 class VextApiClient {
   private baseUrl: string = DEFAULT_API_URL;
   private token: string | null = null;
+  private refreshToken: string | null = null;
+  private inflightRefresh: Promise<string | null> | null = null;
   private onUnauthorized: (() => void) | null = null;
+  private onSessionRenewed: ((token: string, refreshToken: string) => void) | null = null;
 
   setBaseUrl(url: string) {
     this.baseUrl = normalizeServerUrl(url);
@@ -64,13 +79,72 @@ class VextApiClient {
     this.token = token;
   }
 
+  setSession(token: string | null, refreshToken: string | null) {
+    this.token = token;
+    this.refreshToken = refreshToken;
+  }
+
+  /** Called with the new pair each time the access token is renewed, so it can be persisted. */
+  setSessionRenewedHandler(handler: ((token: string, refreshToken: string) => void) | null) {
+    this.onSessionRenewed = handler;
+  }
+
+  /**
+   * Exchanges the refresh token for a new pair. Parallel callers share one request: the server
+   * treats a second use of the same refresh token as theft and ends the session.
+   */
+  refreshSession(): Promise<string | null> {
+    if (this.inflightRefresh) return this.inflightRefresh;
+    const refreshToken = this.refreshToken;
+    if (!refreshToken) return Promise.resolve(null);
+
+    this.inflightRefresh = fetch(`${this.baseUrl}/api/auth/refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refreshToken })
+    })
+      .then(async (res) => {
+        const data: any = await res.json().catch(() => ({}));
+        if (!res.ok || typeof data?.token !== 'string' || typeof data?.refreshToken !== 'string') return null;
+        this.token = data.token;
+        this.refreshToken = data.refreshToken;
+        this.onSessionRenewed?.(data.token, data.refreshToken);
+        return data.token as string;
+      })
+      .catch(() => null)
+      .finally(() => {
+        this.inflightRefresh = null;
+      });
+    return this.inflightRefresh;
+  }
+
+  /** Current access token, renewed first when less than a minute is left. */
+  async getFreshToken(): Promise<string | null> {
+    if (!this.token) return null;
+    const left = secondsUntilExpiry(this.token);
+    if (left !== null && left > 60) return this.token;
+    return (await this.refreshSession()) ?? this.token;
+  }
+
+  /** Ends this device's session on the server (best effort). */
+  async logout(): Promise<void> {
+    const refreshToken = this.refreshToken;
+    this.setSession(null, null);
+    if (!refreshToken) return;
+    await fetch(`${this.baseUrl}/api/auth/logout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refreshToken })
+    }).catch(() => undefined);
+  }
+
   setUnauthorizedHandler(handler: (() => void) | null) {
     this.onUnauthorized = handler;
   }
 
   private async request<T>(
     path: string,
-    options: { method?: string; body?: unknown; skipAuth?: boolean } = {}
+    options: { method?: string; body?: unknown; skipAuth?: boolean; isRetry?: boolean } = {}
   ): Promise<T> {
     const url = `${this.baseUrl}/api${path}`;
     const headers: Record<string, string> = {
@@ -91,6 +165,10 @@ class VextApiClient {
 
     if (!res.ok) {
       if (res.status === 401 && !options.skipAuth && !path.startsWith('/auth/login')) {
+        // Expired access token: renew it once and replay the request.
+        if (!options.isRetry && (await this.refreshSession())) {
+          return this.request<T>(path, { ...options, isRetry: true });
+        }
         this.onUnauthorized?.();
       }
       throw new ApiError(res.status, data?.message || `Erreur réseau (${res.status})`, {
@@ -110,7 +188,12 @@ class VextApiClient {
    * Expo replaces the global fetch with expo/fetch, which rejects React Native file
    * parts ({ uri, name, type }); XMLHttpRequest still uses the native networking layer.
    */
-  private uploadMultipart<T>(path: string, form: FormData, timeoutMs = 60000): Promise<T> {
+  private async uploadMultipart<T>(path: string, form: FormData, timeoutMs = 60000): Promise<T> {
+    await this.getFreshToken();
+    return this.sendMultipart<T>(path, form, timeoutMs);
+  }
+
+  private sendMultipart<T>(path: string, form: FormData, timeoutMs: number): Promise<T> {
     const url = `${this.baseUrl}/api${path}`;
     return new Promise<T>((resolve, reject) => {
       const xhr = new XMLHttpRequest();
@@ -140,13 +223,13 @@ class VextApiClient {
   }
 
   // Auth
-  async login(identifier: string, password: string): Promise<{ token: string; user: VextUser }> {
-    const data = await this.request<{ success: boolean; token: string; user: VextUser }>('/auth/login', {
+  async login(identifier: string, password: string): Promise<{ token: string; refreshToken?: string; user: VextUser }> {
+    const data = await this.request<{ success: boolean; token: string; refreshToken?: string; user: VextUser }>('/auth/login', {
       method: 'POST',
       body: { username: identifier.trim(), password },
       skipAuth: true
     });
-    return { token: data.token, user: data.user };
+    return { token: data.token, refreshToken: data.refreshToken, user: data.user };
   }
 
   async register(input: {
@@ -177,7 +260,7 @@ class VextApiClient {
   async verificationStatus(
     verificationId: string,
     pollSecret: string
-  ): Promise<{ status: VerificationStatus; token?: string; user?: VextUser }> {
+  ): Promise<{ status: VerificationStatus; token?: string; refreshToken?: string; user?: VextUser }> {
     return await this.request('/auth/verification-status', {
       method: 'POST',
       body: { verificationId, pollSecret },

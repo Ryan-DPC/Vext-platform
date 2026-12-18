@@ -1,7 +1,6 @@
 
 import { Elysia } from 'elysia';
-import { jwt } from '@elysiajs/jwt';
-import { JWT_SECRET } from '../../config/jwt';
+import { authPlugin } from '../../utils/auth';
 import { financeService } from './finance.service';
 import { stripeService, isStripeConfigured, SUPPORTED_CURRENCIES } from './stripe.service';
 
@@ -38,19 +37,7 @@ h1{margin:0 0 10px;font-size:24px}p{margin:0;color:#9ca3af;line-height:1.5}</sty
 <body><div class="card"><div class="badge">VEXT</div><h1>${title}</h1><p>${desc}</p><p style="margin-top:14px;font-size:12px;color:#6b7280">Cet onglet se ferme automatiquement — retour sur VEXT…</p></div><script>setTimeout(() => { window.close(); }, 1200);</script></body></html>`;
         return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
     })
-    .use(jwt({
-        name: 'jwt',
-        secret: JWT_SECRET
-    }))
-    .derive(async ({ headers, jwt }) => {
-        const auth = headers['authorization'];
-        if (!auth || !auth.startsWith('Bearer ')) {
-            return { user: null };
-        }
-        const token = auth.slice(7);
-        const payload = await jwt.verify(token);
-        return { user: payload };
-    })
+    .use(authPlugin)
     .onBeforeHandle(({ user, set }) => {
         if (!user) {
             set.status = 401;

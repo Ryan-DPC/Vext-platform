@@ -1,7 +1,6 @@
 import { Elysia, t } from 'elysia';
-import { jwt } from '@elysiajs/jwt';
+import { authPlugin } from '../../utils/auth';
 import { Notifications } from '@vext/database';
-import { JWT_SECRET } from '../../config/jwt';
 import { ObjectIdString } from '../../utils/validation';
 
 export interface NotificationStore {
@@ -21,27 +20,21 @@ export interface NotificationStore {
  */
 export function createNotificationsRoutes(store: NotificationStore = Notifications) {
     return new Elysia({ prefix: '/api/notifications' })
-        .use(jwt({ name: 'jwt', secret: JWT_SECRET }))
-        .derive(async ({ headers, jwt }) => {
-            const h = headers['authorization'];
-            if (!h || !h.startsWith('Bearer ')) return { user: null as any };
-            const payload = await jwt.verify(h.slice(7));
-            return { user: (payload || null) as any };
-        })
+        .use(authPlugin)
         .onBeforeHandle(({ user, set }) => {
             if (!user?.id) {
                 set.status = 401;
                 return { message: 'Unauthorized' };
             }
         })
-        .get('/', async ({ user }) => store.list(String(user.id)))
-        .post('/read-all', async ({ user }) => ({ success: true, updated: await store.markAllRead(String(user.id)) }))
-        .post('/:id/read', async ({ user, params }) => ({ success: true, updated: await store.markRead(String(user.id), params.id) }), {
+        .get('/', async ({ user }) => store.list(String(user!.id)))
+        .post('/read-all', async ({ user }) => ({ success: true, updated: await store.markAllRead(String(user!.id)) }))
+        .post('/:id/read', async ({ user, params }) => ({ success: true, updated: await store.markRead(String(user!.id), params.id) }), {
             params: t.Object({ id: ObjectIdString() })
         })
-        .delete('/', async ({ user }) => ({ success: true, deleted: await store.removeAll(String(user.id)) }))
+        .delete('/', async ({ user }) => ({ success: true, deleted: await store.removeAll(String(user!.id)) }))
         .delete('/:id', async ({ user, params, set }) => {
-            const removed = await store.remove(String(user.id), params.id);
+            const removed = await store.remove(String(user!.id), params.id);
             if (!removed) set.status = 404;
             return { success: removed };
         }, {

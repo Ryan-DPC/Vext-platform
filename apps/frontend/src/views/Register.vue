@@ -36,6 +36,10 @@ const handleRegister = async () => {
         error.value = 'Tag must be 3 or 4 alphanumeric characters'
         return
     }
+    if (password.value.length < 8) {
+        error.value = 'Password must be at least 8 characters'
+        return
+    }
     if (password.value !== confirmPassword.value) {
         error.value = 'Passwords do not match'
         return

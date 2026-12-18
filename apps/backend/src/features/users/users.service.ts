@@ -1,7 +1,11 @@
 
-import { Users } from '@vext/database';
+import { Users, UserModel } from '@vext/database';
 import { GameOwnershipModel } from '../game-ownership/game-ownership.model';
 import { ItemsService } from '../items/items.service'; // Assuming this exists or will need to be checked
+
+/** Same rules as registration: 2 to 32 characters, then #TAG of 3 or 4 letters or digits. */
+const USERNAME_PATTERN = /^[^#\s][^#]{0,30}[^#\s]#[a-zA-Z0-9]{3,4}$/;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export class UsersService {
     static async getUserProfile(userId: string) {
@@ -35,30 +39,58 @@ export class UsersService {
             }
         });
 
+        const current = await UserModel.findById(userId, { username: 1, email: 1, password: 1 }).lean();
+        if (!current) {
+            throw new Error('Utilisateur introuvable.');
+        }
+
+        if (updates.username !== undefined) {
+            const username = String(updates.username).trim();
+            if (username === current.username) {
+                delete updates.username;
+            } else if (!USERNAME_PATTERN.test(username)) {
+                throw new Error('Le nom d\'utilisateur doit avoir la forme pseudo#TAG (2 à 32 caractères, tag de 3 ou 4 lettres ou chiffres).');
+            } else {
+                updates.username = username;
+            }
+        }
+
+        if (updates.email !== undefined) {
+            const email = String(updates.email).toLowerCase().trim();
+            if (email === current.email) {
+                delete updates.email;
+            } else if (!EMAIL_PATTERN.test(email) || email.length > 254) {
+                throw new Error('Adresse e-mail invalide.');
+            } else {
+                // Changing the e-mail hands over password recovery: prove you own the account.
+                const currentPassword = typeof data.currentPassword === 'string' ? data.currentPassword : '';
+                const hash = (current as any).password as string | undefined;
+                if (!hash || !currentPassword || !(await Bun.password.verify(currentPassword, hash))) {
+                    throw new Error('Mot de passe actuel requis pour changer d\'adresse e-mail.');
+                }
+                updates.email = email;
+            }
+        }
+
         if (Object.keys(updates).length === 0) {
             throw new Error('Aucune donnée valide à mettre à jour.');
         }
 
-        try {
-            // Check uniqueness
-            if (updates.username) {
-                const existingUser = await Users.getUserByUsername(updates.username);
-                if (existingUser && existingUser.id !== userId) {
-                    throw new Error('Ce nom d\'utilisateur est déjà pris.');
-                }
+        if (updates.username) {
+            const existingUser = await Users.getUserByUsername(updates.username);
+            if (existingUser && existingUser.id !== userId) {
+                throw new Error('Ce nom d\'utilisateur est déjà pris.');
             }
-            if (updates.email) {
-                const existingUser = await Users.getUserByEmail(updates.email);
-                if (existingUser && existingUser.id !== userId) {
-                    throw new Error('Cet email est déjà utilisé.');
-                }
-            }
-
-            await Users.updateUser(userId, updates);
-            return await this.getUserProfile(userId);
-        } catch (error: any) {
-            throw new Error(error.message);
         }
+        if (updates.email) {
+            const existingUser = await Users.getUserByEmail(updates.email);
+            if (existingUser && existingUser.id !== userId) {
+                throw new Error('Cet email est déjà utilisé.');
+            }
+        }
+
+        await Users.updateUser(userId, updates);
+        return await this.getUserProfile(userId);
     }
 
     static async getPublicProfile(userId: string) {

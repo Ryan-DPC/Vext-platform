@@ -1,7 +1,6 @@
 
 import { Elysia, t } from 'elysia';
-import { jwt } from '@elysiajs/jwt';
-import { JWT_SECRET } from '../../config/jwt';
+import { authPlugin } from '../../utils/auth';
 import { stickArenaStatsService } from './stick-arena-stats.service';
 import { BoundedString, LIMITS, LimitQuery, ObjectIdString } from '../../utils/validation';
 
@@ -36,19 +35,7 @@ const LeaderboardSort = t.Union([
 ]);
 
 export const stickArenaRoutes = new Elysia({ prefix: '/api/stick-arena' })
-    .use(jwt({
-        name: 'jwt',
-        secret: JWT_SECRET
-    }))
-    .derive(async ({ headers, jwt }) => {
-        const auth = headers['authorization'];
-        if (!auth || !auth.startsWith('Bearer ')) {
-            return { user: null };
-        }
-        const token = auth.slice(7);
-        const payload = await jwt.verify(token);
-        return { user: payload };
-    })
+    .use(authPlugin)
     // Public routes (Leaderboard)
     .get('/leaderboard', async ({ query }) => {
         const { sortBy, limit } = query;
@@ -94,19 +81,11 @@ export const stickArenaRoutes = new Elysia({ prefix: '/api/stick-arena' })
     })
     // Protected User Stats
     .group('/stats', (app) => app
-        .derive(async ({ headers, jwt, set }) => {
-            const auth = headers['authorization'];
-            if (!auth || !auth.startsWith('Bearer ')) {
+        .onBeforeHandle(({ user, set }) => {
+            if (!user) {
                 set.status = 401;
-                throw new Error('Unauthorized');
+                return { message: 'Unauthorized' };
             }
-            const token = auth.slice(7);
-            const payload = await jwt.verify(token);
-            if (!payload) {
-                set.status = 401;
-                throw new Error('Unauthorized');
-            }
-            return { user: payload };
         })
         .get('/me', async ({ user }) => {
             return await stickArenaStatsService.getOrCreateStats((user as any).id);

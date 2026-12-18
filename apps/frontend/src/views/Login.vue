@@ -133,7 +133,7 @@ const pollQrStatus = async () => {
         if (status === 'approved' && res.data?.token) {
             qrStatus.value = 'approved'
             stopQrTimers()
-            await userStore.loginWithToken(res.data.token, rememberMe.value, res.data.user)
+            await userStore.loginWithToken(res.data.token, rememberMe.value, res.data.user, res.data.refreshToken)
             router.push('/home')
         } else if (status === 'scanned') {
             // The number only exists once the phone has scanned the QR code.

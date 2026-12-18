@@ -1,14 +1,9 @@
 
 import Games, { GameModel } from './game.model';
 import { GitHubService } from '../../services/github.service';
-import fs from 'fs/promises';
-import { createReadStream } from 'fs';
-import path from 'path';
-import unzipper from 'unzipper';
 
 import { redisService } from '../../services/redis.service';
 import { canServeFromR2, getR2PublicUrl, isR2Enabled } from '../../services/r2.service';
-import { GameInstallationModel } from '@vext/database';
 import { readHostedMeta } from './game-files.routes';
 
 export interface GameSearchFilters {
@@ -291,89 +286,5 @@ export class GamesService {
                 error: 'Failed to fetch latest release info'
             };
         }
-    }
-
-
-    static async installGame(gameId: string, userId: string) {
-        console.log(`[Games] Starting installation for ${gameId} (User: ${userId})...`);
-        const game = await this.getGameByName(gameId);
-        if (!game || !game.github_url) {
-            throw new Error(`Game ${gameId} not found or missing GitHub URL.`);
-        }
-
-        const ghService = new GitHubService();
-        const repoInfo = ghService.parseUrl(game.github_url);
-        if (!repoInfo) throw new Error(`Invalid GitHub URL: ${game.github_url}`);
-
-        const release = await ghService.getLatestRelease(repoInfo.owner, repoInfo.repo);
-        if (!release || !release.downloadUrl) {
-            throw new Error(`No release or download URL found for ${gameId}`);
-        }
-
-        console.log(`[Games] Found release ${release.version} for ${gameId}. Downloading...`);
-
-        const gamesPath = process.env.GAMES_PATH || path.resolve(process.cwd(), '../../../../games');
-        const extension = release.downloadUrl.endsWith('.exe') ? '.exe' : '.zip';
-        const tempPath = path.join(gamesPath, 'temp', `${gameId}_${release.version}${extension}`);
-
-        await ghService.downloadFile(release.downloadUrl, tempPath);
-        console.log(`[Games] Downloaded to ${tempPath}`);
-
-        const gameDir = path.join(gamesPath, gameId);
-        try {
-            await fs.rm(gameDir, { recursive: true, force: true });
-        } catch (e) { }
-        await fs.mkdir(gameDir, { recursive: true });
-
-        if (extension === '.zip') {
-            console.log(`[Games] Extracting to ${gameDir}...`);
-            await new Promise<void>((resolve, reject) => {
-                createReadStream(tempPath)
-                    .pipe(unzipper.Extract({ path: gameDir }))
-                    .on('close', resolve)
-                    .on('error', reject);
-            });
-        } else {
-            console.log(`[Games] Moving executable to ${gameDir}...`);
-            const fileName = path.basename(release.downloadUrl);
-            await fs.rename(tempPath, path.join(gameDir, fileName));
-        }
-
-        if (extension === '.zip') {
-            await fs.unlink(tempPath);
-        }
-
-        console.log(`[Games] Installation complete for ${gameId} v${release.version}`);
-
-        // Track Installation in DB
-        if (userId) {
-            try {
-                // Find real Game ID (ObjectId)
-                const gameDoc = await Games.getGameByName(gameId);
-                const gameObjectId = gameDoc ? gameDoc._id || gameDoc.id : null;
-
-                if (gameObjectId) {
-                    await GameInstallationModel.findOneAndUpdate(
-                        { user_id: userId, game_id: gameObjectId },
-                        {
-                            version: release.version,
-                            path: gameDir,
-                            status: 'installed',
-                            last_checked: new Date()
-                        },
-                        { upsert: true, new: true }
-                    );
-                    console.log(`[Games] Installation recorded for user ${userId}`);
-                }
-            } catch (dbError: any) {
-                console.error('[Games] Failed to save installation record:', dbError.message);
-            }
-        }
-
-        return {
-            success: true,
-            version: release.version,
-            path: gameDir
-        };
     }
 }

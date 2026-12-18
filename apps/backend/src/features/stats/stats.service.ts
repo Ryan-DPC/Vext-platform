@@ -31,10 +31,11 @@ export class StatsService {
         return { sessionId: session._id, startTime: session.startTime };
     }
 
-    static async endSession(sessionId: string) {
-        if (!sessionId) throw new Error('Missing sessionId');
+    static async endSession(userId: string, sessionId: string) {
+        if (!sessionId || !mongoose.isValidObjectId(sessionId)) throw new Error('Missing sessionId');
 
-        const session = await PlaySession.findById(sessionId);
+        // Only the player who started the session may end it.
+        const session = await PlaySession.findOne({ _id: sessionId, userId });
         if (!session) throw new Error('Session not found');
 
         // If already ended, return existing duration

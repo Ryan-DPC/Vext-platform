@@ -2,7 +2,6 @@ import { handleUserMessage } from './handlers/user';
 import { handleFriendsMessage } from './handlers/friends';
 import { handleLobbyMessage, handleLobbyDisconnect } from './handlers/lobby';
 import { handleChatMessage } from './handlers/chat';
-import { handleTransactionMessage } from './handlers/transaction';
 import { handleStickArenaMessage, handleStickArenaDisconnect } from './features/stick-arena/stick-arena.socket';
 import { handleGroupMessage, handleGroupDisconnect } from './handlers/groups';
 import { allowWsEvent } from './utils/rateLimit';
@@ -96,7 +95,8 @@ export const handleWsMessage = async (ws: any, message: any) => {
         }
 
         if (type.startsWith('transaction:')) {
-            await handleTransactionMessage(ws, type, payload);
+            // Purchases go through the REST API (POST /api/library/purchase-used), which debits atomically.
+            ws.send(JSON.stringify({ type: 'transaction:error', message: 'Mettez VEXT à jour pour acheter ce jeu.' }));
             return;
         }
 

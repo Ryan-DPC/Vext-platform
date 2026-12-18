@@ -1,7 +1,6 @@
 
 import { Elysia, t } from 'elysia';
-import { jwt } from '@elysiajs/jwt';
-import { JWT_SECRET } from '../../config/jwt';
+import { authPlugin } from '../../utils/auth';
 import { lobbyService } from './lobby.service';
 import { BoundedString, LIMITS } from '../../utils/validation';
 
@@ -10,19 +9,7 @@ const SocketId = () => BoundedString(LIMITS.socketId);
 const SessionToken = () => BoundedString(LIMITS.token);
 
 export const lobbyRoutes = new Elysia({ prefix: '/api/lobby' })
-    .use(jwt({
-        name: 'jwt',
-        secret: JWT_SECRET
-    }))
-    .derive(async ({ headers, jwt }) => {
-        const auth = headers['authorization'];
-        if (!auth || !auth.startsWith('Bearer ')) {
-            return { user: null };
-        }
-        const token = auth.slice(7);
-        const payload = await jwt.verify(token);
-        return { user: payload };
-    })
+    .use(authPlugin)
     // Lobby Management (Socket ID based usually, but here exposing via REST for initial actions or fallbacks)
     .onBeforeHandle(({ user, set, request }) => {
         // Les actions d'écriture sur les lobbies exigent un utilisateur connecté (lecture des joueurs restée publique)

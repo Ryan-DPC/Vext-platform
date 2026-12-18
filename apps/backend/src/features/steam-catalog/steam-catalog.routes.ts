@@ -1,16 +1,9 @@
 import { Elysia, t } from 'elysia';
-import { jwt } from '@elysiajs/jwt';
-import { JWT_SECRET } from '../../config/jwt';
+import { authPlugin } from '../../utils/auth';
 import { SteamCatalogService, toPublic, GENRES } from './steam-catalog.service';
 
 export const steamCatalogRoutes = new Elysia({ prefix: '/api/steam-catalog' })
-    .use(jwt({ name: 'jwt', secret: JWT_SECRET }))
-    .derive(async ({ headers, jwt }) => {
-        const auth = headers['authorization'];
-        if (!auth || !auth.startsWith('Bearer ')) return { user: null };
-        const payload = await jwt.verify(auth.slice(7));
-        return { user: payload || null };
-    })
+    .use(authPlugin)
     .onBeforeHandle(({ user, set }) => {
         if (!user) {
             set.status = 401;

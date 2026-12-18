@@ -3,6 +3,7 @@ import axios from 'axios'
 import tauriAPI from '../tauri-adapter'
 import { cleanSteamLibrary } from '../utils/steamLibrary'
 import { coverPlaceholder, resolveCovers, type CoverRequest, type CoverResult } from '../utils/gameCover'
+import { getAccessToken } from '../utils/authSession'
 
 type CoverMap = Record<string, CoverResult>
 type PendingCoverMap = Record<string, true>
@@ -202,7 +203,7 @@ export const useGameStore = defineStore('game', {
         async scanSteamGames(forceRefreshApi = false) {
             this.isScanningSteam = true
             try {
-                const token = localStorage.getItem('token') || sessionStorage.getItem('token')
+                const token = getAccessToken()
                 const [localRes, apiRes] = await Promise.allSettled([
                     tauriAPI.scanSteamGames(),
                     token
@@ -270,7 +271,7 @@ export const useGameStore = defineStore('game', {
             if (!this.steamGames.some((g: any) => steamGameKey(g) === key)) {
                 this.steamGames = [...this.steamGames, claimed].sort(byName)
             }
-            if (localStorage.getItem('token') || sessionStorage.getItem('token')) {
+            if (getAccessToken()) {
                 void this.applyCovers([{ key: steamCoverKey(claimed), appid: Number(key) || undefined, name: claimed.name }])
             }
         },

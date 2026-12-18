@@ -4,7 +4,7 @@ import { createHmac } from 'node:crypto';
 const SECRET = 'test-secret-'.padEnd(40, 'x');
 const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
 function signTestToken(payload: { id: string; username: string; isAdmin?: boolean }) {
-    const headerAndBody = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64(payload)}`;
+    const headerAndBody = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ typ: 'access', exp: Math.floor(Date.now() / 1000) + 3600, ...(payload as object) })}`;
     return `${headerAndBody}.${createHmac('sha256', SECRET).update(headerAndBody).digest('base64url')}`;
 }
 
@@ -51,7 +51,8 @@ function makeHarness(initialNow = 1_700_000_000_000) {
     const app = createQrAuthRoutes({
         service,
         findUserById: async (userId: string) => fakeUsers[userId] ?? null,
-        verifyPassword: async (plain: string, hash: string) => plain === 'correct-password' && hash.length > 0
+        verifyPassword: async (plain: string, hash: string) => plain === 'correct-password' && hash.length > 0,
+        issueSession: async (subject: { id: string }) => ({ token: `access-for-${subject.id}`, refreshToken: `refresh-for-${subject.id}`, expiresIn: 900 })
     });
     return {
         app,
