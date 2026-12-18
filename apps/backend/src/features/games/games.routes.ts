@@ -151,15 +151,6 @@ export const gamesRoutes = new Elysia({ prefix: '/api/games' })
             downloadUrl: t.Optional(t.String())
         })
     })
-    .post('/:id/install', async ({ params: { id }, user, set }) => {
-        try {
-            const userId = user ? (user as any).id : ''; // Pass empty string if no user, service checks it. Or explicit null.
-            return await GamesService.installGame(id, userId);
-        } catch (err: any) {
-            set.status = 500;
-            return errorResponse('ERR_INTERNAL', err.message);
-        }
-    })
     .post('/breachline/rooms', async ({ body, headers }) => {
         const now = Date.now();
         for (const [k, v] of breachlineRooms.entries()) {

@@ -15,7 +15,6 @@
         "@elysiajs/static": "^1.4.7",
         "@elysiajs/swagger": "^1.3.1",
         "@types/jsonwebtoken": "^9.0.10",
-        "@types/unzipper": "^0.10.11",
         "@types/uuid": "^11.0.0",
         "@vext/database": "workspace:*",
         "dotenv": "^16.3.1",
@@ -26,7 +25,6 @@
         "nodemailer": "^10.6.1",
         "redis": "^5.10.0",
         "stripe": "^23.2.0",
-        "unzipper": "^0.12.3",
         "uuid": "^13.0.0",
         "winston": "^3.19.0"
     },
