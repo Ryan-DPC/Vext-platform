@@ -17,9 +17,14 @@ import {
   sendChatVoice
 } from '../services/chatMedia'
 
-const props = defineProps<{
-  friend: any
-}>()
+const props = withDefaults(
+  defineProps<{
+    friend: any
+    /** Renders inside its parent (Social Hub panel) instead of as a floating, draggable window. */
+    embedded?: boolean
+  }>(),
+  { embedded: false }
+)
 
 const emit = defineEmits(['close'])
 
@@ -52,6 +57,7 @@ const dragStart = ref({ x: 0, y: 0 })
 const startPos = ref({ right: 0, bottom: 0 })
 
 const startDrag = (event: MouseEvent) => {
+  if (props.embedded) return
   isDragging.value = true
   dragStart.value = { x: event.clientX, y: event.clientY }
   startPos.value = { right: position.value.right, bottom: position.value.bottom }
@@ -228,6 +234,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  stopDrag()
   window.removeEventListener('chat:new-message', handleNewMessage as EventListener)
   window.removeEventListener('chat:typing', handleRemoteTyping as EventListener)
   window.removeEventListener('chat:stop-typing', handleRemoteStopTyping as EventListener)
@@ -243,7 +250,11 @@ watch(() => props.friend, () => {
 </script>
 
 <template>
-  <div class="chat-popup" :style="{ right: position.right + 'px', bottom: position.bottom + 'px' }">
+  <div
+    class="chat-popup"
+    :class="{ 'chat-popup--embedded': embedded }"
+    :style="embedded ? undefined : { right: position.right + 'px', bottom: position.bottom + 'px' }"
+  >
     <div class="popup-header" @mousedown="startDrag">
       <div class="header-info">
         <img :src="avatarSrc(friend.profile_pic)" class="avatar-small" alt="" @error="onAvatarError">
@@ -384,6 +395,24 @@ watch(() => props.friend, () => {
 }
 .popup-header:active {
   cursor: grabbing;
+}
+
+.chat-popup--embedded {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  flex: 1;
+  min-height: 0;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  z-index: auto;
+}
+
+.chat-popup--embedded .popup-header,
+.chat-popup--embedded .popup-header:active {
+  cursor: default;
 }
 
 .header-info { display: flex; align-items: center; gap: 10px; }

@@ -4,6 +4,7 @@ import { displayName, splitUsername } from '@/utils/username'
 import { canInviteToGame, sendGameInvite } from '@/services/gameInvite'
 import { currentGame } from '@/services/presenceTracker'
 import { ref, onMounted, onUnmounted, computed, nextTick, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useFriendsStore } from '../stores/friendsStore'
 import { useToastStore } from '../stores/toastStore'
@@ -13,6 +14,7 @@ import { useUserStore } from '../stores/userStore'
 import { useAlertStore } from '../stores/alertStore'
 import UserAutocomplete from '../components/UserAutocomplete.vue'
 import FriendProfileModal from '../components/FriendProfileModal.vue'
+import ChatPopup from '../components/ChatPopup.vue'
 import UsernameLabel from '../components/UsernameLabel.vue'
 import ChatMessageMedia from '../components/ChatMessageMedia.vue'
 import ChatStickerPicker from '../components/ChatStickerPicker.vue'
@@ -32,6 +34,8 @@ const TYPING_EMIT_INTERVAL_MS = 1500
 const TYPING_IDLE_STOP_MS = 2500
 
 const { t } = useI18n()
+const route = useRoute()
+const router = useRouter()
 const friendsStore = useFriendsStore()
 const toastStore = useToastStore()
 const groupStore = useGroupStore()
@@ -65,6 +69,7 @@ const {
 } = useChatImageDraft()
 const showGroupSidebar = ref(false)
 const selectedFriendProfile = ref<any | null>(null)
+const activeChatTarget = ref<any | null>(null)
 const inviteFriendId = ref('')
 const isGroupActionPending = ref(false)
 let lastGroupTypingSentAt = 0
@@ -75,6 +80,15 @@ const currentUserId = computed(() => String(userStore.user?.id || userStore.user
 const isActiveGroupOwner = computed(() => groupStore.activeGroup?.owner_id === currentUserId.value)
 
 const friendIds = computed(() => new Set(friendsStore.friends.map((f: any) => String(f.id))))
+
+const activeChatFriendId = computed(() => (activeChatTarget.value ? String(activeChatTarget.value.id) : null))
+
+// Prefer the store entry so presence updates reach the open conversation header.
+const activeChatFriend = computed(() => {
+  const id = activeChatFriendId.value
+  if (!id) return null
+  return friendsStore.friends.find((f: any) => String(f.id) === id) ?? activeChatTarget.value
+})
 
 const invitableFriends = computed(() => {
   const memberIds = new Set((groupStore.activeGroup?.members ?? []).map(m => String(m.id)))
@@ -145,7 +159,26 @@ const groupMembersLabel = (count: number) =>
     : t('social.groups.membersCountMany', { count })
 
 const handleOpenChat = (friend: any) => {
-  chatStore.openChat(friend)
+  if (!friend?.id) return
+  const friendId = String(friend.id)
+  if (activeTab.value !== 'friends') switchTab('friends')
+  activeChatTarget.value = friend
+  // The Social Hub has its own conversation panel: avoid a duplicate floating window for the same friend.
+  if (String(chatStore.activeChatFriend?.id ?? '') === friendId) chatStore.closeChat()
+}
+
+const closeInlineChat = () => {
+  activeChatTarget.value = null
+}
+
+const openGroupFromRoute = async (groupId: unknown) => {
+  if (typeof groupId !== 'string' || !groupId) return
+  if (activeTab.value !== 'groups') switchTab('groups')
+  if (!groupStore.myGroups.some(g => g.id === groupId)) await groupStore.fetchMyGroups()
+  if (groupStore.myGroups.some(g => g.id === groupId)) await groupStore.selectGroup(groupId)
+  const query = { ...route.query }
+  delete query.group
+  void router.replace({ query })
 }
 
 const handleInvite = (friend: any) => {
@@ -185,6 +218,11 @@ onMounted(async () => {
   await friendsStore.fetchFriendRequests()
   await groupStore.fetchMyGroups()
   groupStore.setupWebSocketListeners()
+  await openGroupFromRoute(route.query.group)
+})
+
+watch(() => route.query.group, (groupId) => {
+  void openGroupFromRoute(groupId)
 })
 
 const stopGroupTypingNow = (groupId: string | null = typingGroupId || groupStore.activeGroupId) => {
@@ -416,6 +454,7 @@ const handleRemoveFriend = async (friend: any) => {
   if (!confirmed) return
   try {
     await friendsStore.removeFriend(friend.id)
+    if (activeChatFriendId.value === String(friend.id)) closeInlineChat()
     toastStore.success(t('social.toasts.friendRemoved', { name: splitUsername(friend.username).name }))
   } catch (e: any) {
     toastStore.error(e.response?.data?.message || t('social.toasts.removeFriendError'))
@@ -581,13 +620,19 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
                 <i class="fas fa-user-plus"></i> {{ t('social.addFriend') }}
               </button>
             </div>
-            <div v-for="friend in filteredFriends" :key="friend.id" class="list-item">
-              <div class="avatar-wrapper clickable-profile" @click="openProfile(friend)">
+            <div
+              v-for="friend in filteredFriends"
+              :key="friend.id"
+              class="list-item friend-item"
+              :class="{ active: activeChatFriendId === String(friend.id) }"
+              @click="handleOpenChat(friend)"
+            >
+              <div class="avatar-wrapper clickable-profile" @click.stop="openProfile(friend)">
                 <img :src="avatarSrc(friend.profile_pic)" :alt="friend.username" @error="onAvatarError">
                 <div class="status-indicator" :class="friend.status"></div>
               </div>
               <div class="item-info">
-                <div class="item-name clickable-profile" @click="openProfile(friend)">
+                <div class="item-name clickable-profile" @click.stop="openProfile(friend)">
                   <UsernameLabel :username="friend.username" />
                 </div>
                 <div v-if="friend.currentGame" class="rich-presence-pill">
@@ -595,7 +640,7 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
                 </div>
                 <div class="item-status">{{ statusLabel(friend.status) }}</div>
               </div>
-              <div class="item-actions">
+              <div class="item-actions" @click.stop>
                 <button class="btn-icon" :title="t('social.actions.message')" @click="handleOpenChat(friend)"><i class="fas fa-comment-alt"></i></button>
                 <button class="btn-icon" :title="inviteTitle" :disabled="!canInviteToGame" @click="handleInvite(friend)"><i class="fas fa-gamepad"></i></button>
                 <button class="btn-icon btn-danger-icon" :title="t('social.actions.removeFriend')" @click="handleRemoveFriend(friend)"><i class="fas fa-user-minus"></i></button>
@@ -793,6 +838,15 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
             </div>
           </div>
           
+          <!-- Direct Message -->
+          <ChatPopup
+            v-else-if="activeTab === 'friends' && activeChatFriend"
+            :key="activeChatFriend.id"
+            :friend="activeChatFriend"
+            embedded
+            @close="closeInlineChat"
+          />
+
           <!-- Empty State -->
           <div v-else class="empty-chat-state">
             <div class="icon-circle">
@@ -890,7 +944,12 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
       </div>
     </transition>
   </teleport>
-  <FriendProfileModal :friend="selectedFriendProfile" @close="selectedFriendProfile = null" />
+  <FriendProfileModal
+    :friend="selectedFriendProfile"
+    inline-chat
+    @close="selectedFriendProfile = null"
+    @open-chat="handleOpenChat"
+  />
 </template>
 
 <style scoped>
@@ -1006,6 +1065,8 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
   transition: background 0.2s; margin-bottom: 4px;
 }
 .list-item:hover { background: var(--glass-border); }
+.friend-item { cursor: pointer; }
+.friend-item.active { background: rgba(255, 126, 179, 0.12); }
 
 .avatar-wrapper { position: relative; width: 42px; height: 42px; }
 .avatar-wrapper img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }

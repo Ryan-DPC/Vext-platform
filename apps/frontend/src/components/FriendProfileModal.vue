@@ -7,8 +7,18 @@ import { useLobbyStore } from '@/stores/lobbyStore'
 import { useToastStore } from '@/stores/toastStore'
 import { useUserStore } from '@/stores/userStore'
 
-const props = defineProps<{ friend: any | null }>()
-const emit = defineEmits<{ (e: 'close'): void }>()
+const props = withDefaults(
+  defineProps<{
+    friend: any | null
+    /** When true, "Send a message" emits `open-chat` so the host view opens the conversation itself. */
+    inlineChat?: boolean
+  }>(),
+  { inlineChat: false }
+)
+const emit = defineEmits<{
+  (e: 'close'): void
+  (e: 'open-chat', friend: any): void
+}>()
 
 const router = useRouter()
 const lobbyStore = useLobbyStore()
@@ -64,10 +74,14 @@ const statusLabel = (f: any) => {
 }
 
 const sendMessage = () => {
-  if (!props.friend?.id) return
-  const id = props.friend.id
+  const friend = props.friend
+  if (!friend?.id) return
   emit('close')
-  router.push(`/chat/${id}`)
+  if (props.inlineChat) {
+    emit('open-chat', friend)
+    return
+  }
+  router.push(`/chat/${friend.id}`)
 }
 
 const joinGame = () => {
@@ -310,7 +324,7 @@ const joinGame = () => {
 }
 
 .fp-btn-primary {
-  background: var(--accent-primary, #ff7eb3);
+  background: linear-gradient(135deg, #ff7eb3, #ff5c9e);
   color: #fff;
 }
 

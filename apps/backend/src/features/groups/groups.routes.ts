@@ -2,6 +2,7 @@ import { Elysia, t } from 'elysia';
 import { authPlugin } from '../../utils/auth';
 import { GroupsService } from './groups.service';
 import { relayToUsers } from '../../services/wsRelay';
+import { notifyUser } from '../notifications/notifications.service';
 import { sendPushToUsers } from '@vext/database';
 import { CHAT_CAPTION_MAX_LENGTH, MAX_VOICE_DURATION_MS, messagePreview } from '../chat/chat.service';
 import { STICKER_IDS } from '../chat/chat.stickers';
@@ -33,6 +34,25 @@ function respond<T>(set: RouteSet, result: T | Failure) {
         return { message };
     }
     return result as T;
+}
+
+/**
+ * Tells the added member they joined a group: a bell notification on every client
+ * and a push on mobile. Fire-and-forget so a delivery failure never fails the invite.
+ */
+export function notifyGroupInvitee(inviteeId: string, groupId: string, groupName: string, inviterName: string): void {
+    void notifyUser(inviteeId, {
+        title: 'Nouveau groupe',
+        message: `${inviterName} vous a ajouté au groupe « ${groupName} ».`,
+        type: 'invite',
+        actionUrl: `/social?group=${encodeURIComponent(groupId)}`
+    });
+    void sendPushToUsers([inviteeId], {
+        kind: 'group-invite',
+        groupId,
+        groupName,
+        fromUsername: inviterName
+    });
 }
 
 async function readMultipart(request: Request, rateKey: string, rateMax: number): Promise<FormDataLike | Failure> {
@@ -155,6 +175,7 @@ export const groupsRoutes = new Elysia({ prefix: '/api/groups' })
                         group
                     });
                 }
+                notifyGroupInvitee(friendId, groupId, String(group?.name || ''), String((user as any).username || ''));
                 return { success: true, message: 'Member invited successfully', group };
             } catch (err: any) {
                 set.status = 400;

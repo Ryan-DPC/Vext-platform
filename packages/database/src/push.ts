@@ -27,6 +27,7 @@ export type PushLocale = 'fr' | 'en';
 export type PushEvent =
     | { kind: 'chat'; fromUserId: string; fromUsername: string; content: string }
     | { kind: 'group'; groupId: string; groupName: string; fromUsername: string; content: string }
+    | { kind: 'group-invite'; groupId: string; groupName: string; fromUsername: string }
     | { kind: 'friend-request'; fromUsername: string }
     | { kind: 'friend-accepted'; fromUsername: string }
     | { kind: 'new-login' };
@@ -53,6 +54,14 @@ function render(event: PushEvent, locale: PushLocale): { title: string; body: st
             return {
                 title: event.groupName,
                 body: truncate(`${event.fromUsername}: ${event.content}`),
+                data: { type: 'group', groupId: event.groupId }
+            };
+        case 'group-invite':
+            return {
+                title: event.groupName,
+                body: fr
+                    ? `${event.fromUsername} t'a ajouté au groupe.`
+                    : `${event.fromUsername} added you to the group.`,
                 data: { type: 'group', groupId: event.groupId }
             };
         case 'friend-request':

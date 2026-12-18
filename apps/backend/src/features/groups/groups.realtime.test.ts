@@ -100,6 +100,33 @@ describe('groups lifecycle real-time relays', () => {
         });
     });
 
+    test('POST /:groupId/invite notifies the added member with a bell notification and a push', async () => {
+        const database = await import('@vext/database');
+        track(spyOn(GroupsService, 'inviteMember').mockResolvedValue(GROUP_AFTER_INVITE as any));
+        track(spyOn(wsRelay, 'relayToUsers').mockImplementation(async () => true));
+        const createSpy = track(
+            spyOn(database.Notifications, 'create').mockImplementation(async (userId: string, input: any) => ({ id: 'n1', userId, ...input }) as any)
+        );
+        const pushSpy = track(spyOn(database, 'sendPushToUsers').mockImplementation(async () => undefined as any));
+
+        const res = await jsonRequest(`/${GROUP_ID}/invite`, 'POST', ownerToken, { friendId: MEMBER_ID });
+        expect(res.status).toBe(200);
+        await Bun.sleep(0);
+
+        expect(createSpy).toHaveBeenCalledWith(MEMBER_ID, {
+            title: 'Nouveau groupe',
+            message: 'Owner#0001 vous a ajouté au groupe « Alpha Squad ».',
+            type: 'invite',
+            actionUrl: `/social?group=${GROUP_ID}`
+        });
+        expect(pushSpy).toHaveBeenCalledWith([MEMBER_ID], {
+            kind: 'group-invite',
+            groupId: GROUP_ID,
+            groupName: 'Alpha Squad',
+            fromUsername: 'Owner#0001'
+        });
+    });
+
     test('POST /:groupId/leave relays group:member-left to remaining members and leaving user', async () => {
         track(
             spyOn(GroupsService, 'leaveGroup').mockResolvedValue({
