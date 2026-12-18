@@ -58,7 +58,8 @@ export const usersRoutes = new Elysia({ prefix: '/api/users' })
             language: t.Optional(t.String()),
             bio: t.Optional(t.String()),
             social_links: t.Optional(t.Any()), // Using Any for flexibility, could be Record
-            notification_preferences: t.Optional(t.Any())
+            notification_preferences: t.Optional(t.Any()),
+            currentPassword: t.Optional(t.String({ maxLength: 128 }))
         })
     })
 

@@ -52,6 +52,7 @@ const tabIcons: Record<string, string> = {
 const form = reactive({
   username: '',
   email: '',
+  currentPassword: '',
   language: 'English',
   bio: '',
   social_links: {
@@ -169,6 +170,7 @@ const saveChanges = async () => {
   }
   if (form.email !== userStore.user.email) {
       payload.email = form.email
+      payload.currentPassword = form.currentPassword
       hasChanges = true
   }
   if (form.language !== userStore.user.language) {
@@ -205,6 +207,7 @@ const saveChanges = async () => {
         locale.value = payload.language
     }
     
+    form.currentPassword = ''
     statusMessage.value = 'Settings saved successfully!'
     statusType.value = 'success'
     
@@ -459,6 +462,10 @@ const unlinkEaAccount = async () => {
               <div class="form-group">
                 <label>{{ t('settings.account.email') }}</label>
                 <input v-model="form.email" type="email" class="form-input" />
+              </div>
+              <div v-if="userStore.user && form.email !== userStore.user.email" class="form-group">
+                <label>{{ t('settings.account.current_password') }}</label>
+                <input v-model="form.currentPassword" type="password" class="form-input" autocomplete="current-password" />
               </div>
               <div class="form-group">
                 <label>{{ t('settings.account.language') }}</label>
