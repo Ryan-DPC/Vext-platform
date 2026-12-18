@@ -1,6 +1,5 @@
 import { WebSocketService } from '../services/websocket.service';
-import ChatModel from '../models/chat.model.ts';
-import { sendPushToUsers } from '@vext/database';
+import { MessageModel, sendPushToUsers } from '@vext/database';
 import { isValidPayload, sendInvalidPayload, WsSchemas } from '../utils/wsValidation';
 
 export const handleChatMessage = async (ws: any, type: string, payload: any) => {
@@ -20,7 +19,7 @@ export const handleChatMessage = async (ws: any, type: string, payload: any) => 
 
             try {
                 // Save to DB
-                const newMessage = await ChatModel.create({
+                const newMessage = await MessageModel.create({
                     from_user: fromUserId,
                     to_user: toUserId,
                     content: content,

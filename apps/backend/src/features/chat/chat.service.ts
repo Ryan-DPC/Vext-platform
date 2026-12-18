@@ -1,5 +1,5 @@
 
-import { MessageModel } from './chat.model';
+import { MessageModel } from '@vext/database';
 import mongoose from 'mongoose';
 
 import { isStickerId } from './chat.stickers';

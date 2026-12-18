@@ -1,7 +1,6 @@
 import { WebSocketService } from '../services/websocket.service';
 import { GroupsService } from '../services/groups.service';
-import GroupModel from '../models/group.model';
-import { sendPushToUsers } from '@vext/database';
+import { GroupModel, UserModel, sendPushToUsers } from '@vext/database';
 import { isValidPayload, sendInvalidPayload, WsSchemas } from '../utils/wsValidation';
 
 export const handleGroupMessage = async (ws: any, type: string, payload: any) => {
@@ -64,8 +63,7 @@ export const handleGroupMessage = async (ws: any, type: string, payload: any) =>
                 const message = await GroupsService.sendMessage(msgGroupId, userId, content);
 
                 // Populate user info for broadcast
-                const user = await import('../models/user.model').then(m => m.default);
-                const userDoc = await user.findById(userId).select('username profile_pic').lean();
+                const userDoc = await UserModel.findById(userId).select('username profile_pic').lean();
 
                 // Broadcast to all group members
                 const messagePayload = {

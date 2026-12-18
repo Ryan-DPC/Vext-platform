@@ -1,4 +1,3 @@
-
 import mongoose, { Document, Schema, Model } from 'mongoose';
 
 export interface IMessage extends Document {
@@ -39,4 +38,3 @@ messageSchema.pre('validate', function (next) {
 });
 
 export const MessageModel: Model<IMessage> = mongoose.models.Message || mongoose.model<IMessage>('Message', messageSchema);
-export default MessageModel;

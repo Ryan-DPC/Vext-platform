@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import { UserModel } from '@vext/database';
-import { FriendModel } from '../friends/friends.model';
+import { FriendModel } from '@vext/database';
 import { PlaySession } from '../stats/playSession.model';
 import { relayToUsers } from '../../services/wsRelay';
 

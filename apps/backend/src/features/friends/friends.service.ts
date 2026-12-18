@@ -1,5 +1,5 @@
 
-import { FriendModel } from './friends.model';
+import { FriendModel } from '@vext/database';
 import mongoose from 'mongoose';
 import { computePresence } from '../presence/presence.service';
 

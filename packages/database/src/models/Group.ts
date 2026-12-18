@@ -25,4 +25,3 @@ const groupSchema = new Schema<IGroup>(
 groupSchema.index({ owner_id: 1, created_at: -1 });
 
 export const GroupModel: Model<IGroup> = mongoose.models.Group || mongoose.model<IGroup>('Group', groupSchema);
-export default GroupModel;
