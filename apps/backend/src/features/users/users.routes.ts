@@ -86,47 +86,37 @@ export const usersRoutes = new Elysia({ prefix: '/api/users' })
         body: t.Object({ token: t.String({ minLength: 1, maxLength: 200 }) })
     })
 
-    // Upload Avatar (simplified via JSON for now, assuming external upload service or separate multipart handler)
-    // Note: The original used multipart/form-data. For now, we assume frontend sends URL after upload.
-    // If multipart upload is needed within Elysia, it requires specific plugin.
+    // Avatar upload (multipart/form-data, field "avatar"); the image is stored on Vext storage.
     .post('/avatar', async ({ user, request, set }) => {
         try {
             const type = request.headers.get('content-type') || '';
-            let avatarUrl: string | null = null;
-
-            if (type.includes('multipart/form-data')) {
-                // Upload d'image : le client envoie le champ « avatar » (voir Profile.vue)
-                const file = (await request.formData()).get('avatar');
-                if (!(file instanceof File)) {
-                    set.status = 400;
-                    return { success: false, message: 'Fichier avatar manquant.' };
-                }
-                if (file.size > MAX_AVATAR_BYTES) {
-                    set.status = 413;
-                    return { success: false, message: 'Image trop lourde (2 Mo maximum).' };
-                }
-                const bytes = new Uint8Array(await file.arrayBuffer());
-                const ext = detectImageExt(bytes);
-                if (!ext) {
-                    set.status = 400;
-                    return { success: false, message: 'Format non supporté (PNG, JPEG, GIF ou WebP).' };
-                }
-                const dir = path.resolve(process.env.STORAGE_PATH || './storage', 'avatars');
-                fs.mkdirSync(dir, { recursive: true });
-                // Nom généré côté serveur : jamais celui du client
-                const name = `${user!.id}_${Date.now()}.${ext}`;
-                await Bun.write(path.join(dir, name), bytes);
-                const base = (process.env.STORAGE_PUBLIC_URL || `${process.env.BACKEND_URL || ''}/storage`).replace(/\/$/, '');
-                avatarUrl = `${base}/avatars/${name}`;
-            } else {
-                const body: any = await request.json().catch(() => ({}));
-                const url = String(body?.avatarUrl || '');
-                if (url.length > 500 || !/^(https:\/\/|\/)/.test(url)) {
-                    set.status = 400;
-                    return { success: false, message: "URL d'avatar invalide." };
-                }
-                avatarUrl = url;
+            // Only uploaded files are accepted: an external URL would let a third party log every viewer's IP.
+            if (!type.includes('multipart/form-data')) {
+                set.status = 415;
+                return { success: false, message: 'Envoyez une image (multipart/form-data, champ « avatar »).' };
             }
+            const file = (await request.formData()).get('avatar');
+            if (!(file instanceof File)) {
+                set.status = 400;
+                return { success: false, message: 'Fichier avatar manquant.' };
+            }
+            if (file.size > MAX_AVATAR_BYTES) {
+                set.status = 413;
+                return { success: false, message: 'Image trop lourde (2 Mo maximum).' };
+            }
+            const bytes = new Uint8Array(await file.arrayBuffer());
+            const ext = detectImageExt(bytes);
+            if (!ext) {
+                set.status = 400;
+                return { success: false, message: 'Format non supporté (PNG, JPEG, GIF ou WebP).' };
+            }
+            const dir = path.resolve(process.env.STORAGE_PATH || './storage', 'avatars');
+            fs.mkdirSync(dir, { recursive: true });
+            // Server-generated name, never the client's
+            const name = `${user!.id}_${Date.now()}.${ext}`;
+            await Bun.write(path.join(dir, name), bytes);
+            const base = (process.env.STORAGE_PUBLIC_URL || `${process.env.BACKEND_URL || ''}/storage`).replace(/\/$/, '');
+            const avatarUrl = `${base}/avatars/${name}`;
 
             const result = await UsersService.updateAvatar(user!.id as string, avatarUrl);
             return { success: true, ...result };
