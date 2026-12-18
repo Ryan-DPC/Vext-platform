@@ -16,7 +16,7 @@ export const handleChatMessage = async (ws: any, type: string, payload: any) => 
             const fromUserId = ws.data.userId;
             const username = ws.data.username;
 
-            console.log(`[chat.handler] Message from ${fromUserId} to ${toUserId}:`, content);
+            console.log(`[chat.handler] Message from ${fromUserId} to ${toUserId} (${content.length} chars)`);
 
             try {
                 // Save to DB

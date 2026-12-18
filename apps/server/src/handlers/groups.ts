@@ -57,7 +57,7 @@ export const handleGroupMessage = async (ws: any, type: string, payload: any) =>
             }
             const { groupId: msgGroupId, content } = payload;
 
-            console.log(`[group.handler] Message from ${username} in group ${msgGroupId}:`, content);
+            console.log(`[group.handler] Message from ${ws.data.userId} in group ${msgGroupId}`);
 
             try {
                 // Save message to DB
