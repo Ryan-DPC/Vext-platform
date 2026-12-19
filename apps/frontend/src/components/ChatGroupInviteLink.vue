@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
+import { displayName } from '@/utils/username';
 import { useGroupStore } from '../stores/groupStore';
 import { useToastStore } from '../stores/toastStore';
 import {
@@ -27,6 +28,12 @@ const parsed = computed(() => parseGroupInviteLink(props.content));
 const invite = ref<GroupInviteDetails | null>(null);
 const loading = ref(false);
 const acting = ref<'accept' | 'decline' | null>(null);
+
+const inviterLabel = computed(() =>
+    invite.value?.inviter?.username && !invite.value.isInviter
+        ? t('social.groupInvite.invitedBy', { username: displayName(invite.value.inviter.username) })
+        : ''
+);
 
 const statusLabel = computed(() => {
     switch (invite.value?.status) {
@@ -113,7 +120,14 @@ watch(() => parsed.value?.token, () => {
                 </span>
                 <div class="group-invite-heading">
                     <span class="group-invite-title">{{ t('social.groupInvite.cardTitle') }}</span>
-                    <span v-if="invite?.group" class="group-invite-name">{{ invite.group.name }}</span>
+                    <span class="group-invite-name">{{ invite?.group?.name || '…' }}</span>
+                    <span v-if="invite?.group || inviterLabel" class="group-invite-meta">
+                        <template v-if="inviterLabel">{{ inviterLabel }}</template>
+                        <template v-if="inviterLabel && invite?.group"> · </template>
+                        <template v-if="invite?.group">
+                            {{ t('social.groupInvite.memberCount', invite.group.memberCount) }}
+                        </template>
+                    </span>
                 </div>
             </div>
 
@@ -122,33 +136,37 @@ watch(() => parsed.value?.token, () => {
             <div v-else-if="invite?.canRespond" class="group-invite-actions">
                 <button
                     type="button"
-                    class="group-invite-btn accept"
-                    :disabled="acting !== null"
-                    @click="accept"
-                >
-                    {{ acting === 'accept' ? t('social.groupInvite.accepting') : t('social.groupInvite.accept') }}
-                </button>
-                <button
-                    type="button"
                     class="group-invite-btn decline"
                     :disabled="acting !== null"
                     @click="decline"
                 >
                     {{ acting === 'decline' ? t('social.groupInvite.declining') : t('social.groupInvite.decline') }}
                 </button>
+                <button
+                    type="button"
+                    class="group-invite-btn accept"
+                    :disabled="acting !== null"
+                    @click="accept"
+                >
+                    {{ acting === 'accept' ? t('social.groupInvite.accepting') : t('social.groupInvite.accept') }}
+                </button>
             </div>
 
-            <template v-else-if="invite">
-                <p v-if="statusLabel" :class="['group-invite-status', invite.status]">{{ statusLabel }}</p>
+            <div v-else-if="invite" class="group-invite-footer">
+                <p v-if="statusLabel" :class="['group-invite-status', invite.status]">
+                    <i v-if="invite.status === 'accepted'" class="fas fa-check" aria-hidden="true"></i>
+                    <i v-else-if="invite.status !== 'pending'" class="fas fa-times" aria-hidden="true"></i>
+                    {{ statusLabel }}
+                </p>
                 <button
                     v-if="invite.status === 'accepted' && !invite.isInviter"
                     type="button"
-                    class="group-invite-btn accept"
+                    class="group-invite-btn ghost"
                     @click="openGroup"
                 >
                     {{ t('social.groupInvite.openGroup') }}
                 </button>
-            </template>
+            </div>
 
             <p v-else class="group-invite-status">{{ t('social.groupInvite.loadError') }}</p>
         </div>
@@ -158,119 +176,148 @@ watch(() => parsed.value?.token, () => {
 
 <style scoped>
 .group-invite-message {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    min-width: 220px;
+    --invite-accent: #5b7fb8;
+    --invite-accent-strong: #4a6a9f;
+    --invite-border: rgba(120, 150, 200, 0.22);
+    --invite-surface: rgba(22, 28, 40, 0.92);
+    width: 100%;
+    max-width: 440px;
+}
+
+.group-invite-message.compact {
+    max-width: 360px;
 }
 
 .group-invite-card {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding: 10px 12px;
-    border-radius: 10px;
-    background: rgba(15, 23, 42, 0.55);
-    border: 1px solid rgba(122, 252, 255, 0.28);
+    gap: 14px;
+    padding: 16px 18px;
+    border-radius: 14px;
+    background: var(--invite-surface);
+    border: 1px solid var(--invite-border);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
 }
 
 .group-invite-message.compact .group-invite-card {
-    padding: 8px 10px;
-    gap: 8px;
+    gap: 12px;
+    padding: 12px 14px;
 }
 
 .group-invite-header {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 12px;
+}
+
+.group-invite-icon {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    background: rgba(91, 127, 184, 0.16);
+    color: #9db4d8;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    font-size: 1rem;
 }
 
 .group-invite-heading {
     display: flex;
     flex-direction: column;
+    gap: 2px;
     min-width: 0;
 }
 
 .group-invite-title {
-    font-size: 0.72rem;
+    font-size: 0.68rem;
     font-weight: 600;
     text-transform: uppercase;
-    letter-spacing: 0.04em;
-    color: #94a3b8;
+    letter-spacing: 0.06em;
+    color: #8291a8;
 }
 
 .group-invite-name {
-    font-size: 0.9rem;
+    font-size: 1rem;
     font-weight: 700;
-    color: #e2e8f0;
+    color: #e8edf5;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
-.group-invite-icon {
-    width: 28px;
-    height: 28px;
-    border-radius: 7px;
-    background: rgba(122, 252, 255, 0.16);
-    color: #7afcff;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    font-size: 0.8rem;
+.group-invite-meta {
+    font-size: 0.78rem;
+    color: #8f9bb0;
 }
 
 .group-invite-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+}
+
+.group-invite-footer {
     display: flex;
-    gap: 8px;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
 }
 
 .group-invite-btn {
-    flex: 1;
-    padding: 7px 12px;
-    border-radius: 7px;
-    font-size: 0.8rem;
-    font-weight: 700;
+    padding: 9px 14px;
+    border-radius: 9px;
+    font-size: 0.84rem;
+    font-weight: 600;
     cursor: pointer;
-    transition: filter 0.15s ease, transform 0.15s ease;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
 .group-invite-btn:disabled {
-    opacity: 0.6;
+    opacity: 0.55;
     cursor: default;
 }
 
-.group-invite-btn:not(:disabled):hover {
-    filter: brightness(1.08);
-    transform: translateY(-1px);
-}
-
 .group-invite-btn.accept {
-    border: none;
-    background: linear-gradient(135deg, #4a9eff, #7afcff);
-    color: #0b1120;
+    border: 1px solid var(--invite-accent);
+    background: var(--invite-accent-strong);
+    color: #f1f5fb;
 }
 
-.group-invite-btn.decline {
-    border: 1px solid rgba(248, 113, 113, 0.5);
-    background: transparent;
-    color: #fca5a5;
+.group-invite-btn.accept:not(:disabled):hover {
+    background: var(--invite-accent);
+}
+
+.group-invite-btn.decline,
+.group-invite-btn.ghost {
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.04);
+    color: #c3ccd9;
+}
+
+.group-invite-btn.decline:not(:disabled):hover,
+.group-invite-btn.ghost:not(:disabled):hover {
+    border-color: rgba(255, 255, 255, 0.22);
+    background: rgba(255, 255, 255, 0.08);
 }
 
 .group-invite-status {
+    display: flex;
+    align-items: center;
+    gap: 6px;
     margin: 0;
-    font-size: 0.78rem;
-    color: #94a3b8;
+    font-size: 0.8rem;
+    color: #8f9bb0;
 }
 
 .group-invite-status.accepted {
-    color: #4ade80;
+    color: #7fbf9a;
 }
 
 .group-invite-status.declined,
 .group-invite-status.expired,
 .group-invite-status.deleted {
-    color: #fca5a5;
+    color: #c99595;
 }
 </style>

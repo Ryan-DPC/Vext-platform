@@ -166,7 +166,7 @@ watch(token, () => {
                     </div>
                     <div v-if="invite.group" class="member-count">
                         <i class="fas fa-user-friends" aria-hidden="true"></i>
-                        <span>{{ t('social.groupInvite.memberCount', { count: invite.group.memberCount }) }}</span>
+                        <span>{{ t('social.groupInvite.memberCount', invite.group.memberCount) }}</span>
                     </div>
                 </div>
 

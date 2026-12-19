@@ -273,23 +273,23 @@ watch(() => props.friend, () => {
       <div v-else-if="messages.length === 0" class="empty">No messages yet.</div>
       
       <div v-else class="messages-list">
-        <div v-for="msg in messages" :key="msg.id" :class="['message', msg.is_from_me ? 'mine' : 'theirs']">
-          <div
-            :class="['bubble', {
-              'has-image': msg.image_url,
-              'is-sticker': msg.sticker_id && !msg.content,
-              pending: msg.pending
-            }]"
-          >
-            <ChatMessageMedia :message="msg" :image-max-height="180" :sticker-size="110" @loaded="scrollToBottom" />
-            <ChatGroupInviteLink
-              v-if="msg.content && parseGroupInviteLink(msg.content)"
-              :content="msg.content"
-              compact
-            />
-            <span v-else-if="msg.content" class="bubble-text">{{ msg.content }}</span>
+        <template v-for="msg in messages" :key="msg.id">
+          <div v-if="msg.content && parseGroupInviteLink(msg.content)" class="message invite-row">
+            <ChatGroupInviteLink :content="msg.content" :compact="!embedded" />
           </div>
-        </div>
+          <div v-else :class="['message', msg.is_from_me ? 'mine' : 'theirs']">
+            <div
+              :class="['bubble', {
+                'has-image': msg.image_url,
+                'is-sticker': msg.sticker_id && !msg.content,
+                pending: msg.pending
+              }]"
+            >
+              <ChatMessageMedia :message="msg" :image-max-height="180" :sticker-size="110" @loaded="scrollToBottom" />
+              <span v-if="msg.content" class="bubble-text">{{ msg.content }}</span>
+            </div>
+          </div>
+        </template>
       </div>
       
       <div v-if="isTyping" class="typing">Typing...</div>
@@ -458,6 +458,12 @@ watch(() => props.friend, () => {
 .message { display: flex; max-width: 85%; }
 .message.mine { align-self: flex-end; }
 .message.theirs { align-self: flex-start; }
+.message.invite-row {
+  align-self: stretch;
+  max-width: none;
+  justify-content: center;
+  margin: 6px 0;
+}
 
 .bubble {
   padding: 8px 12px;

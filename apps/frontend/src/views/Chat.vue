@@ -300,27 +300,28 @@ const formatTime = (date: string) => {
         Aucun message. Commencez la conversation !
       </div>
       <div v-else class="messages-list">
-        <div 
-          v-for="message in messages" 
-          :key="message.id"
-          :class="['message', message.is_from_me ? 'message-mine' : 'message-theirs']"
-        >
-          <div
-            :class="['message-content', {
-              'has-image': message.image_url,
-              'is-sticker': message.sticker_id && !message.content,
-              pending: message.pending
-            }]"
-          >
-            <ChatMessageMedia :message="message" @loaded="scrollToBottom" />
-            <ChatGroupInviteLink
-              v-if="message.content && parseGroupInviteLink(message.content)"
-              :content="message.content"
-            />
-            <p v-else-if="message.content">{{ message.content }}</p>
+        <template v-for="message in messages" :key="message.id">
+          <div v-if="message.content && parseGroupInviteLink(message.content)" class="message invite-row">
+            <ChatGroupInviteLink :content="message.content" />
             <span class="message-time">{{ formatTime(message.created_at) }}</span>
           </div>
-        </div>
+          <div
+            v-else
+            :class="['message', message.is_from_me ? 'message-mine' : 'message-theirs']"
+          >
+            <div
+              :class="['message-content', {
+                'has-image': message.image_url,
+                'is-sticker': message.sticker_id && !message.content,
+                pending: message.pending
+              }]"
+            >
+              <ChatMessageMedia :message="message" @loaded="scrollToBottom" />
+              <p v-if="message.content">{{ message.content }}</p>
+              <span class="message-time">{{ formatTime(message.created_at) }}</span>
+            </div>
+          </div>
+        </template>
         
         <!-- Typing Indicator -->
         <div v-if="isTyping" class="typing-indicator">
@@ -501,6 +502,15 @@ const formatTime = (date: string) => {
 
 .message-theirs {
   align-self: flex-start;
+}
+
+.message.invite-row {
+  align-self: stretch;
+  max-width: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0;
 }
 
 .message-content {
