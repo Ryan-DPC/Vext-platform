@@ -114,6 +114,29 @@ const friendStatusText = (f: any) => {
   return f.status === 'online' ? 'En ligne' : 'Hors ligne'
 }
 
+interface TopGameView {
+  id: string
+  name: string
+  platform?: string
+  minutes: number
+  share: number
+}
+
+/** Top games normalized to minutes, with their share relative to the most played one. */
+const topGames = computed<TopGameView[]>(() => {
+  const games = ((globalStats.value?.topGames || []) as any[]).map((g) => ({
+    id: String(g.id),
+    name: String(g.name),
+    platform: g.platform as string | undefined,
+    minutes: Math.max(0, Math.round(g.minutes ?? Number(g.hours) * 60) || 0)
+  }))
+  const maxMinutes = Math.max(...games.map((g) => g.minutes), 0)
+  return games.map((g) => ({
+    ...g,
+    share: maxMinutes > 0 ? Math.max((g.minutes / maxMinutes) * 100, 4) : 0
+  }))
+})
+
 const platformLabel = (p?: string) =>
   ({ steam: 'Steam', vext: 'Vext', epic: 'Epic', riot: 'Riot' } as Record<string, string>)[p || ''] || ''
 
@@ -258,7 +281,7 @@ const unequipItem = async (itemId: string) => {
             <input ref="fileInput" type="file" class="hidden-input" accept="image/*" @change="handleFileUpload" />
           </div>
 
-          <div class="user-info">
+          <div class="profile-identity">
             <div class="name-row">
               <h1>{{ userStore.user?.username || 'Utilisateur' }}</h1>
               <span class="level-pill">Niveau {{ userStore.user?.level || 1 }}</span>
@@ -266,10 +289,7 @@ const unequipItem = async (itemId: string) => {
             <div class="status-text">
               <span class="status-dot"></span>
               <span class="online">En ligne</span>
-              <span v-if="userStore.user?.status_message" class="status-msg"> · {{ userStore.user.status_message }}</span>
             </div>
-            <p v-if="userStore.user?.bio" class="user-bio">{{ userStore.user.bio }}</p>
-            <p v-else class="user-bio muted">Aucune bio renseignée.</p>
           </div>
 
           <button type="button" class="btn-primary-action" @click="openEditModal">
@@ -369,17 +389,26 @@ const unequipItem = async (itemId: string) => {
                 <h3>Statistiques de jeu</h3>
               </div>
               <div class="stats-content">
-                <div class="top-games" v-if="globalStats.topGames?.length">
-                  <div class="top-games-title">Jeux les plus joués</div>
-                  <div v-for="g in globalStats.topGames" :key="g.id" class="top-game-row">
-                    <span class="tg-name">{{ g.name }}</span>
-                    <span v-if="platformLabel(g.platform)" class="tg-platform">{{ platformLabel(g.platform) }}</span>
-                    <span class="tg-time">{{ formatPlaytime(g.minutes ?? Number(g.hours) * 60) }}</span>
-                  </div>
+                <div class="top-games" v-if="topGames.length">
+                  <div class="stats-subtitle">Jeux les plus joués</div>
+                  <ol class="top-games-list">
+                    <li v-for="(g, index) in topGames" :key="g.id" class="top-game-row">
+                      <span class="tg-rank">{{ index + 1 }}</span>
+                      <div class="tg-body">
+                        <div class="tg-line">
+                          <span class="tg-name" :title="g.name">{{ g.name }}</span>
+                          <span v-if="platformLabel(g.platform)" class="tg-platform">{{ platformLabel(g.platform) }}</span>
+                          <span class="tg-time">{{ formatPlaytime(g.minutes) }}</span>
+                        </div>
+                        <div class="tg-share">
+                          <div class="tg-share-fill" :style="{ width: g.share + '%' }"></div>
+                        </div>
+                      </div>
+                    </li>
+                  </ol>
                 </div>
-                <div class="chart-wrapper" v-if="globalStats.activityData">
-                  <StatsChart :activityData="globalStats.activityData" />
-                </div>
+                <div v-else class="stats-empty">Aucun temps de jeu enregistré pour le moment.</div>
+                <StatsChart v-if="globalStats.activityData?.length" :activityData="globalStats.activityData" />
               </div>
             </section>
 
@@ -609,11 +638,6 @@ const unequipItem = async (itemId: string) => {
   color: #fff;
 }
 
-.profile-header.has-banner .user-bio,
-.profile-header.has-banner .status-msg {
-  color: rgba(255, 255, 255, 0.82);
-}
-
 .header-top {
   display: flex;
   align-items: center;
@@ -769,9 +793,12 @@ const unequipItem = async (itemId: string) => {
   display: none;
 }
 
-.user-info {
+.profile-identity {
   flex: 1;
   min-width: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .name-row {
@@ -800,7 +827,6 @@ const unequipItem = async (itemId: string) => {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-top: 4px;
   font-size: 0.88rem;
 }
 
@@ -814,22 +840,6 @@ const unequipItem = async (itemId: string) => {
 .online {
   color: #22c55e;
   font-weight: 600;
-}
-
-.status-msg {
-  color: var(--text-secondary);
-}
-
-.user-bio {
-  margin: 8px 0 0;
-  font-size: 0.92rem;
-  color: var(--text-secondary);
-  max-width: 600px;
-}
-
-.user-bio.muted {
-  opacity: 0.7;
-  font-style: italic;
 }
 
 .header-actions {
@@ -865,7 +875,7 @@ const unequipItem = async (itemId: string) => {
 
 .btn-tab.active {
   background: var(--accent-primary);
-  color: #fff;
+  color: var(--text-on-accent, #fff);
 }
 
 .btn-primary-action {
@@ -876,7 +886,7 @@ const unequipItem = async (itemId: string) => {
   border-radius: 9px;
   border: none;
   background: var(--accent-primary);
-  color: #fff;
+  color: var(--text-on-accent, #fff);
   font-size: 0.88rem;
   font-weight: 600;
   cursor: pointer;
@@ -970,84 +980,118 @@ const unequipItem = async (itemId: string) => {
 /* STATS */
 .stats-content {
   padding: 18px;
-}
-
-.stat-row {
-  display: flex;
-  gap: 16px;
-  margin-bottom: 16px;
-}
-
-.stat-item {
-  flex: 1;
-  padding: 14px;
-  border-radius: 10px;
-  background: rgba(148, 163, 184, 0.08);
-  border: 1px solid var(--glass-border);
   display: flex;
   flex-direction: column;
-  align-items: center;
+  gap: 22px;
 }
 
-.stat-label {
+.stats-subtitle {
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
   color: var(--text-secondary);
-  font-size: 0.85rem;
-  margin-bottom: 4px;
+  margin-bottom: 10px;
 }
 
-.stat-value {
-  font-size: 1.5rem;
-  font-weight: 700;
-  color: var(--accent-primary);
-}
-
-.top-games {
-  margin-bottom: 16px;
-}
-
-.top-games-title {
+.stats-empty {
+  font-size: 0.9rem;
   color: var(--text-secondary);
-  font-size: 0.84rem;
-  margin-bottom: 8px;
+}
+
+.top-games-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .top-game-row {
   display: flex;
   align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(148, 163, 184, 0.06);
+  border: 1px solid var(--glass-border);
+}
+
+.tg-rank {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  background: rgba(148, 163, 184, 0.12);
+}
+
+.top-game-row:first-child .tg-rank {
+  color: var(--text-on-accent, #fff);
+  background: var(--accent-primary);
+}
+
+.tg-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.tg-line {
+  display: flex;
+  align-items: center;
   gap: 10px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: rgba(148, 163, 184, 0.08);
-  margin-bottom: 6px;
+  min-width: 0;
 }
 
 .tg-name {
   flex: 1;
+  min-width: 0;
   color: var(--text-primary);
   font-size: 0.9rem;
+  font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .tg-platform {
-  font-size: 0.72rem;
+  flex-shrink: 0;
+  font-size: 0.7rem;
   padding: 2px 7px;
   border-radius: 5px;
-  background: rgba(56, 189, 248, 0.16);
-  color: #38bdf8;
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--text-secondary);
   font-weight: 600;
 }
 
 .tg-time {
-  color: var(--accent-primary);
+  flex-shrink: 0;
+  color: var(--text-primary);
   font-size: 0.85rem;
-  font-weight: 600;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 
-.chart-wrapper {
-  height: 240px;
+.tg-share {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.14);
+  overflow: hidden;
+}
+
+.tg-share-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent-primary);
+  transition: width 0.4s ease;
 }
 
 /* RECENT GAMES */
@@ -1369,7 +1413,7 @@ const unequipItem = async (itemId: string) => {
   border-radius: 7px;
   border: none;
   background: var(--accent-primary);
-  color: #fff;
+  color: var(--text-on-accent, #fff);
   font-weight: 600;
   cursor: pointer;
 }
