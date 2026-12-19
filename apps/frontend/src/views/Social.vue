@@ -12,6 +12,7 @@ import { useGroupStore, type GroupMember, type GroupMessage } from '../stores/gr
 import { useChatStore } from '../stores/chatStore'
 import { useUserStore } from '../stores/userStore'
 import { useAlertStore } from '../stores/alertStore'
+import { useContextMenuStore, type ContextMenuItem } from '../stores/contextMenuStore'
 import UserAutocomplete from '../components/UserAutocomplete.vue'
 import FriendProfileModal from '../components/FriendProfileModal.vue'
 import ChatPopup from '../components/ChatPopup.vue'
@@ -42,6 +43,7 @@ const groupStore = useGroupStore()
 const chatStore = useChatStore()
 const userStore = useUserStore()
 const alertStore = useAlertStore()
+const contextMenu = useContextMenuStore()
 const activeTab = ref<SocialTab>('friends')
 const searchQuery = ref('')
 const addFriendQuery = ref('')
@@ -195,6 +197,26 @@ const inviteTitle = computed(() =>
 
 const openProfile = (user: any) => {
   selectedFriendProfile.value = user
+}
+
+const openFriendMenu = (event: MouseEvent, friend: any) => {
+  const items: ContextMenuItem[] = [
+    { label: t('social.actions.viewProfile'), icon: 'fas fa-user', action: () => openProfile(friend) },
+    {
+      label: inviteTitle.value,
+      icon: 'fas fa-gamepad',
+      disabled: !canInviteToGame.value,
+      action: () => handleInvite(friend)
+    },
+    { separator: true },
+    {
+      label: t('social.actions.removeFriend'),
+      icon: 'fas fa-user-minus',
+      danger: true,
+      action: () => handleRemoveFriend(friend)
+    }
+  ]
+  contextMenu.open(event, items)
 }
 
 const openAddFriend = async () => {
@@ -626,13 +648,14 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
               class="list-item friend-item"
               :class="{ active: activeChatFriendId === String(friend.id) }"
               @click="handleOpenChat(friend)"
+              @contextmenu="openFriendMenu($event, friend)"
             >
-              <div class="avatar-wrapper clickable-profile" @click.stop="openProfile(friend)">
+              <div class="avatar-wrapper">
                 <img :src="avatarSrc(friend.profile_pic)" :alt="friend.username" @error="onAvatarError">
                 <div class="status-indicator" :class="friend.status"></div>
               </div>
               <div class="item-info">
-                <div class="item-name clickable-profile" @click.stop="openProfile(friend)">
+                <div class="item-name">
                   <UsernameLabel :username="friend.username" />
                 </div>
                 <div v-if="friend.currentGame" class="rich-presence-pill">
@@ -641,7 +664,6 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
                 <div class="item-status">{{ statusLabel(friend.status) }}</div>
               </div>
               <div class="item-actions" @click.stop>
-                <button class="btn-icon" :title="t('social.actions.message')" @click="handleOpenChat(friend)"><i class="fas fa-comment-alt"></i></button>
                 <button class="btn-icon" :title="inviteTitle" :disabled="!canInviteToGame" @click="handleInvite(friend)"><i class="fas fa-gamepad"></i></button>
                 <button class="btn-icon btn-danger-icon" :title="t('social.actions.removeFriend')" @click="handleRemoveFriend(friend)"><i class="fas fa-user-minus"></i></button>
               </div>

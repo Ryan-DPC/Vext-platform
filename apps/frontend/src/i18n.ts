@@ -103,6 +103,7 @@ export const messages = {
                 message: 'Message',
                 invite: 'Invite',
                 removeFriend: 'Remove friend',
+                viewProfile: 'View profile',
                 accept: 'Accept',
                 decline: 'Decline'
             },
@@ -293,6 +294,7 @@ export const messages = {
                 message: 'Message',
                 invite: 'Inviter',
                 removeFriend: 'Retirer des amis',
+                viewProfile: 'Afficher le profil',
                 accept: 'Accepter',
                 decline: 'Refuser'
             },
@@ -483,6 +485,7 @@ export const messages = {
                 message: 'Mensaje',
                 invite: 'Invitar',
                 removeFriend: 'Eliminar amigo',
+                viewProfile: 'Ver perfil',
                 accept: 'Aceptar',
                 decline: 'Rechazar'
             },
