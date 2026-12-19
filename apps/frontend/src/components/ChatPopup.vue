@@ -559,6 +559,9 @@ watch(() => props.friend, () => {
   max-width: 100%;
 }
 
+.message-block.mine .block-message { align-items: flex-end; }
+.block-message:has(.group-invite-message) { width: 100%; }
+
 .block-text {
   margin: 0;
   font-size: 0.9rem;

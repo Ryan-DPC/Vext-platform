@@ -180,19 +180,21 @@ watch(() => parsed.value?.token, () => {
     --invite-accent-strong: #4a6a9f;
     --invite-border: rgba(120, 150, 200, 0.22);
     --invite-surface: rgba(22, 28, 40, 0.92);
-    width: 100%;
-    max-width: 440px;
+    width: min(100%, 620px);
 }
 
 .group-invite-message.compact {
-    max-width: 360px;
+    width: min(100%, 360px);
 }
 
 .group-invite-card {
     display: flex;
-    flex-direction: column;
-    gap: 14px;
-    padding: 16px 18px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 14px 20px;
+    padding: 14px 18px;
     border-radius: 14px;
     background: var(--invite-surface);
     border: 1px solid var(--invite-border);
@@ -200,6 +202,8 @@ watch(() => parsed.value?.token, () => {
 }
 
 .group-invite-message.compact .group-invite-card {
+    flex-direction: column;
+    align-items: stretch;
     gap: 12px;
     padding: 12px 14px;
 }
@@ -208,6 +212,8 @@ watch(() => parsed.value?.token, () => {
     display: flex;
     align-items: center;
     gap: 12px;
+    flex: 1 1 220px;
+    min-width: 0;
 }
 
 .group-invite-icon {
@@ -253,16 +259,30 @@ watch(() => parsed.value?.token, () => {
 }
 
 .group-invite-actions {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
+    display: flex;
     gap: 10px;
+    flex-shrink: 0;
+}
+
+.group-invite-actions .group-invite-btn {
+    min-width: 112px;
+}
+
+.group-invite-message.compact .group-invite-actions .group-invite-btn {
+    flex: 1;
+    min-width: 0;
 }
 
 .group-invite-footer {
     display: flex;
     align-items: center;
+    justify-content: flex-end;
+    gap: 14px;
+    flex-shrink: 0;
+}
+
+.group-invite-message.compact .group-invite-footer {
     justify-content: space-between;
-    gap: 10px;
 }
 
 .group-invite-btn {
