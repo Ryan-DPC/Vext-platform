@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import UsernameLabel from '@/components/UsernameLabel.vue'
 import { avatarSrc, onAvatarError } from '@/utils/avatar'
-import { ref, onMounted, nextTick, onUnmounted, watch } from 'vue'
+import { computed, ref, onMounted, nextTick, onUnmounted, watch } from 'vue'
 import axios from 'axios'
 import { socketService } from '../services/socket'
 import ChatMessageMedia from './ChatMessageMedia.vue'
 import ChatStickerPicker from './ChatStickerPicker.vue'
 import ChatGroupInviteLink from './ChatGroupInviteLink.vue'
 import { parseGroupInviteLink } from '../utils/groupInvite'
+import { groupChatMessages } from '../utils/chatBlocks'
+import { useUserStore } from '../stores/userStore'
 import { useChatImageDraft } from '../composables/useChatImageDraft'
 import { formatDuration, useVoiceRecorder } from '../composables/useVoiceRecorder'
 import {
@@ -31,6 +33,18 @@ const props = withDefaults(
 const emit = defineEmits(['close'])
 
 const messages = ref<any[]>([])
+const userStore = useUserStore()
+const messageBlocks = computed(() => groupChatMessages(messages.value))
+
+/** Block header time: hour only for today, date and hour otherwise. */
+function formatBlockTime(value: string | Date | null): string {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  const time = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  const isToday = date.toDateString() === new Date().toDateString()
+  return isToday ? time : `${date.toLocaleDateString()} ${time}`
+}
 const newMessage = ref('')
 const messagesContainer = ref<HTMLElement>()
 const loading = ref(true)
@@ -273,23 +287,45 @@ watch(() => props.friend, () => {
       <div v-else-if="messages.length === 0" class="empty">No messages yet.</div>
       
       <div v-else class="messages-list">
-        <template v-for="msg in messages" :key="msg.id">
-          <div v-if="msg.content && parseGroupInviteLink(msg.content)" class="message invite-row">
-            <ChatGroupInviteLink :content="msg.content" :compact="!embedded" />
-          </div>
-          <div v-else :class="['message', msg.is_from_me ? 'mine' : 'theirs']">
+        <section
+          v-for="block in messageBlocks"
+          :key="block.key"
+          :class="['message-block', block.mine ? 'mine' : 'theirs']"
+        >
+          <header class="block-header">
+            <img
+              :src="avatarSrc(block.mine ? userStore.user?.profile_pic : friend.profile_pic)"
+              class="block-avatar"
+              alt=""
+              @error="onAvatarError"
+            >
+            <span class="block-author">
+              <UsernameLabel :username="block.mine ? userStore.user?.username : friend.username" />
+            </span>
+            <time class="block-time">{{ formatBlockTime(block.startedAt) }}</time>
+          </header>
+          <div class="block-body">
             <div
-              :class="['bubble', {
+              v-for="msg in block.messages"
+              :key="msg.id"
+              :class="['block-message', {
                 'has-image': msg.image_url,
                 'is-sticker': msg.sticker_id && !msg.content,
                 pending: msg.pending
               }]"
             >
-              <ChatMessageMedia :message="msg" :image-max-height="180" :sticker-size="110" @loaded="scrollToBottom" />
-              <span v-if="msg.content" class="bubble-text">{{ msg.content }}</span>
+              <ChatGroupInviteLink
+                v-if="msg.content && parseGroupInviteLink(msg.content)"
+                :content="msg.content"
+                :compact="!embedded"
+              />
+              <template v-else>
+                <ChatMessageMedia :message="msg" :image-max-height="180" :sticker-size="110" @loaded="scrollToBottom" />
+                <p v-if="msg.content" class="block-text">{{ msg.content }}</p>
+              </template>
             </div>
           </div>
-        </template>
+        </section>
       </div>
       
       <div v-if="isTyping" class="typing">Typing...</div>
@@ -439,7 +475,7 @@ watch(() => props.friend, () => {
 .popup-body {
   flex: 1;
   overflow-y: auto;
-  padding: 12px;
+  padding: 4px 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -452,47 +488,89 @@ watch(() => props.friend, () => {
 .messages-list {
   display: flex;
   flex-direction: column;
+}
+
+.message-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 10px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.message-block:last-child { border-bottom: none; }
+.message-block:hover { background: rgba(255, 255, 255, 0.02); }
+.message-block.mine { background: rgba(91, 127, 184, 0.06); }
+.message-block.mine:hover { background: rgba(91, 127, 184, 0.09); }
+
+.block-header {
+  display: flex;
+  align-items: center;
   gap: 8px;
+  min-width: 0;
 }
 
-.message { display: flex; max-width: 85%; }
-.message.mine { align-self: flex-end; }
-.message.theirs { align-self: flex-start; }
-.message.invite-row {
-  align-self: stretch;
-  max-width: none;
-  justify-content: center;
-  margin: 6px 0;
+.message-block.mine .block-header { flex-direction: row-reverse; }
+
+.block-avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
 }
 
-.bubble {
-  padding: 8px 12px;
-  border-radius: 12px;
-  font-size: 0.9rem;
-  word-wrap: break-word;
+.block-author {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #e8edf5;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.message.mine .bubble {
-  background: #7afcff;
-  color: #120c18;
-  border-bottom-right-radius: 2px;
+.block-time {
+  font-size: 0.72rem;
+  color: #7f8a9c;
+  flex-shrink: 0;
 }
 
-.message.theirs .bubble {
-  background: rgba(255, 255, 255, 0.1);
-  color: white;
-  border-bottom-left-radius: 2px;
-}
-
-.bubble.has-image {
-  padding: 4px;
+.block-body {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  padding-left: 34px;
 }
-.bubble.has-image .bubble-text { padding: 2px 8px 4px; }
-.bubble.pending { opacity: 0.6; }
-.message .bubble.is-sticker { background: transparent; padding: 0; }
+
+.message-block.mine .block-body {
+  align-items: flex-end;
+  padding-left: 0;
+  padding-right: 34px;
+}
+
+.message-block.theirs .block-body { align-items: flex-start; }
+
+.block-message {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.block-text {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  color: #dbe2ec;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.message-block.mine .block-text { text-align: right; }
+.block-message.pending { opacity: 0.6; }
+.block-message.has-image { max-width: min(100%, 360px); }
 
 .composer { position: relative; }
 

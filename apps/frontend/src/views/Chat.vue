@@ -301,7 +301,10 @@ const formatTime = (date: string) => {
       </div>
       <div v-else class="messages-list">
         <template v-for="message in messages" :key="message.id">
-          <div v-if="message.content && parseGroupInviteLink(message.content)" class="message invite-row">
+          <div
+            v-if="message.content && parseGroupInviteLink(message.content)"
+            :class="['message', 'invite-row', message.is_from_me ? 'message-mine' : 'message-theirs']"
+          >
             <ChatGroupInviteLink :content="message.content" />
             <span class="message-time">{{ formatTime(message.created_at) }}</span>
           </div>
@@ -505,12 +508,14 @@ const formatTime = (date: string) => {
 }
 
 .message.invite-row {
-  align-self: stretch;
-  max-width: none;
+  width: 100%;
+  max-width: 440px;
   flex-direction: column;
-  align-items: center;
   gap: 6px;
-  margin: 8px 0;
+}
+
+.message.invite-row.message-mine {
+  align-items: flex-end;
 }
 
 .message-content {
