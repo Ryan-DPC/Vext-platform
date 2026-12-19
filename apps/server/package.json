@@ -8,15 +8,15 @@
         "dev": "bun run --watch src/index.ts"
     },
     "dependencies": {
-        "ajv": "^8.17.1",
+        "ajv": "^8.20.0",
         "dotenv": "^16.3.1",
-        "elysia": "^1.4.21",
-        "@elysiajs/jwt": "^1.4.0",
-        "@elysiajs/cors": "^1.4.1",
+        "elysia": "^1.4.32",
+        "@elysiajs/jwt": "^1.4.2",
+        "@elysiajs/cors": "^1.4.3",
         "@elysiajs/swagger": "^1.3.1",
         "jsonwebtoken": "^9.0.3",
         "mongoose": "^8.9.5",
-        "node-cron": "^4.2.1",
+        "node-cron": "^4.6.0",
         "redis": "^5.10.0",
         "winston": "^3.19.0",
         "@vext/database": "workspace:*"
