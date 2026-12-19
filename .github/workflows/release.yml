@@ -14,6 +14,24 @@ jobs:
 
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      with:
+        fetch-depth: 0
+
+    - name: Check tag matches app version
+      if: startsWith(github.ref, 'refs/tags/')
+      shell: pwsh
+      run: |
+        $v = (Get-Content apps/frontend/src-tauri/tauri.conf.json | ConvertFrom-Json).version
+        $expected = "v$v"
+        if ("${{ github.ref_name }}" -ne $expected) {
+          Write-Error "Tag ${{ github.ref_name }} does not match tauri.conf.json version $v (expected $expected). Retag the release commit."
+          exit 1
+        }
+        git merge-base --is-ancestor HEAD origin/main
+        if ($LASTEXITCODE -ne 0) {
+          Write-Error "Tag ${{ github.ref_name }} points to a commit that is not on main."
+          exit 1
+        }
 
     - name: Setup Bun
       uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
