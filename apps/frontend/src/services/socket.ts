@@ -8,6 +8,7 @@ import { useNotificationStore } from '../stores/notificationStore';
 import { useGroupStore } from '../stores/groupStore';
 import { OneSignalService } from './OneSignal';
 import router from '../router';
+import { resolveSocketUrl } from '../utils/socketUrl';
 
 /** Label for a chat message that has no text (image, voice note or sticker). */
 function mediaPreview(data: any): string {
@@ -17,22 +18,11 @@ function mediaPreview(data: any): string {
     return '';
 }
 
-// Get WebSocket URL based on environment
-const getSocketUrl = () => {
-    // Check environment variable first
-    if (import.meta.env.VITE_WEBSOCKET_URL) {
-        return import.meta.env.VITE_WEBSOCKET_URL;
-    }
-
-    let baseUrl = import.meta.env.VITE_WEBSOCKET_URL || import.meta.env.VITE_API_URL || 'https://hoopslive.ch/vext';
-    if (baseUrl.includes('onrender.com')) {
-        baseUrl = 'https://hoopslive.ch/vext';
-    }
-
-    // Convert http/https to ws/wss
-    const wsUrl = baseUrl.replace('http', 'ws');
-    return `${wsUrl}/ws`; // Append /ws path defined in backend
-}
+const getSocketUrl = () =>
+    resolveSocketUrl({
+        VITE_WEBSOCKET_URL: import.meta.env.VITE_WEBSOCKET_URL,
+        VITE_API_URL: import.meta.env.VITE_API_URL
+    });
 
 class SocketService {
     private socket: NativeSocketService | null = null;
