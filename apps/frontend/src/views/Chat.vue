@@ -8,6 +8,8 @@ import axios from 'axios'
 import { socketService } from '../services/socket'
 import ChatMessageMedia from '../components/ChatMessageMedia.vue'
 import ChatStickerPicker from '../components/ChatStickerPicker.vue'
+import ChatGroupInviteLink from '../components/ChatGroupInviteLink.vue'
+import { parseGroupInviteLink } from '../utils/groupInvite'
 import { useChatImageDraft } from '../composables/useChatImageDraft'
 import { formatDuration, useVoiceRecorder } from '../composables/useVoiceRecorder'
 import {
@@ -298,23 +300,31 @@ const formatTime = (date: string) => {
         Aucun message. Commencez la conversation !
       </div>
       <div v-else class="messages-list">
-        <div 
-          v-for="message in messages" 
-          :key="message.id"
-          :class="['message', message.is_from_me ? 'message-mine' : 'message-theirs']"
-        >
+        <template v-for="message in messages" :key="message.id">
           <div
-            :class="['message-content', {
-              'has-image': message.image_url,
-              'is-sticker': message.sticker_id && !message.content,
-              pending: message.pending
-            }]"
+            v-if="message.content && parseGroupInviteLink(message.content)"
+            :class="['message', 'invite-row', message.is_from_me ? 'message-mine' : 'message-theirs']"
           >
-            <ChatMessageMedia :message="message" @loaded="scrollToBottom" />
-            <p v-if="message.content">{{ message.content }}</p>
+            <ChatGroupInviteLink :content="message.content" />
             <span class="message-time">{{ formatTime(message.created_at) }}</span>
           </div>
-        </div>
+          <div
+            v-else
+            :class="['message', message.is_from_me ? 'message-mine' : 'message-theirs']"
+          >
+            <div
+              :class="['message-content', {
+                'has-image': message.image_url,
+                'is-sticker': message.sticker_id && !message.content,
+                pending: message.pending
+              }]"
+            >
+              <ChatMessageMedia :message="message" @loaded="scrollToBottom" />
+              <p v-if="message.content">{{ message.content }}</p>
+              <span class="message-time">{{ formatTime(message.created_at) }}</span>
+            </div>
+          </div>
+        </template>
         
         <!-- Typing Indicator -->
         <div v-if="isTyping" class="typing-indicator">
@@ -495,6 +505,17 @@ const formatTime = (date: string) => {
 
 .message-theirs {
   align-self: flex-start;
+}
+
+.message.invite-row {
+  width: 100%;
+  max-width: 440px;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.message.invite-row.message-mine {
+  align-items: flex-end;
 }
 
 .message-content {

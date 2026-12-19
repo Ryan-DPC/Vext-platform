@@ -44,7 +44,7 @@ const chatStore = useChatStore()
 const userStore = useUserStore()
 const alertStore = useAlertStore()
 const contextMenu = useContextMenuStore()
-const activeTab = ref<SocialTab>('friends')
+const activeTab = ref<SocialTab>(route.query.tab === 'groups' ? 'groups' : 'friends')
 const searchQuery = ref('')
 const addFriendQuery = ref('')
 const isSearching = ref(false)
@@ -73,10 +73,28 @@ const showGroupSidebar = ref(false)
 const selectedFriendProfile = ref<any | null>(null)
 const activeChatTarget = ref<any | null>(null)
 const inviteFriendId = ref('')
+const sentInviteFriendIds = ref<string[]>([])
 const isGroupActionPending = ref(false)
 let lastGroupTypingSentAt = 0
 let groupTypingIdleTimer: ReturnType<typeof setTimeout> | null = null
 let typingGroupId: string | null = null
+
+watch(
+  () => route.query.tab,
+  (tab) => {
+    if (tab === 'groups') {
+      activeTab.value = 'groups'
+    }
+  }
+)
+
+watch(
+  () => groupStore.activeGroupId,
+  () => {
+    inviteFriendId.value = ''
+    sentInviteFriendIds.value = []
+  }
+)
 
 const currentUserId = computed(() => String(userStore.user?.id || userStore.user?._id || ''))
 const isActiveGroupOwner = computed(() => groupStore.activeGroup?.owner_id === currentUserId.value)
@@ -486,12 +504,16 @@ const handleRemoveFriend = async (friend: any) => {
 const handleInviteToGroup = async () => {
   const group = groupStore.activeGroup
   if (!group || !inviteFriendId.value) return
-  const friend = friendsStore.friends.find((f: any) => f.id === inviteFriendId.value)
+  const targetId = inviteFriendId.value
+  const friend = friendsStore.friends.find((f: any) => f.id === targetId)
   isGroupActionPending.value = true
   try {
-    await groupStore.inviteMember(group.id, inviteFriendId.value)
+    await groupStore.inviteMember(group.id, targetId)
+    if (!sentInviteFriendIds.value.includes(targetId)) {
+      sentInviteFriendIds.value.push(targetId)
+    }
     toastStore.success(
-      t('social.toasts.memberAdded', {
+      t('social.toasts.inviteLinkSent', {
         name: friend ? splitUsername(friend.username).name : t('social.fallbackFriend')
       })
     )
@@ -917,7 +939,9 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
               <div class="invite-row">
                 <select v-model="inviteFriendId" class="invite-select" :disabled="invitableFriends.length === 0">
                   <option value="" disabled>{{ invitableFriends.length ? t('social.groups.invitePlaceholder') : t('social.groups.noInvitableFriends') }}</option>
-                  <option v-for="friend in invitableFriends" :key="friend.id" :value="friend.id">{{ displayName(friend.username) }}</option>
+                  <option v-for="friend in invitableFriends" :key="friend.id" :value="friend.id">
+                    {{ sentInviteFriendIds.includes(String(friend.id)) ? `${displayName(friend.username)} (${t('social.groupInvite.sentBadge')})` : displayName(friend.username) }}
+                  </option>
                 </select>
                 <button class="btn-icon" :title="t('social.groups.inviteAction')" :disabled="!inviteFriendId || isGroupActionPending" @click="handleInviteToGroup">
                   <i class="fas fa-user-plus"></i>

@@ -147,7 +147,13 @@ const MainNavigator: React.FC = () => {
   }
 
   if (chatTarget) {
-    return <ChatScreen target={chatTarget} onBack={() => setChatTarget(null)} />;
+    return (
+      <ChatScreen
+        target={chatTarget}
+        onBack={() => setChatTarget(null)}
+        onOpenGroup={(group) => setChatTarget({ type: 'group', group })}
+      />
+    );
   }
 
   return (

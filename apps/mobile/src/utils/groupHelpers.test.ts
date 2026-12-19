@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   formatTypingLabel,
   getInvitableFriends,
+  parseGroupInviteLink,
   sortGroupMembers,
   updateMemberPresenceInGroups,
   upsertGroupInList
@@ -106,5 +107,26 @@ describe('groupHelpers', () => {
       is_online: false,
       current_game: null
     });
+  });
+
+  test('parseGroupInviteLink extracts token and surrounding message text across link formats', () => {
+    expect(
+      parseGroupInviteLink(
+        'Rejoins mon groupe "Raid Team" : https://hoopslive.ch/vext/#/groups/invite/token_AbCd1234'
+      )
+    ).toEqual({
+      token: 'token_AbCd1234',
+      url: 'https://hoopslive.ch/vext/#/groups/invite/token_AbCd1234',
+      prefixText: 'Rejoins mon groupe "Raid Team" :'
+    });
+
+    expect(parseGroupInviteLink('vext://groups/invite/deepLinkToken9')).toEqual({
+      token: 'deepLinkToken9',
+      url: 'vext://groups/invite/deepLinkToken9',
+      prefixText: ''
+    });
+
+    expect(parseGroupInviteLink('Just a normal DM message')).toBeNull();
+    expect(parseGroupInviteLink('https://hoopslive.ch/vext/#/groups/invite/short')).toBeNull();
   });
 });
