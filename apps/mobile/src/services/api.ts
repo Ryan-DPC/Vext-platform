@@ -3,6 +3,8 @@ import {
   Friend,
   FriendRequest,
   Group,
+  GroupInviteDetails,
+  GroupInviteSendResult,
   GroupMessage,
   NotificationPreferences,
   QrApproval,
@@ -454,15 +456,40 @@ class VextApiClient {
     return await this.request<Group>(`/groups/${encodeURIComponent(groupId)}`);
   }
 
-  async inviteGroupMember(groupId: string, friendId: string): Promise<Group> {
-    const data = await this.request<{ success?: boolean; group?: Group }>(
+  async inviteGroupMember(groupId: string, friendId: string): Promise<GroupInviteSendResult> {
+    return await this.request<GroupInviteSendResult>(
       `/groups/${encodeURIComponent(groupId)}/invite`,
       {
         method: 'POST',
         body: { friendId }
       }
     );
-    return data.group ?? (await this.getGroup(groupId));
+  }
+
+  async getGroupInvite(token: string): Promise<GroupInviteDetails> {
+    return await this.request<GroupInviteDetails>(`/groups/invites/${encodeURIComponent(token)}`);
+  }
+
+  async acceptGroupInvite(
+    token: string
+  ): Promise<{ success: boolean; status: 'accepted'; group: Group }> {
+    return await this.request<{ success: boolean; status: 'accepted'; group: Group }>(
+      `/groups/invites/${encodeURIComponent(token)}/accept`,
+      {
+        method: 'POST',
+        body: {}
+      }
+    );
+  }
+
+  async declineGroupInvite(token: string): Promise<{ success: boolean; status: 'declined' }> {
+    return await this.request<{ success: boolean; status: 'declined' }>(
+      `/groups/invites/${encodeURIComponent(token)}/decline`,
+      {
+        method: 'POST',
+        body: {}
+      }
+    );
   }
 
   async leaveGroup(groupId: string): Promise<void> {

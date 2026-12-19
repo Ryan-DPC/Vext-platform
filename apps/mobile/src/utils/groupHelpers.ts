@@ -81,3 +81,29 @@ export function updateMemberPresenceInGroups(
     };
   });
 }
+
+export interface ParsedGroupInviteLink {
+  token: string;
+  url: string;
+  prefixText: string;
+}
+
+const GROUP_INVITE_URL_RE =
+  /(?:https?:\/\/[^\s"'<>]+?(?:\/#)?|vext:\/)\/groups\/invite\/([A-Za-z0-9_-]{8,64})(?=$|[\s"'<>?#.,!?;:)])/i;
+
+export function parseGroupInviteLink(content: string | null | undefined): ParsedGroupInviteLink | null {
+  if (!content || !content.includes('/groups/invite/')) {
+    return null;
+  }
+  const match = GROUP_INVITE_URL_RE.exec(content);
+  if (!match || !match[1]) {
+    return null;
+  }
+  const url = match[0];
+  const token = match[1];
+  const start = match.index;
+  const before = content.slice(0, start).trim();
+  const after = content.slice(start + url.length).trim();
+  const prefixText = [before, after].filter(Boolean).join(' ');
+  return { token, url, prefixText };
+}

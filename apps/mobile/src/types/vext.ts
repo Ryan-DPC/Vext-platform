@@ -136,3 +136,42 @@ export interface PendingVerification {
 }
 
 export type VerificationStatus = 'pending' | 'verified' | 'expired' | 'claimed' | 'invalid';
+
+export type GroupInviteStatus = 'pending' | 'accepted' | 'declined' | 'expired' | 'deleted';
+
+export interface GroupInviteDetails {
+  token: string;
+  status: GroupInviteStatus;
+  canRespond: boolean;
+  isInviter: boolean;
+  group: {
+    id: string;
+    name: string;
+    description?: string;
+    memberCount: number;
+    icon_url?: string | null;
+  } | null;
+  inviter: {
+    id: string;
+    username: string;
+    profile_pic?: string;
+  };
+  expiresAt: string;
+}
+
+export interface GroupInviteSendResult {
+  success: boolean;
+  invited: boolean;
+  message: string;
+  invite: {
+    token: string;
+    url: string;
+    groupId: string;
+    groupName: string;
+    inviterId: string;
+    inviteeId: string;
+    status: GroupInviteStatus;
+    expiresAt: string;
+  };
+  group: Group;
+}

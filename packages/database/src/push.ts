@@ -27,7 +27,7 @@ export type PushLocale = 'fr' | 'en';
 export type PushEvent =
     | { kind: 'chat'; fromUserId: string; fromUsername: string; content: string }
     | { kind: 'group'; groupId: string; groupName: string; fromUsername: string; content: string }
-    | { kind: 'group-invite'; groupId: string; groupName: string; fromUsername: string }
+    | { kind: 'group-invite'; groupId: string; groupName: string; fromUserId: string; fromUsername: string }
     | { kind: 'friend-request'; fromUsername: string }
     | { kind: 'friend-accepted'; fromUsername: string }
     | { kind: 'new-login' };
@@ -60,9 +60,10 @@ function render(event: PushEvent, locale: PushLocale): { title: string; body: st
             return {
                 title: event.groupName,
                 body: fr
-                    ? `${event.fromUsername} t'a ajouté au groupe.`
-                    : `${event.fromUsername} added you to the group.`,
-                data: { type: 'group', groupId: event.groupId }
+                    ? `${event.fromUsername} t'invite à rejoindre le groupe.`
+                    : `${event.fromUsername} invited you to join the group.`,
+                // The invitee is not a member yet: open the DM that holds the Accept / Decline card.
+                data: { type: 'chat', userId: event.fromUserId, username: event.fromUsername }
             };
         case 'friend-request':
             return {

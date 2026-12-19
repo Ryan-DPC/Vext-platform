@@ -32,7 +32,7 @@ import { fonts } from '../theme/typography';
 import { useAuth } from '../context/AuthContext';
 import { apiClient } from '../services/api';
 import { mobileSocket } from '../services/socket';
-import { Friend, Group } from '../types/vext';
+import { ChatMessage, Friend, Group, GroupInviteDetails, GroupMessage } from '../types/vext';
 import { Avatar } from '../components/Avatar';
 import { Strings } from '../i18n/strings';
 import { setActiveConversation } from '../services/notifications';
@@ -40,10 +40,10 @@ import { ChatImageUpload, prepareChatImage } from '../utils/chatImage';
 import { clampVoiceDuration, formatDuration, MAX_VOICE_DURATION_MS, MIN_VOICE_DURATION_MS } from '../utils/chatVoice';
 import { STICKERS, QUICK_EMOJIS, stickerSource } from '../constants/stickers';
 import { VoiceMessagePlayer } from '../components/VoiceMessagePlayer';
-import { ChatMessage, GroupMessage } from '../types/vext';
 import {
   formatTypingLabel,
   getInvitableFriends,
+  parseGroupInviteLink,
   sortGroupMembers,
   TypingParticipant
 } from '../utils/groupHelpers';
@@ -85,6 +85,7 @@ export type ChatTarget =
 interface ChatScreenProps {
   target: ChatTarget;
   onBack: () => void;
+  onOpenGroup?: (group: Group) => void;
 }
 
 interface UnifiedMessage {
@@ -100,7 +101,7 @@ interface UnifiedMessage {
   pending?: boolean;
 }
 
-export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
+export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack, onOpenGroup }) => {
   const insets = useSafeAreaInsets();
   const styles = useStyles();
   const { colors, t } = usePrefs();
@@ -126,6 +127,12 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
   const [loadingGroupModal, setLoadingGroupModal] = useState(false);
   const [groupActionPending, setGroupActionPending] = useState(false);
   const [modalFeedback, setModalFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [sentInviteFriendIds, setSentInviteFriendIds] = useState<string[]>([]);
+  const [inviteModalVisible, setInviteModalVisible] = useState(false);
+  const [inviteLoading, setInviteLoading] = useState(false);
+  const [inviteActing, setInviteActing] = useState<'accept' | 'decline' | null>(null);
+  const [inviteDetails, setInviteDetails] = useState<GroupInviteDetails | null>(null);
+  const [inviteError, setInviteError] = useState<string | null>(null);
   const [typingUsers, setTypingUsers] = useState<TypingParticipant[]>([]);
 
   const typingTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
@@ -141,6 +148,11 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
     setActiveGroup(target.type === 'group' ? target.group : null);
     setShowGroupModal(false);
     setModalFeedback(null);
+    setSentInviteFriendIds([]);
+    setInviteModalVisible(false);
+    setInviteDetails(null);
+    setInviteError(null);
+    setInviteActing(null);
     deletedHandledRef.current = false;
   }, [target]);
 
@@ -727,13 +739,80 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
     setGroupActionPending(true);
     setModalFeedback(null);
     try {
-      const updated = await apiClient.inviteGroupMember(groupId, friend.id);
-      setActiveGroup(updated);
-      setModalFeedback({ type: 'success', text: t.social.memberAdded(friend.username) });
+      await apiClient.inviteGroupMember(groupId, friend.id);
+      setSentInviteFriendIds((prev) =>
+        prev.includes(String(friend.id)) ? prev : [...prev, String(friend.id)]
+      );
+      setModalFeedback({ type: 'success', text: t.social.inviteLinkSent(friend.username) });
     } catch (err: any) {
       setModalFeedback({ type: 'error', text: err?.message || t.social.inviteError });
     } finally {
       setGroupActionPending(false);
+    }
+  };
+
+  const openGroupInviteModal = async (token: string) => {
+    setInviteModalVisible(true);
+    setInviteLoading(true);
+    setInviteDetails(null);
+    setInviteError(null);
+    setInviteActing(null);
+    try {
+      const details = await apiClient.getGroupInvite(token);
+      setInviteDetails(details);
+    } catch (err: any) {
+      setInviteError(err?.message || t.social.inviteLoadError);
+    } finally {
+      setInviteLoading(false);
+    }
+  };
+
+  const handleAcceptInvite = async () => {
+    if (!inviteDetails?.canRespond || inviteActing) return;
+    setInviteActing('accept');
+    setInviteError(null);
+    try {
+      const res = await apiClient.acceptGroupInvite(inviteDetails.token);
+      setInviteModalVisible(false);
+      setInviteDetails(null);
+      if (res.group) {
+        onOpenGroup?.(res.group);
+      }
+    } catch (err: any) {
+      setInviteError(err?.message || t.social.inviteActionError);
+    } finally {
+      setInviteActing(null);
+    }
+  };
+
+  const handleDeclineInvite = async () => {
+    if (!inviteDetails?.canRespond || inviteActing) return;
+    setInviteActing('decline');
+    setInviteError(null);
+    try {
+      await apiClient.declineGroupInvite(inviteDetails.token);
+      setInviteDetails((prev) => (prev ? { ...prev, status: 'declined', canRespond: false } : prev));
+    } catch (err: any) {
+      setInviteError(err?.message || t.social.inviteActionError);
+    } finally {
+      setInviteActing(null);
+    }
+  };
+
+  const handleOpenAcceptedGroup = async () => {
+    const groupId = inviteDetails?.group?.id;
+    if (!groupId || inviteActing) return;
+    setInviteActing('accept');
+    setInviteError(null);
+    try {
+      const group = await apiClient.getGroup(groupId);
+      setInviteModalVisible(false);
+      setInviteDetails(null);
+      onOpenGroup?.(group);
+    } catch (err: any) {
+      setInviteError(err?.message || t.social.inviteLoadError);
+    } finally {
+      setInviteActing(null);
     }
   };
 
@@ -823,6 +902,7 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
       !!next && dayKey(next.createdAt) === dayKey(item.createdAt) && isSameSeries(item, next);
     const showSender = !item.isFromMe && target.type === 'group' && !!item.senderName && !joinsPrev;
     const isStickerOnly = !!item.stickerId && !item.content;
+    const parsedInvite = item.content ? parseGroupInviteLink(item.content) : null;
 
     return (
       <View>
@@ -877,14 +957,54 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
               </Pressable>
             ) : null}
             {item.content ? (
-              <Text
-                style={[
-                  item.isFromMe ? styles.bubbleTextMe : styles.bubbleTextOther,
-                  item.imageUrl && styles.imageCaption
-                ]}
-              >
-                {item.content}
-              </Text>
+              parsedInvite ? (
+                <View style={[styles.inviteCardWrap, item.imageUrl && styles.imageCaption]}>
+                  {parsedInvite.prefixText ? (
+                    <Text style={item.isFromMe ? styles.bubbleTextMe : styles.bubbleTextOther}>
+                      {parsedInvite.prefixText}
+                    </Text>
+                  ) : null}
+                  <View style={[styles.inviteDmCard, item.isFromMe && styles.inviteDmCardMe]}>
+                    <View style={styles.inviteDmHeader}>
+                      <Ionicons
+                        name="people"
+                        size={16}
+                        color={item.isFromMe ? colors.onAccent : colors.cyan}
+                      />
+                      <Text
+                        style={[
+                          styles.inviteDmTitle,
+                          { color: item.isFromMe ? colors.onAccent : colors.textPrimary }
+                        ]}
+                      >
+                        {t.social.inviteCardTitle}
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      style={[styles.inviteDmBtn, item.isFromMe && styles.inviteDmBtnMe]}
+                      onPress={() => void openGroupInviteModal(parsedInvite.token)}
+                    >
+                      <Text style={[styles.inviteDmBtnText, item.isFromMe && styles.inviteDmBtnTextMe]}>
+                        {t.social.openInvite}
+                      </Text>
+                      <Ionicons
+                        name="arrow-forward"
+                        size={14}
+                        color={item.isFromMe ? colors.pink : colors.bgPrimary}
+                      />
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ) : (
+                <Text
+                  style={[
+                    item.isFromMe ? styles.bubbleTextMe : styles.bubbleTextOther,
+                    item.imageUrl && styles.imageCaption
+                  ]}
+                >
+                  {item.content}
+                </Text>
+              )
             ) : null}
           </View>
           {!joinsNext ? <Text style={styles.timeText}>{formatTime(item.createdAt, t.locale)}</Text> : null}
@@ -1230,30 +1350,35 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
               {invitableFriends.length === 0 ? (
                 <Text style={styles.inviteEmpty}>{t.social.noFriendsToInvite}</Text>
               ) : (
-                invitableFriends.map((friend) => (
-                  <View key={friend.id} style={styles.memberRow}>
-                    <Avatar
-                      uri={friend.profile_pic}
-                      username={friend.username}
-                      size={34}
-                      status={friend.status}
-                      serverUrl={serverUrl}
-                    />
-                    <View style={styles.memberInfo}>
-                      <Text style={styles.memberName} numberOfLines={1}>
-                        {friend.username}
-                      </Text>
+                invitableFriends.map((friend) => {
+                  const invited = sentInviteFriendIds.includes(String(friend.id));
+                  return (
+                    <View key={friend.id} style={styles.memberRow}>
+                      <Avatar
+                        uri={friend.profile_pic}
+                        username={friend.username}
+                        size={34}
+                        status={friend.status}
+                        serverUrl={serverUrl}
+                      />
+                      <View style={styles.memberInfo}>
+                        <Text style={styles.memberName} numberOfLines={1}>
+                          {friend.username}
+                        </Text>
+                      </View>
+                      <TouchableOpacity
+                        style={[styles.inviteBtn, (groupActionPending || invited) && { opacity: 0.65 }]}
+                        disabled={groupActionPending}
+                        onPress={() => void handleInviteFriendToGroup(friend)}
+                      >
+                        <Ionicons name={invited ? 'checkmark' : 'add'} size={16} color={colors.cyan} />
+                        <Text style={styles.inviteBtnText}>
+                          {invited ? t.social.invitedBadge : t.social.add}
+                        </Text>
+                      </TouchableOpacity>
                     </View>
-                    <TouchableOpacity
-                      style={[styles.inviteBtn, groupActionPending && { opacity: 0.5 }]}
-                      disabled={groupActionPending}
-                      onPress={() => void handleInviteFriendToGroup(friend)}
-                    >
-                      <Ionicons name="add" size={16} color={colors.cyan} />
-                      <Text style={styles.inviteBtnText}>{t.social.add}</Text>
-                    </TouchableOpacity>
-                  </View>
-                ))
+                  );
+                })
               )}
             </ScrollView>
 
@@ -1271,6 +1396,120 @@ export const ChatScreen: React.FC<ChatScreenProps> = ({ target, onBack }) => {
                 {isGroupOwner ? t.social.deleteGroup : t.social.leaveGroup}
               </Text>
             </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+      <Modal
+        visible={inviteModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setInviteModalVisible(false)}
+      >
+        <View style={styles.groupModalBackdrop}>
+          <View style={styles.groupModalCard}>
+            <View style={styles.groupModalHeader}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.groupModalTitle} numberOfLines={1}>
+                  {t.social.inviteCardTitle}
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setInviteModalVisible(false)}
+                hitSlop={8}
+                accessibilityLabel={t.common.cancel}
+              >
+                <Ionicons name="close" size={22} color={colors.textSecondary} />
+              </TouchableOpacity>
+            </View>
+
+            {inviteLoading ? (
+              <ActivityIndicator size="small" color={colors.pink} style={{ marginVertical: 20 }} />
+            ) : inviteError && !inviteDetails ? (
+              <View style={[styles.groupModalFeedback, styles.groupModalFbError]}>
+                <Text style={styles.groupModalFbText}>{inviteError}</Text>
+              </View>
+            ) : inviteDetails ? (
+              <View style={styles.inviteModalBody}>
+                <View style={styles.inviteModalEmblem}>
+                  <Text style={styles.inviteModalEmblemText}>
+                    {(inviteDetails.group?.name || 'G').charAt(0).toUpperCase()}
+                  </Text>
+                </View>
+
+                <Text style={styles.inviteModalGroupName}>
+                  {inviteDetails.group?.name || t.social.inviteGroupDeleted}
+                </Text>
+
+                {inviteDetails.group?.description ? (
+                  <Text style={styles.inviteModalDesc}>{inviteDetails.group.description}</Text>
+                ) : null}
+
+                <View style={styles.inviteModalMeta}>
+                  <Text style={styles.inviteModalMetaText}>
+                    {t.social.invitedBy(inviteDetails.inviter.username)}
+                  </Text>
+                  {inviteDetails.group ? (
+                    <Text style={styles.inviteModalMetaText}>
+                      {t.social.inviteMemberCount(inviteDetails.group.memberCount)}
+                    </Text>
+                  ) : null}
+                </View>
+
+                {inviteError ? (
+                  <View style={[styles.groupModalFeedback, styles.groupModalFbError, { width: '100%' }]}>
+                    <Text style={styles.groupModalFbText}>{inviteError}</Text>
+                  </View>
+                ) : null}
+
+                {inviteDetails.canRespond ? (
+                  <View style={styles.inviteModalActions}>
+                    <TouchableOpacity
+                      style={[styles.inviteDeclineBtn, inviteActing !== null && { opacity: 0.55 }]}
+                      disabled={inviteActing !== null}
+                      onPress={() => void handleDeclineInvite()}
+                    >
+                      <Text style={styles.inviteDeclineBtnText}>{t.social.declineInvite}</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.inviteAcceptBtn, inviteActing !== null && { opacity: 0.55 }]}
+                      disabled={inviteActing !== null}
+                      onPress={() => void handleAcceptInvite()}
+                    >
+                      <Text style={styles.inviteAcceptBtnText}>{t.social.acceptInvite}</Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : (
+                  <View style={styles.inviteModalStatusBox}>
+                    {inviteDetails.status === 'accepted' ? (
+                      <>
+                        <Text style={styles.inviteModalStatusText}>
+                          {t.social.inviteAccepted(inviteDetails.group?.name || '')}
+                        </Text>
+                        {inviteDetails.group ? (
+                          <TouchableOpacity
+                            style={[styles.inviteAcceptBtn, inviteActing !== null && { opacity: 0.55 }]}
+                            disabled={inviteActing !== null}
+                            onPress={() => void handleOpenAcceptedGroup()}
+                          >
+                            <Text style={styles.inviteAcceptBtnText}>{t.social.openGroup}</Text>
+                          </TouchableOpacity>
+                        ) : null}
+                      </>
+                    ) : inviteDetails.status === 'declined' ? (
+                      <Text style={styles.inviteModalStatusText}>
+                        {t.social.inviteDeclined(inviteDetails.group?.name || '')}
+                      </Text>
+                    ) : inviteDetails.status === 'expired' ? (
+                      <Text style={styles.inviteModalStatusText}>{t.social.inviteExpired}</Text>
+                    ) : inviteDetails.status === 'deleted' ? (
+                      <Text style={styles.inviteModalStatusText}>{t.social.inviteGroupDeleted}</Text>
+                    ) : (
+                      <Text style={styles.inviteModalStatusText}>{t.social.invitePendingOther}</Text>
+                    )}
+                  </View>
+                )}
+              </View>
+            ) : null}
           </View>
         </View>
       </Modal>
@@ -1774,6 +2013,148 @@ const useStyles = createThemedStyles((colors) =>
     color: colors.red,
     fontSize: 14,
     fontFamily: fonts.semiBold
+  },
+  inviteCardWrap: {
+    gap: 8
+  },
+  inviteDmCard: {
+    backgroundColor: colors.bgPrimary,
+    borderWidth: 1,
+    borderColor: colors.borderCyan,
+    borderRadius: 12,
+    padding: 10,
+    gap: 8,
+    minWidth: 190
+  },
+  inviteDmCardMe: {
+    backgroundColor: 'rgba(26, 10, 18, 0.22)',
+    borderColor: 'rgba(255, 255, 255, 0.28)'
+  },
+  inviteDmHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6
+  },
+  inviteDmTitle: {
+    fontSize: 13,
+    fontFamily: fonts.semiBold
+  },
+  inviteDmBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: colors.cyan,
+    borderRadius: 8,
+    paddingVertical: 8,
+    paddingHorizontal: 12
+  },
+  inviteDmBtnMe: {
+    backgroundColor: colors.onAccent
+  },
+  inviteDmBtnText: {
+    color: colors.bgPrimary,
+    fontSize: 12,
+    fontFamily: fonts.bold
+  },
+  inviteDmBtnTextMe: {
+    color: colors.pink
+  },
+  inviteModalBody: {
+    alignItems: 'center',
+    gap: 10,
+    paddingTop: 4
+  },
+  inviteModalEmblem: {
+    width: 60,
+    height: 60,
+    borderRadius: 16,
+    backgroundColor: colors.accentSecondarySoft,
+    borderWidth: 1,
+    borderColor: colors.borderCyan,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  inviteModalEmblemText: {
+    color: colors.cyan,
+    fontSize: 26,
+    fontFamily: fonts.bold
+  },
+  inviteModalGroupName: {
+    color: colors.textPrimary,
+    fontSize: 20,
+    fontFamily: fonts.bold,
+    textAlign: 'center'
+  },
+  inviteModalDesc: {
+    color: colors.textSecondary,
+    fontSize: 13,
+    fontFamily: fonts.regular,
+    textAlign: 'center'
+  },
+  inviteModalMeta: {
+    alignItems: 'center',
+    gap: 3,
+    backgroundColor: colors.bgSurface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 12,
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    width: '100%'
+  },
+  inviteModalMetaText: {
+    color: colors.textSecondary,
+    fontSize: 12,
+    fontFamily: fonts.regular
+  },
+  inviteModalActions: {
+    flexDirection: 'row',
+    gap: 10,
+    width: '100%',
+    marginTop: 6
+  },
+  inviteAcceptBtn: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    backgroundColor: colors.cyan
+  },
+  inviteAcceptBtnText: {
+    color: colors.bgPrimary,
+    fontSize: 14,
+    fontFamily: fonts.bold
+  },
+  inviteDeclineBtn: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    backgroundColor: colors.redSoft,
+    borderWidth: 1,
+    borderColor: colors.redBorder
+  },
+  inviteDeclineBtnText: {
+    color: colors.red,
+    fontSize: 14,
+    fontFamily: fonts.semiBold
+  },
+  inviteModalStatusBox: {
+    alignItems: 'center',
+    gap: 10,
+    width: '100%',
+    marginTop: 4
+  },
+  inviteModalStatusText: {
+    color: colors.textSecondary,
+    fontSize: 13,
+    fontFamily: fonts.regular,
+    textAlign: 'center'
   }
 })
 );
