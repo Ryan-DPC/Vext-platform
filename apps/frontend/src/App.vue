@@ -60,6 +60,7 @@ onMounted(async () => {
       friendsStore.fetchFriends()
       friendsStore.startPolling()
       void notificationStore.fetchNotifications()
+      notificationStore.startAutoRefresh()
     } else {
       notificationStore.clear()
       friendsStore.stopPolling()

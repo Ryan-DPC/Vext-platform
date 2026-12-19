@@ -13,6 +13,12 @@ export interface Notification {
 
 const MAX_NOTIFICATIONS = 100
 
+/** Minimum delay between two background refreshes (focus, tab return, popup opening). */
+export const NOTIFICATION_REFRESH_THROTTLE_MS = 10_000
+
+let lastRefreshAt = 0
+let detachAutoRefresh: (() => void) | null = null
+
 /** Keeps the list unique by id and sorted newest first. */
 function mergeNotifications(current: Notification[], incoming: Notification[]): Notification[] {
     const byId = new Map<string, Notification>()
@@ -41,9 +47,42 @@ export const useNotificationStore = defineStore('notification', {
     actions: {
         togglePopup() {
             this.isPopupOpen = !this.isPopupOpen
+            if (this.isPopupOpen) void this.refresh()
+        },
+
+        /**
+         * Reloads the list unless it was reloaded a moment ago. Covers notifications missed
+         * while the WebSocket was down (server redeploy, sleep, network change).
+         */
+        async refresh(force = false) {
+            const now = Date.now()
+            if (!force && now - lastRefreshAt < NOTIFICATION_REFRESH_THROTTLE_MS) return
+            lastRefreshAt = now
+            await this.fetchNotifications()
+        },
+
+        /** Refreshes when the window regains focus or becomes visible again. */
+        startAutoRefresh() {
+            if (detachAutoRefresh || typeof window === 'undefined') return
+            const onFocus = () => { void this.refresh() }
+            const onVisibility = () => {
+                if (document.visibilityState === 'visible') void this.refresh()
+            }
+            window.addEventListener('focus', onFocus)
+            document.addEventListener('visibilitychange', onVisibility)
+            detachAutoRefresh = () => {
+                window.removeEventListener('focus', onFocus)
+                document.removeEventListener('visibilitychange', onVisibility)
+            }
+        },
+
+        stopAutoRefresh() {
+            detachAutoRefresh?.()
+            detachAutoRefresh = null
         },
 
         async fetchNotifications() {
+            lastRefreshAt = Date.now()
             try {
                 const response = await axios.get<Notification[]>('/notifications')
                 this.notifications = mergeNotifications([], Array.isArray(response.data) ? response.data : [])
@@ -107,6 +146,8 @@ export const useNotificationStore = defineStore('notification', {
         },
 
         clear() {
+            this.stopAutoRefresh()
+            lastRefreshAt = 0
             this.notifications = []
             this.loaded = false
             this.isPopupOpen = false
