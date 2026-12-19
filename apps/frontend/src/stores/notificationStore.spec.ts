@@ -1,7 +1,7 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import axios from 'axios'
-import { useNotificationStore, type Notification } from './notificationStore'
+import { NOTIFICATION_REFRESH_THROTTLE_MS, useNotificationStore, type Notification } from './notificationStore'
 
 vi.mock('axios', () => ({
   default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() }
@@ -106,5 +106,56 @@ describe('notificationStore', () => {
     await store.fetchNotifications()
     store.clear()
     expect(store.notifications).toEqual([])
+  })
+
+  describe('background refresh', () => {
+    beforeEach(() => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date('2026-12-19T21:00:00Z'))
+      useNotificationStore().clear()
+      mocked.get.mockResolvedValue({ data: [make('a', false, '2026-12-19T20:00:00Z')] })
+    })
+
+    afterEach(() => {
+      useNotificationStore().clear()
+      vi.useRealTimers()
+    })
+
+    it('throttles refreshes but lets a forced one through', async () => {
+      const store = useNotificationStore()
+      await store.refresh()
+      await store.refresh()
+      expect(mocked.get).toHaveBeenCalledTimes(1)
+
+      await store.refresh(true)
+      expect(mocked.get).toHaveBeenCalledTimes(2)
+
+      vi.advanceTimersByTime(NOTIFICATION_REFRESH_THROTTLE_MS + 1)
+      await store.refresh()
+      expect(mocked.get).toHaveBeenCalledTimes(3)
+    })
+
+    it('reloads when the popup opens, not when it closes', async () => {
+      const store = useNotificationStore()
+      store.togglePopup()
+      await Promise.resolve()
+      expect(mocked.get).toHaveBeenCalledTimes(1)
+      store.togglePopup()
+      expect(mocked.get).toHaveBeenCalledTimes(1)
+    })
+
+    it('reloads on window focus until auto refresh is stopped', async () => {
+      const store = useNotificationStore()
+      store.startAutoRefresh()
+      window.dispatchEvent(new Event('focus'))
+      await Promise.resolve()
+      expect(mocked.get).toHaveBeenCalledTimes(1)
+
+      vi.advanceTimersByTime(NOTIFICATION_REFRESH_THROTTLE_MS + 1)
+      store.stopAutoRefresh()
+      window.dispatchEvent(new Event('focus'))
+      await Promise.resolve()
+      expect(mocked.get).toHaveBeenCalledTimes(1)
+    })
   })
 })

@@ -72,6 +72,8 @@ class SocketService {
         this.socket.on('connect', () => {
             console.log('✅ Connected to WebSocket server');
             this.isConnected = true;
+            // Events sent while the socket was down are lost: resync the persisted notifications.
+            void useNotificationStore().refresh(true);
         });
 
         // Disconnection handling
