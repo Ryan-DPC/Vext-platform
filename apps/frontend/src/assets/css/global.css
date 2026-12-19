@@ -19,6 +19,7 @@
 
     --accent-primary: #ff7eb3;
     /* Neon Pink */
+    --text-on-accent: #ffffff;
     --accent-secondary: #7afcff;
     /* Neon Cyan */
     --accent-color: var(--accent-primary);
@@ -141,6 +142,7 @@
     --text-primary: #ffffff;
     --text-secondary: #888888;
     --accent-primary: #ffffff;
+    --text-on-accent: #000000;
     --accent-secondary: #aaaaaa;
     --accent-color: #ffffff;
     --accent-hover: #cccccc;
