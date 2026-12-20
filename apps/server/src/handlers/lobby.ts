@@ -89,8 +89,11 @@ export const handleLobbyMessage = async (ws: any, type: string, payload: any) =>
 
             console.log(`[lobby.handler] Invite from ${fromUser.id} to ${userId} for lobby ${lobbyId}`);
 
+            // Flat fields are read by the launcher, `fromUser` by older clients.
             WebSocketService.publish(`user:${userId}`, 'lobby:invite-received', {
                 lobbyId,
+                fromUserId: fromUser.id,
+                fromUsername: fromUser.username,
                 fromUser
             });
             break;

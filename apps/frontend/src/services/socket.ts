@@ -18,6 +18,21 @@ function mediaPreview(data: any): string {
     return '';
 }
 
+/** Events whose loss the user would notice: they wait for the connection instead of being dropped. */
+const QUEUED_EVENTS = new Set(['chat:send-message', 'group:send-message', 'group:join']);
+/** Queued events older than this are discarded: sending them late would be more confusing than useful. */
+const QUEUED_EVENT_TTL_MS = 5 * 60_000;
+const MAX_QUEUED_EVENTS = 50;
+
+/** Window event telling open views to reload what they display after a reconnection. */
+export const SOCKET_RESYNC_EVENT = 'socket:resync';
+
+interface QueuedEvent {
+    event: string;
+    data: any;
+    queuedAt: number;
+}
+
 const getSocketUrl = () =>
     resolveSocketUrl({
         VITE_WEBSOCKET_URL: import.meta.env.VITE_WEBSOCKET_URL,
@@ -28,6 +43,8 @@ class SocketService {
     private socket: NativeSocketService | null = null;
     private listenersRegistered = false;
     private pendingListeners: Array<{ event: string; callback: (data: any) => void }> = [];
+    private outgoingQueue: QueuedEvent[] = [];
+    private hasConnectedOnce = false;
     public isConnected = false;
 
     connect(token: string) {
@@ -62,8 +79,12 @@ class SocketService {
         this.socket.on('connect', () => {
             console.log('✅ Connected to WebSocket server');
             this.isConnected = true;
-            // Events sent while the socket was down are lost: resync the persisted notifications.
+            this.flushOutgoingQueue();
+            const isReconnection = this.hasConnectedOnce;
+            this.hasConnectedOnce = true;
+            // Events published while the socket was down are lost: resync everything that is shown live.
             void useNotificationStore().refresh(true);
+            if (isReconnection) this.resyncAfterReconnect();
         });
 
         // Disconnection handling
@@ -76,6 +97,9 @@ class SocketService {
         this.socket.on('connect_error', (error: any) => {
             console.error('❌ Connection error:', error);
         });
+
+        // Group events are handled on every page, not only once the Social or Library view was opened.
+        useGroupStore().setupWebSocketListeners();
 
         // Friend status updates
         this.socket.on('friend:status-changed', (data: any) => {
@@ -122,13 +146,14 @@ class SocketService {
         this.socket.on('lobby:invite-received', (data: any) => {
             console.log('📡 Lobby invite received:', data);
             const lobbyStore = useLobbyStore();
-            // data structure: { lobbyId, fromUserId, fromUsername }
-            lobbyStore.addInvite(data.lobbyId, data.fromUserId, data.fromUsername);
+            const fromUserId = data?.fromUserId ?? data?.fromUser?.id;
+            const fromUsername = data?.fromUsername ?? data?.fromUser?.username ?? 'Un ami';
+            lobbyStore.addInvite(data.lobbyId, fromUserId, fromUsername);
 
             // Show toast
             const toastStore = useToastStore();
             toastStore.addToast({
-                message: `${data.fromUsername} invited you to a lobby`,
+                message: `${fromUsername} invited you to a lobby`,
                 type: 'info',
                 duration: 10000,
                 action: {
@@ -141,7 +166,7 @@ class SocketService {
             });
             void OneSignalService.sendDesktopNotification(
                 'Invitation au lobby',
-                `${data.fromUsername || 'Un ami'} vous a invité à rejoindre un lobby`
+                `${fromUsername} vous a invité à rejoindre un lobby`
             );
         });
 
@@ -252,20 +277,56 @@ class SocketService {
 
     disconnect() {
         this.isConnected = false;
+        this.hasConnectedOnce = false;
+        this.outgoingQueue = [];
         if (this.socket) {
             this.socket.disconnect();
-            // Keep the instance but mark as disconnected/cleanup if needed
-            // NativeSocketService handles cleanup in disconnect()
         }
     }
 
+    /**
+     * Sends an event. Messages and room joins emitted while the connection is down
+     * are kept and sent as soon as it is back, so nothing typed by the user is lost.
+     */
     emit(event: string, data: any) {
-        if (this.socket && this.isConnected) {
-            console.log(`📤 Emitting: ${event}`, data);
-            this.socket.emit(event, data);
-        } else {
-            console.warn('[Socket] Cannot emit, not connected');
+        if (this.socket && this.isConnected && this.socket.emit(event, data)) {
+            return;
         }
+        if (!QUEUED_EVENTS.has(event)) {
+            console.warn(`[Socket] Cannot emit ${event}, not connected`);
+            return;
+        }
+        this.outgoingQueue.push({ event, data, queuedAt: Date.now() });
+        if (this.outgoingQueue.length > MAX_QUEUED_EVENTS) {
+            this.outgoingQueue.splice(0, this.outgoingQueue.length - MAX_QUEUED_EVENTS);
+        }
+        this.socket?.ensureConnected();
+    }
+
+    /** Sends the events queued while disconnected, in their original order. */
+    private flushOutgoingQueue() {
+        if (!this.socket || this.outgoingQueue.length === 0) return;
+        const now = Date.now();
+        const pending = this.outgoingQueue.filter((entry) => now - entry.queuedAt <= QUEUED_EVENT_TTL_MS);
+        this.outgoingQueue = [];
+        for (let i = 0; i < pending.length; i++) {
+            if (!this.socket.emit(pending[i].event, pending[i].data)) {
+                this.outgoingQueue = pending.slice(i);
+                return;
+            }
+        }
+    }
+
+    /** Reloads the live data whose updates may have been missed while the socket was down. */
+    private resyncAfterReconnect() {
+        if (!useUserStore().isAuthenticated) return;
+        const friendsStore = useFriendsStore();
+        void friendsStore.fetchFriends(true);
+        void friendsStore.fetchFriendRequests();
+        const groupStore = useGroupStore();
+        void groupStore.fetchMyGroups(true);
+        void groupStore.resyncActiveGroupMessages();
+        window.dispatchEvent(new CustomEvent(SOCKET_RESYNC_EVENT));
     }
 
     on(event: string, callback: (data: any) => void) {

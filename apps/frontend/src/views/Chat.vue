@@ -5,7 +5,8 @@ import { avatarSrc, onAvatarError } from '@/utils/avatar'
 import { ref, computed, watch, onMounted, nextTick, onUnmounted } from 'vue'
 import { useRoute, RouterLink } from 'vue-router'
 import axios from 'axios'
-import { socketService } from '../services/socket'
+import { socketService, SOCKET_RESYNC_EVENT } from '../services/socket'
+import { mergePendingMessages } from '../utils/pendingMessages'
 import ChatMessageMedia from '../components/ChatMessageMedia.vue'
 import ChatStickerPicker from '../components/ChatStickerPicker.vue'
 import ChatGroupInviteLink from '../components/ChatGroupInviteLink.vue'
@@ -50,7 +51,8 @@ const {
 // Handle incoming messages from WebSocket
 const handleNewMessage = (event: CustomEvent) => {
   const data = event.detail
-  if (data.from_user_id === friendId.value) {
+  if (String(data.from_user_id) === String(friendId.value)) {
+    if (messages.value.some((m) => String(m.id) === String(data.id))) return
     messages.value.push(data)
     isTyping.value = false // Stop typing indicator when message received
     nextTick(() => scrollToBottom())
@@ -112,6 +114,7 @@ onMounted(async () => {
   
   // Listen for real-time messages
   window.addEventListener('chat:new-message', handleNewMessage as EventListener)
+  window.addEventListener(SOCKET_RESYNC_EVENT, resyncMessages)
   window.addEventListener('chat:typing', handleRemoteTyping as EventListener)
   window.addEventListener('chat:stop-typing', handleRemoteStopTyping as EventListener)
 })
@@ -125,6 +128,7 @@ watch(friendId, (newId, oldId) => {
 onUnmounted(() => {
   // Cleanup event listeners and pending timeouts
   window.removeEventListener('chat:new-message', handleNewMessage as EventListener)
+  window.removeEventListener(SOCKET_RESYNC_EVENT, resyncMessages)
   window.removeEventListener('chat:typing', handleRemoteTyping as EventListener)
   window.removeEventListener('chat:stop-typing', handleRemoteStopTyping as EventListener)
   if (typingTimeout.value) {
@@ -249,6 +253,21 @@ const sendMessage = async () => {
   // The WebSocket server persists the message and delivers it in real time.
   // Posting it to /chat/send as well would save and deliver it twice.
   socketService.sendChatMessage(friendId.value, messageContent)
+}
+
+/** Reloads the conversation after a reconnection, without hiding messages still being sent. */
+const resyncMessages = async () => {
+  const conversationId = friendId.value
+  if (!conversationId) return
+  try {
+    const response = await axios.get(`/chat/conversation/${conversationId}`)
+    if (conversationId !== friendId.value) return
+    const fetched = Array.isArray(response.data) ? response.data : (response.data?.messages || [])
+    messages.value = mergePendingMessages(fetched, messages.value, (m) => m.is_from_me === true)
+    nextTick(() => scrollToBottom())
+  } catch (error) {
+    console.error('Failed to resync messages:', error)
+  }
 }
 
 const scrollToBottom = () => {

@@ -7,6 +7,7 @@ import { handleGroupMessage, handleGroupDisconnect } from './handlers/groups';
 import { allowWsEvent } from './utils/rateLimit';
 
 const WS_RATE_WINDOW_MS = 10_000;
+const WS_PING_LIMIT = 10;
 
 export function checkWsRateLimit(ws: any, type: string): boolean {
     const actorId = ws?.data?.userId || ws?.id || 'anonymous';
@@ -57,7 +58,16 @@ export const handleWsMessage = async (ws: any, message: any) => {
     }
 
     if (!type) {
-        // Handle Socket.IO heartbeat or raw strings if needed, but for now ignore
+        return;
+    }
+
+    // Application-level heartbeat: lets clients detect a dead connection (sleep, network change).
+    // Pings have their own budget so they never eat into the one of real events.
+    if (type === 'ping') {
+        const actorId = ws?.data?.userId || ws?.id || 'anonymous';
+        if (allowWsEvent(`ws:${actorId}:ping`, WS_PING_LIMIT, WS_RATE_WINDOW_MS)) {
+            ws.send(JSON.stringify({ type: 'pong' }));
+        }
         return;
     }
 
