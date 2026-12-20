@@ -1490,7 +1490,7 @@ const submitReview = async () => {
         padding: 12px 16px;
     }
 }
-:global(.light-mode) .game-details-container {
+.light-mode .game-details-container {
     --glass-bg: rgba(255, 255, 255, 0.92);
     --glass-border: rgba(15, 23, 42, 0.12);
     --text-main: #0f172a;
@@ -1498,25 +1498,25 @@ const submitReview = async () => {
     color: #0f172a;
 }
 
-:global(.light-mode) .section-title,
-:global(.light-mode) .price-tag,
-:global(.light-mode) .meta-value,
-:global(.light-mode) .username {
+.light-mode .section-title,
+.light-mode .price-tag,
+.light-mode .meta-value,
+.light-mode .username {
     color: #0f172a;
 }
 
-:global(.light-mode) .description-text,
-:global(.light-mode) .review-body {
+.light-mode .description-text,
+.light-mode .review-body {
     color: #334155;
 }
 
-:global(.light-mode) .more-menu {
+.light-mode .more-menu {
     background: #ffffff;
     border-color: rgba(15, 23, 42, 0.14);
     box-shadow: 0 12px 30px rgba(15, 23, 42, 0.14);
 }
 
-:global(.light-mode) .more-item {
+.light-mode .more-item {
     color: #0f172a;
 }
 </style>

@@ -1043,6 +1043,9 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
   border-radius: 24px;
   overflow: hidden;
   display: flex; flex-direction: column;
+  /* Keep the blurred panel on its own stable compositor layer so hover repaints inside it do not flicker. */
+  transform: translateZ(0);
+  isolation: isolate;
 }
 
 /* Sidebar */
@@ -1108,7 +1111,7 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
 .list-item {
   display: flex; align-items: center; gap: 12px;
   padding: 12px; border-radius: 12px;
-  transition: background 0.2s; margin-bottom: 4px;
+  transition: background-color 0.2s; margin-bottom: 4px;
 }
 .list-item:hover { background: var(--glass-border); }
 .friend-item { cursor: pointer; }

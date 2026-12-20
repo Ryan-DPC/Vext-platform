@@ -43,30 +43,30 @@ const petals = Array.from({ length: 40 }).map((_, i) => ({
 
 .petal {
   position: absolute;
-  top: -20px;
+  top: 0;
   background: linear-gradient(135deg, #ff7eb3, #ff758c);
   border-radius: 100% 0 100% 0;
   animation: fall linear infinite, sway ease-in-out infinite alternate;
   box-shadow: 0 0 5px rgba(255, 126, 179, 0.5);
+  will-change: transform, translate;
 }
 
+/* Transform-only keyframes run on the compositor: no layout or repaint per frame behind blurred panels. */
 @keyframes fall {
   0% {
-    top: -10%;
-    transform: rotate(0deg);
+    transform: translate3d(0, -10vh, 0) rotate(0deg);
   }
   100% {
-    top: 110%;
-    transform: rotate(360deg);
+    transform: translate3d(0, 110vh, 0) rotate(360deg);
   }
 }
 
 @keyframes sway {
   0% {
-    margin-left: 0;
+    translate: 0 0;
   }
   100% {
-    margin-left: 50px;
+    translate: 50px 0;
   }
 }
 </style>

@@ -1624,30 +1624,57 @@ input:checked + .slider::before {
     justify-content: flex-end;
   }
 }
-:global(.light-mode) .settings-sidebar,
-:global(.light-mode) .settings-card {
+.light-mode .settings-sidebar,
+.light-mode .settings-card {
   background: #ffffff;
   border-color: rgba(15, 23, 42, 0.1);
   color: #0f172a;
 }
 
-:global(.light-mode) .nav-item {
+.light-mode .nav-item {
   color: #475569;
 }
 
-:global(.light-mode) .nav-item:hover,
-:global(.light-mode) .nav-item.active {
-  background: rgba(99, 91, 255, 0.1);
+.light-mode .nav-item:hover,
+.light-mode .nav-item.active {
+  background: rgba(255, 92, 158, 0.1);
   color: #0f172a;
 }
 
-:global(.light-mode) .setting-row {
+.light-mode .setting-row {
   border-color: rgba(15, 23, 42, 0.08);
 }
 
-:global(.light-mode) .btn-secondary {
+.light-mode .btn-secondary {
   background: #f1f5f9;
   color: #0f172a;
   border-color: rgba(15, 23, 42, 0.12);
+}
+
+.light-mode .slider {
+  background-color: #cbd5e1;
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.08);
+}
+
+.light-mode .slider::before {
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.25);
+}
+
+.light-mode input:checked + .slider {
+  background-color: #ff7eb3;
+  box-shadow: none;
+}
+
+.light-mode .update-status-row {
+  background: #f8fafc;
+  border-color: rgba(15, 23, 42, 0.1);
+}
+
+.light-mode .status-indicator {
+  color: #0f172a;
+}
+
+.light-mode .updates-progress-bar {
+  background: #e2e8f0;
 }
 </style>
