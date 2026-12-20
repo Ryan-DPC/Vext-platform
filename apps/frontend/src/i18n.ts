@@ -97,6 +97,7 @@ export const messages = {
                 online: 'Online',
                 offline: 'Offline',
                 inGameShort: 'In game',
+                reconnecting: 'Reconnecting…',
                 inGame: 'Playing {game}'
             },
             actions: {
@@ -315,6 +316,7 @@ export const messages = {
                 online: 'En ligne',
                 offline: 'Hors ligne',
                 inGameShort: 'En jeu',
+                reconnecting: 'Reconnexion…',
                 inGame: 'En jeu : {game}'
             },
             actions: {
@@ -533,6 +535,7 @@ export const messages = {
                 online: 'En línea',
                 offline: 'Desconectado',
                 inGameShort: 'En partida',
+                reconnecting: 'Reconectando…',
                 inGame: 'Jugando a {game}'
             },
             actions: {

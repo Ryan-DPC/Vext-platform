@@ -2,6 +2,7 @@
 import { avatarSrc, onAvatarError } from '@/utils/avatar'
 import { displayName, splitUsername } from '@/utils/username'
 import { canInviteToGame, sendGameInvite } from '@/services/gameInvite'
+import { wsConnected } from '@/services/native-socket'
 import { currentGame } from '@/services/presenceTracker'
 import { ref, onMounted, onUnmounted, computed, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -593,10 +594,9 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
       <div class="glass-panel sidebar">
         <div class="panel-header">
           <h2>{{ t('social.title') }}</h2>
-          <div class="user-status-toggle">
-            <div class="status-dot online"></div>
-            <span>{{ t('social.status.online') }}</span>
-            <i class="fas fa-chevron-down"></i>
+          <div class="user-status-toggle" role="status" :title="wsConnected ? t('social.status.online') : t('social.status.reconnecting')">
+            <div class="status-dot" :class="{ online: wsConnected }"></div>
+            <span>{{ wsConnected ? t('social.status.online') : t('social.status.reconnecting') }}</span>
           </div>
         </div>
 
@@ -1058,7 +1058,7 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
 .user-status-toggle {
   display: flex; align-items: center; gap: 8px;
   background: var(--glass-border); padding: 6px 12px; border-radius: 20px;
-  font-size: 0.85rem; cursor: pointer;
+  font-size: 0.85rem; cursor: default;
 }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; background: #555; }
 .status-dot.online { background: #00ff00; box-shadow: 0 0 8px #00ff00; }

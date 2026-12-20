@@ -144,7 +144,8 @@ onUnmounted(() => {
 const loadFriend = async () => {
   try {
     const response = await axios.get(`/users/${friendId.value}`)
-    user.value = response.data.user
+    // The API returns the public profile itself; `user` is kept for older backends.
+    user.value = response.data?.user ?? response.data
   } catch (error) {
     console.error('Failed to load friend:', error)
   }
