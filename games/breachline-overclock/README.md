@@ -11,7 +11,9 @@ Shooter tactique **2v2 en vue du dessus** combinant **cônes de vision 2D** et *
 * `Assets/Scripts/Combat/NetworkWeapon2D.cs` & `NetworkProjectile2D.cs` : Tir autoritaire serveur + ricochets sur les murs.
 * `Assets/Scripts/Game/MatchManager2v2.cs` : Boucle de manches 2v2 BO5, assignation d'équipes et phase de draft Overclock pour l'équipe perdante.
 * `Assets/Scripts/Vext/VextBridge.cs` : Lecture des arguments `--vext-api`, `--vext-lobby` et de la variable d'environnement `VEXT_TOKEN` (jeton de jeu) passés par le launcher Vext.
-* `Assets/Tests/EditMode/OverclockCardTests.cs` : Tests unitaires EditMode NUnit.
+* `Assets/Tests/EditMode/OverclockCardTests.cs`, `VextBridgeSecurityTests.cs` : Tests unitaires EditMode NUnit.
+
+Intégration Vext (variables reçues, routes autorisées, sécurité) : voir [`docs/VEXT_GAME_INTEGRATION.md`](../../docs/VEXT_GAME_INTEGRATION.md).
 
 ## Ouvrir & Builder dans Unity
 

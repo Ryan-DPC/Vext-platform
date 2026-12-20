@@ -132,7 +132,7 @@ namespace Breachline.Vext
         {
             var cfg = new VextLaunchConfig
             {
-                ApiBaseUrl = string.IsNullOrEmpty(envApiUrl) ? "https://hoopslive.ch/vext" : envApiUrl.TrimEnd('/'),
+                ApiBaseUrl = SanitizeApiUrl(envApiUrl),
                 AuthToken = envToken ?? string.Empty,
                 LobbyId = string.Empty,
                 UserId = string.Empty,
@@ -181,7 +181,7 @@ namespace Breachline.Vext
                     switch (args[i])
                     {
                         case "--vext-api":
-                            cfg.ApiBaseUrl = args[++i].TrimEnd('/');
+                            cfg.ApiBaseUrl = SanitizeApiUrl(args[++i]);
                             break;
                         case "--vext-token":
                             cfg.AuthToken = args[++i];
@@ -240,6 +240,57 @@ namespace Breachline.Vext
             return cfg;
         }
 
+        public const string DefaultApiBaseUrl = "https://hoopslive.ch/vext";
+        public const string GameKey = "breachline-overclock";
+        private const int MaxLobbyIdLength = 128;
+
+        /// <summary>
+        /// Returns the API base URL without a trailing slash, or the default URL when the value is
+        /// not an absolute HTTPS URL. Plain HTTP is accepted on loopback only (local development),
+        /// so the game token is never sent in clear text or to a scheme such as file://.
+        /// </summary>
+        public static string SanitizeApiUrl(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return DefaultApiBaseUrl;
+            if (!Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri)) return DefaultApiBaseUrl;
+            if (!string.IsNullOrEmpty(uri.UserInfo) || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment)) return DefaultApiBaseUrl;
+            bool secure = uri.Scheme == Uri.UriSchemeHttps;
+            bool localHttp = uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback;
+            if (!secure && !localHttp) return DefaultApiBaseUrl;
+            return uri.GetLeftPart(UriPartial.Path).TrimEnd('/');
+        }
+
+        /// <summary>Escapes a value for a JSON string literal (quotes, backslashes and control characters).</summary>
+        public static string JsonEscape(string value)
+        {
+            if (string.IsNullOrEmpty(value)) return string.Empty;
+            var sb = new StringBuilder(value.Length + 8);
+            foreach (char c in value)
+            {
+                switch (c)
+                {
+                    case '"': sb.Append("\\\""); break;
+                    case '\\': sb.Append("\\\\"); break;
+                    case '\n': sb.Append("\\n"); break;
+                    case '\r': sb.Append("\\r"); break;
+                    case '\t': sb.Append("\\t"); break;
+                    default:
+                        if (c < 0x20) sb.Append("\\u").Append(((int)c).ToString("x4"));
+                        else sb.Append(c);
+                        break;
+                }
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>Builds the JSON body of POST /api/stats/match, from the local player's point of view.</summary>
+        public static string BuildMatchResultJson(string lobbyId, bool? localTeamWon, int teamScore, int opponentScore)
+        {
+            string outcome = localTeamWon == null ? "draw" : (localTeamWon.Value ? "win" : "loss");
+            string lobbyField = string.IsNullOrEmpty(lobbyId) || lobbyId.Length > MaxLobbyIdLength ? string.Empty : $",\"lobbyId\":\"{JsonEscape(lobbyId)}\"";
+            return $"{{\"gameKey\":\"{GameKey}\"{lobbyField},\"outcome\":\"{outcome}\",\"teamScore\":{Math.Max(0, teamScore)},\"opponentScore\":{Math.Max(0, opponentScore)}}}";
+        }
+
         private static bool HasArg(string[] args, string name)
         {
             if (args == null) return false;
@@ -285,9 +336,7 @@ namespace Breachline.Vext
             if (string.IsNullOrWhiteSpace(identifier) || string.IsNullOrEmpty(password)) return false;
 
             string url = $"{Config.ApiBaseUrl}/api/auth/login";
-            string escId = identifier.Replace("\\", "\\\\").Replace("\"", "\\\"");
-            string escPw = password.Replace("\\", "\\\\").Replace("\"", "\\\"");
-            string json = $"{{\"email\":\"{escId}\",\"password\":\"{escPw}\"}}";
+            string json = $"{{\"email\":\"{JsonEscape(identifier.Trim())}\",\"password\":\"{JsonEscape(password)}\"}}";
 
             using var req = new UnityWebRequest(url, "POST");
             req.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(json));
@@ -393,9 +442,7 @@ namespace Breachline.Vext
 
             int port = Config.IpcPort;
             string lobby = Config.LobbyId ?? string.Empty;
-            string escState = (state ?? string.Empty).Replace("\"", "\\\"");
-            string escDetails = (details ?? string.Empty).Replace("\"", "\\\"");
-            string payload = $"{{\"state\":\"{escState}\",\"details\":\"{escDetails}\",\"lobbyId\":\"{lobby}\",\"partySize\":{partySize},\"partyMax\":{partyMax}}}\n";
+            string payload = $"{{\"state\":\"{JsonEscape(state)}\",\"details\":\"{JsonEscape(details)}\",\"lobbyId\":\"{JsonEscape(lobby)}\",\"partySize\":{Math.Max(0, partySize)},\"partyMax\":{Math.Max(0, partyMax)}}}\n";
 
             _ = Task.Run(() =>
             {
@@ -409,24 +456,34 @@ namespace Breachline.Vext
             });
         }
 
-        public static async Task<bool> ReportMatchResultAsync(string winnerTeam, int team0Score, int team1Score)
+        /// <summary>
+        /// Reports the end of a match for the local player (POST /api/stats/match).
+        /// <paramref name="localTeamWon"/> is null for a draw. Each client reports its own result;
+        /// the backend ignores a second report for the same lobby.
+        /// </summary>
+        public static async Task<bool> ReportMatchResultAsync(bool? localTeamWon, int teamScore, int opponentScore)
         {
-            if (!Config.HasAuth) return false;
+            if (!Config.HasAuth || Config.IsBot || Config.IsSpectator) return false;
 
-            string url = $"{Config.ApiBaseUrl}/api/stats/session/end";
-            string json = $"{{\"lobbyId\":\"{Config.LobbyId}\",\"winner\":\"{winnerTeam}\",\"team0Score\":{team0Score},\"team1Score\":{team1Score}}}";
+            string url = $"{Config.ApiBaseUrl}/api/stats/match";
+            string json = BuildMatchResultJson(Config.LobbyId, localTeamWon, teamScore, opponentScore);
 
             using var req = new UnityWebRequest(url, "POST");
-            byte[] bodyRaw = Encoding.UTF8.GetBytes(json);
-            req.uploadHandler = new UploadHandlerRaw(bodyRaw);
+            req.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(json));
             req.downloadHandler = new DownloadHandlerBuffer();
             req.SetRequestHeader("Content-Type", "application/json");
             req.SetRequestHeader("Authorization", $"Bearer {Config.AuthToken}");
+            req.timeout = 15;
 
             var op = req.SendWebRequest();
             while (!op.isDone) await Task.Yield();
 
-            return req.result == UnityWebRequest.Result.Success;
+            if (req.result != UnityWebRequest.Result.Success)
+            {
+                Debug.LogWarning($"[Vext] Match result not recorded: HTTP {req.responseCode}");
+                return false;
+            }
+            return true;
         }
 
         [Serializable]
