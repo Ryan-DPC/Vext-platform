@@ -1,3 +1,4 @@
+using Breachline.Combat;
 using Breachline.Player;
 using Breachline.Vext;
 using NUnit.Framework;
@@ -81,6 +82,17 @@ namespace Breachline.Tests
 
             Assert.LessOrEqual(System.Text.Encoding.UTF8.GetByteCount(name), NetworkPlayerController2D.MaxPlayerNameBytes);
             Assert.AreEqual(NetworkPlayerController2D.MaxPlayerNameChars, name.Length);
+        }
+
+        [TestCase(0f, 0f)]
+        [TestCase(0.5f, 0.5f)]
+        [TestCase(-3f, 0f)]
+        [TestCase(99f, 1.4f)]
+        [TestCase(float.PositiveInfinity, 1.4f)]
+        [TestCase(float.NaN, 1.4f)]
+        public void SanitizeMovementFactor_NeverGrantsAccuracyToInvalidValues(float reported, float expected)
+        {
+            Assert.AreEqual(expected, NetworkWeapon2D.SanitizeMovementFactor(reported));
         }
 
         [Test]

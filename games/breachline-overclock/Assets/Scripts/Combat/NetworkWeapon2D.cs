@@ -361,19 +361,30 @@ namespace Breachline.Combat
         public void RequestSwitch(int slot)
         {
             if (IsServer) SwitchServer(slot);
-            else SwitchServerRpc(slot);
+            else
+            {
+                // The server refuses shots during the draw time: wait for it locally too.
+                if (SwitchTarget(slot) != WeaponIndex.Value) _nextFireTime = Mathf.Max(_nextFireTime, Time.time + DrawSeconds);
+                SwitchServerRpc(slot);
+            }
         }
+
+        /// <summary>Time needed to draw a weapon before it can fire.</summary>
+        private const float DrawSeconds = 0.45f;
+
+        private int SwitchTarget(int slot) => slot == 0 && PrimaryIndex.Value >= 0 ? PrimaryIndex.Value : SecondaryOrSidearm;
 
         [ServerRpc]
         private void SwitchServerRpc(int slot) => SwitchServer(slot);
 
         private void SwitchServer(int slot)
         {
-            int target = slot == 0 && PrimaryIndex.Value >= 0 ? PrimaryIndex.Value : SecondaryOrSidearm;
+            int target = SwitchTarget(slot);
             if (WeaponIndex.Value != target)
             {
                 WeaponIndex.Value = target;
-                _nextFireTime = Time.time + 0.45f; // temps de sortie de l'arme
+                _nextFireTime = Time.time + DrawSeconds; // temps de sortie de l'arme
+                _nextServerFireTime = Mathf.Max(_nextServerFireTime, Time.time + DrawSeconds * ServerFireIntervalTolerance);
             }
         }
 
@@ -547,7 +558,12 @@ namespace Breachline.Combat
                 _nextFireLog = Time.time + 5f;
                 Debug.Log($"[Weapon] {_player.PlayerName.Value} tire depuis {origin} vers {direction}");
             }
-            if (direction.sqrMagnitude < 0.001f) return;
+            // Buy phase and round end: a modified client could shoot while everyone else is locked.
+            // Not counted as refused, since an honest shot may still be in flight when the round ends.
+            if (NetworkPlayerController2D.Frozen) return;
+            // Negated so that NaN is refused as well
+            if (!(direction.sqrMagnitude >= 0.001f) || float.IsInfinity(direction.sqrMagnitude)) return;
+            movementFactor = SanitizeMovementFactor(movementFactor);
             if (IsReloading || Ammo.Value == 0) { DryFires++; return; }
 
             var weapon = CurrentWeapon;
@@ -555,6 +571,7 @@ namespace Breachline.Combat
             if (Time.time < _nextServerFireTime || !TryValidateMuzzle(origin, out origin))
             {
                 RejectedShots++;
+                if (Breachline.Vext.VextBridge.Config.IsBot) Debug.Log($"[Weapon] Shot refused for {_player.PlayerName.Value} (total {RejectedShots}, pellets fired {PelletsFired})");
                 return;
             }
             _nextServerFireTime = Time.time + interval * ServerFireIntervalTolerance;
@@ -573,7 +590,7 @@ namespace Breachline.Combat
             float critChance = movementFactor < 0.15f ? weapon.CritChance : 0f;
             for (int i = 0; i < weapon.Pellets; i++)
             {
-                float totalSpread = SpreadFor(weapon, Mathf.Clamp(movementFactor, 0f, 1.4f)) + bloomNow;
+                float totalSpread = SpreadFor(weapon, movementFactor) + bloomNow;
                 float spread = totalSpread > 0f ? Random.Range(-totalSpread * 0.5f, totalSpread * 0.5f) : 0f;
                 PelletsFired++;
                 Vector2 pelletDir = Quaternion.Euler(0f, 0f, spread) * baseDir;
@@ -605,6 +622,12 @@ namespace Breachline.Combat
             if ((reported - body).sqrMagnitude > MaxMuzzleOffset * MaxMuzzleOffset) return false;
             return Physics2D.Linecast(body, reported, _player.ObstacleMaskValue).collider == null;
         }
+
+        /// <summary>
+        /// Client-reported movement, limited to its valid range. NaN counts as the worst case: it passes
+        /// through Mathf.Clamp and would otherwise remove all spread.
+        /// </summary>
+        public static float SanitizeMovementFactor(float reported) => float.IsNaN(reported) ? 1.4f : Mathf.Clamp(reported, 0f, 1.4f);
 
         /// <summary>Dispersion totale (degrés) : précise à l'arrêt, imprécise en mouvement — on s'arrête pour tirer.</summary>
         public static float SpreadFor(WeaponStats weapon, float movementFactor)
