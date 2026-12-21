@@ -65,6 +65,8 @@ export interface IUser extends Document {
     status_message: string;
     is_bot?: boolean;
     presence?: IPresence;
+    /** When true, friends see the user offline whatever their connections or game. */
+    appear_offline?: boolean;
     favorite_games: mongoose.Types.ObjectId[];
     wishlist: string[]; // slugs/folder_name des jeux (les jeux ne sont pas des documents DB)
     resetPasswordToken?: string | null;
@@ -114,6 +116,7 @@ const userSchema = new Schema<IUser>(
         level: { type: Number, default: 1 },
         status_message: { type: String, default: 'Online' },
         is_bot: { type: Boolean, default: false, index: true },
+        appear_offline: { type: Boolean, default: false },
         presence: {
             status: { type: String, enum: ['online', 'in-game'], default: 'online' },
             game_name: { type: String, default: null },
@@ -340,6 +343,16 @@ export class Users {
     static async getUserBySocketId(socketId: string): Promise<{ username: string } | null> {
         const doc = await UserModel.findOne({ socket_id: socketId }, { username: 1 }).lean();
         return doc ? { username: doc.username } : null;
+    }
+
+    /** True when the user chose to appear offline to their friends. */
+    static async isAppearingOffline(userId: string): Promise<boolean> {
+        const doc = await UserModel.findById(userId, { appear_offline: 1 }).lean();
+        return doc?.appear_offline === true;
+    }
+
+    static async setAppearOffline(userId: string, appearOffline: boolean): Promise<void> {
+        await UserModel.updateOne({ _id: userId }, { $set: { appear_offline: appearOffline } });
     }
 
     static async removeSocketId(socketId: string): Promise<void> {

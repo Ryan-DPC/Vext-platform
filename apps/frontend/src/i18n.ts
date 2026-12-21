@@ -98,6 +98,10 @@ export const messages = {
                 offline: 'Offline',
                 inGameShort: 'In game',
                 reconnecting: 'Reconnecting…',
+                invisible: 'Invisible',
+                invisibleHint: 'Your friends see you offline',
+                onlineHint: 'Your friends see you online',
+                changeFailed: 'Could not change your status',
                 inGame: 'Playing {game}'
             },
             actions: {
@@ -317,6 +321,10 @@ export const messages = {
                 offline: 'Hors ligne',
                 inGameShort: 'En jeu',
                 reconnecting: 'Reconnexion…',
+                invisible: 'Invisible',
+                invisibleHint: 'Tes amis te voient hors ligne',
+                onlineHint: 'Tes amis te voient en ligne',
+                changeFailed: 'Impossible de changer ton statut',
                 inGame: 'En jeu : {game}'
             },
             actions: {
@@ -536,6 +544,10 @@ export const messages = {
                 offline: 'Desconectado',
                 inGameShort: 'En partida',
                 reconnecting: 'Reconectando…',
+                invisible: 'Invisible',
+                invisibleHint: 'Tus amigos te ven desconectado',
+                onlineHint: 'Tus amigos te ven en línea',
+                changeFailed: 'No se pudo cambiar tu estado',
                 inGame: 'Jugando a {game}'
             },
             actions: {

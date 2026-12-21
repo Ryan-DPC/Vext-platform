@@ -89,7 +89,7 @@ export class FriendsService {
 
     static async getFriends(userId: string) {
         const rows = await FriendModel.find({ user_id: userId, status: 'accepted' })
-            .populate('friend_id', { username: 1, profile_pic: 1, socket_id: 1, is_bot: 1, presence: 1 })
+            .populate('friend_id', { username: 1, profile_pic: 1, socket_id: 1, is_bot: 1, presence: 1, appear_offline: 1 })
             .lean();
 
         return rows
