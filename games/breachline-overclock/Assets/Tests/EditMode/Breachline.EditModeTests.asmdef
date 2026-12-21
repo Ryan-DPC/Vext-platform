@@ -3,6 +3,7 @@
   "rootNamespace": "Breachline.Tests",
   "references": [
     "Breachline",
+    "Unity.Netcode.Runtime",
     "UnityEngine.TestRunner",
     "UnityEditor.TestRunner"
   ],
