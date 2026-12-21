@@ -126,29 +126,6 @@ const syncGames = async (force: boolean = false) => {
   }
 }
 
-const syncDB = async () => {
-  const confirmed = await alertStore.showConfirm({
-    title: 'Synchronisation base de données',
-    message: 'Lancer la synchronisation de la base de données ?',
-    type: 'info',
-    confirmText: 'Lancer',
-    cancelText: 'Annuler'
-  })
-  if (!confirmed) {
-    return
-  }
-
-  try {
-    const response = await axios.post('/admin/sync-db')
-    
-    const data = response.data
-    toastStore.success(data.message || 'DB sync complet')
-  } catch (error) {
-    console.error('DB sync failed:', error)
-    toastStore.error('Erreur lors de la synchro DB')
-  }
-}
-
 const formatDate = (dateString: string | null) => {
   if (!dateString) return 'Jamais synchronisé'
   return new Date(dateString).toLocaleString('fr-FR')
@@ -190,9 +167,9 @@ const formatDate = (dateString: string | null) => {
         <div class="action-card">
           <div class="card-icon">💾</div>
           <h3>Sync Database</h3>
-          <p>Synchronise la base de données (placeholder)</p>
-          <button @click="syncDB" class="btn btn-secondary">
-            Sync DB
+          <p>Synchronisation de la base de données, pas encore disponible.</p>
+          <button class="btn btn-secondary" disabled title="Pas encore disponible">
+            Bientôt
           </button>
         </div>
 
@@ -241,7 +218,7 @@ const formatDate = (dateString: string | null) => {
           </div>
           
           <p v-if="!syncStatus?.games || Object.keys(syncStatus.games).length === 0" class="no-games">
-            Aucun jeu trouvé dans slug.json
+            Aucun jeu en base
           </p>
         </div>
       </div>

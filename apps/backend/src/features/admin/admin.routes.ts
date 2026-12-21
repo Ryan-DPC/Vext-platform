@@ -31,18 +31,24 @@ export const adminRoutes = new Elysia({ prefix: '/api/admin' })
         try {
             const dbGames = await GameModel.find().lean();
             const games: Record<string, any> = {};
+            const syncStatus: Record<string, { lastSync: Date | null }> = {};
             for (const g of dbGames as any[]) {
                 const slug = g.folder_name || g._id.toString();
+                // Field names match the admin panel (gameName, price, enabled).
                 games[slug] = {
+                    gameName: g.game_name,
                     name: g.game_name,
                     version: g.version || '0.0.0',
-                    status: g.status
+                    status: g.status,
+                    price: Number(g.price) || 0,
+                    enabled: g.status === 'disponible'
                 };
+                syncStatus[slug] = { lastSync: g.updated_at || null };
             }
             return {
                 success: true,
                 games,
-                syncStatus: {}
+                syncStatus
             };
         } catch (error: any) {
             console.error('Status error:', error);
@@ -50,8 +56,10 @@ export const adminRoutes = new Elysia({ prefix: '/api/admin' })
             return { error: error.message };
         }
     })
-    .post('/sync-db', async () => {
-        return { success: true, message: 'DB sync not implemented yet' };
+    .post('/sync-db', ({ set }) => {
+        // Not implemented: answer honestly instead of reporting a success.
+        set.status = 501;
+        return { success: false, message: 'DB sync not implemented yet' };
     })
     .get('/r2-quota', () => {
         return {
