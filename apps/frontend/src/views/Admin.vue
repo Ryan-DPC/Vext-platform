@@ -104,11 +104,16 @@ const syncGames = async (force: boolean = false) => {
     lastSyncResults.value = data
     
     if (data.success) {
-      const synced = data.results.filter((r: any) => r.success && !r.skipped).length
-      const skipped = data.results.filter((r: any) => r.skipped).length
-      const failed = data.results.filter((r: any) => !r.success).length
-      
-      toastStore.success(`Sync terminé — Synchronisés : ${synced}, Ignorés : ${skipped}, Échecs : ${failed}`)
+      // The API refreshes the catalogue cache and returns a summary; per-game results are optional.
+      const results: any[] = Array.isArray(data.results) ? data.results : []
+      if (results.length > 0) {
+        const synced = results.filter((r: any) => r.success && !r.skipped).length
+        const skipped = results.filter((r: any) => r.skipped).length
+        const failed = results.filter((r: any) => !r.success).length
+        toastStore.success(`Sync terminé — Synchronisés : ${synced}, Ignorés : ${skipped}, Échecs : ${failed}`)
+      } else {
+        toastStore.success(data.message || 'Sync terminé')
+      }
       await fetchSyncStatus()
     } else {
       toastStore.error('Erreur : ' + data.error)
@@ -242,7 +247,7 @@ const formatDate = (dateString: string | null) => {
       </div>
 
       <!-- Last Sync Results -->
-      <div v-if="lastSyncResults" class="results-section">
+      <div v-if="lastSyncResults?.results?.length" class="results-section">
         <h2>📋 Derniers Résultats</h2>
         <div class="results-grid">
           <div 
