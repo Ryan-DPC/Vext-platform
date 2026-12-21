@@ -2,6 +2,7 @@
 import { avatarSrc, onAvatarError } from '@/utils/avatar'
 import { displayName, splitUsername } from '@/utils/username'
 import { canInviteToGame, sendGameInvite } from '@/services/gameInvite'
+import { wsConnected } from '@/services/native-socket'
 import { currentGame } from '@/services/presenceTracker'
 import { ref, onMounted, onUnmounted, computed, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -11,6 +12,7 @@ import { useToastStore } from '../stores/toastStore'
 import { useGroupStore, type GroupMember, type GroupMessage } from '../stores/groupStore'
 import { useChatStore } from '../stores/chatStore'
 import { useUserStore } from '../stores/userStore'
+import { usePresenceStore } from '../stores/presenceStore'
 import { useAlertStore } from '../stores/alertStore'
 import { useContextMenuStore, type ContextMenuItem } from '../stores/contextMenuStore'
 import UserAutocomplete from '../components/UserAutocomplete.vue'
@@ -40,6 +42,40 @@ const router = useRouter()
 const friendsStore = useFriendsStore()
 const toastStore = useToastStore()
 const groupStore = useGroupStore()
+const presenceStore = usePresenceStore()
+
+/** Own status picker: online or invisible (seen offline by friends), saved on the server. */
+const statusMenuOpen = ref(false)
+const statusPicker = ref<HTMLElement | null>(null)
+
+const ownStatus = computed<'online' | 'invisible' | 'reconnecting'>(() => {
+  if (!wsConnected.value) return 'reconnecting'
+  return presenceStore.appearOffline ? 'invisible' : 'online'
+})
+
+const ownStatusLabel = computed(() => {
+  if (ownStatus.value === 'reconnecting') return t('social.status.reconnecting')
+  return ownStatus.value === 'invisible' ? t('social.status.invisible') : t('social.status.online')
+})
+
+const toggleStatusMenu = () => {
+  statusMenuOpen.value = !statusMenuOpen.value
+}
+
+const chooseVisibility = async (appearOffline: boolean) => {
+  statusMenuOpen.value = false
+  try {
+    await presenceStore.setAppearOffline(appearOffline)
+  } catch {
+    toastStore.error(t('social.status.changeFailed'))
+  }
+}
+
+const closeStatusMenuOnOutsideClick = (event: MouseEvent) => {
+  if (statusMenuOpen.value && statusPicker.value && !statusPicker.value.contains(event.target as Node)) {
+    statusMenuOpen.value = false
+  }
+}
 const chatStore = useChatStore()
 const userStore = useUserStore()
 const alertStore = useAlertStore()
@@ -254,6 +290,8 @@ const toggleAddFriend = () => {
 }
 
 onMounted(async () => {
+  document.addEventListener('mousedown', closeStatusMenuOnOutsideClick)
+  if (!presenceStore.loaded) void presenceStore.load()
   await friendsStore.fetchFriends()
   await friendsStore.fetchFriendRequests()
   await groupStore.fetchMyGroups()
@@ -297,6 +335,7 @@ const onGroupMessageInput = () => {
 }
 
 onUnmounted(() => {
+  document.removeEventListener('mousedown', closeStatusMenuOnOutsideClick)
   stopGroupTypingNow()
 })
 
@@ -593,10 +632,49 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
       <div class="glass-panel sidebar">
         <div class="panel-header">
           <h2>{{ t('social.title') }}</h2>
-          <div class="user-status-toggle">
-            <div class="status-dot online"></div>
-            <span>{{ t('social.status.online') }}</span>
-            <i class="fas fa-chevron-down"></i>
+          <div ref="statusPicker" class="status-picker">
+            <button
+              type="button"
+              class="user-status-toggle"
+              aria-haspopup="menu"
+              :aria-expanded="statusMenuOpen"
+              :disabled="presenceStore.saving"
+              @click="toggleStatusMenu"
+            >
+              <div class="status-dot" :class="ownStatus"></div>
+              <span>{{ ownStatusLabel }}</span>
+              <i class="fas fa-chevron-down"></i>
+            </button>
+            <div v-if="statusMenuOpen" class="status-menu" role="menu">
+              <button
+                type="button"
+                role="menuitemradio"
+                class="status-option"
+                :aria-checked="!presenceStore.appearOffline"
+                @click="chooseVisibility(false)"
+              >
+                <div class="status-dot online"></div>
+                <div class="status-option-text">
+                  <span>{{ t('social.status.online') }}</span>
+                  <small>{{ t('social.status.onlineHint') }}</small>
+                </div>
+                <i v-if="!presenceStore.appearOffline" class="fas fa-check"></i>
+              </button>
+              <button
+                type="button"
+                role="menuitemradio"
+                class="status-option"
+                :aria-checked="presenceStore.appearOffline"
+                @click="chooseVisibility(true)"
+              >
+                <div class="status-dot invisible"></div>
+                <div class="status-option-text">
+                  <span>{{ t('social.status.invisible') }}</span>
+                  <small>{{ t('social.status.invisibleHint') }}</small>
+                </div>
+                <i v-if="presenceStore.appearOffline" class="fas fa-check"></i>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -1055,13 +1133,33 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
 }
 .panel-header h2 { margin: 0; font-size: 1.4rem; }
 
+.status-picker { position: relative; }
 .user-status-toggle {
   display: flex; align-items: center; gap: 8px;
   background: var(--glass-border); padding: 6px 12px; border-radius: 20px;
-  font-size: 0.85rem; cursor: pointer;
+  font-size: 0.85rem; cursor: pointer; border: none; color: inherit; font-family: inherit;
 }
-.status-dot { width: 8px; height: 8px; border-radius: 50%; background: #555; }
+.user-status-toggle:disabled { opacity: 0.6; cursor: progress; }
+.user-status-toggle i { font-size: 0.7rem; }
+.status-dot { width: 8px; height: 8px; border-radius: 50%; background: #555; flex-shrink: 0; }
 .status-dot.online { background: #00ff00; box-shadow: 0 0 8px #00ff00; }
+.status-dot.invisible { background: transparent; border: 2px solid #888; width: 6px; height: 6px; }
+.status-dot.reconnecting { background: #f5a623; box-shadow: 0 0 8px #f5a623; }
+.status-menu {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 20; min-width: 260px;
+  display: flex; flex-direction: column; padding: 6px; border-radius: 12px;
+  background: var(--bg-secondary, #1b1622); border: 1px solid var(--glass-border);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+.status-option {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px;
+  background: transparent; border: none; border-radius: 8px; color: inherit;
+  font-family: inherit; text-align: left; cursor: pointer;
+}
+.status-option:hover { background: var(--glass-border); }
+.status-option-text { display: flex; flex-direction: column; flex: 1; font-size: 0.85rem; }
+.status-option-text small { color: #888; font-size: 0.75rem; }
+.status-option .fa-check { font-size: 0.75rem; color: var(--accent-primary, #ff7eb3); }
 
 .nav-tabs {
   display: flex; padding: 16px 16px 0; gap: 6px;

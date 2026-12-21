@@ -217,7 +217,8 @@ describe('createWsApp presence with several clients per user', () => {
                     removedSocketIds.push(socketId);
                 },
                 getFriends: async (userId: string) =>
-                    userId === 'multi-user' ? [{ id: 'watcher' }] : []
+                    userId === 'multi-user' || userId === 'hidden-user' ? [{ id: 'watcher' }] : [],
+                isAppearingOffline: async (userId: string) => userId === 'hidden-user'
             },
             onMessage: async () => undefined,
             onDisconnect: async () => undefined
@@ -289,5 +290,20 @@ describe('createWsApp presence with several clients per user', () => {
         // The socket id stored when the launcher left points to the mobile connection,
         // which is the one removed at the end.
         expect(removedSocketIds[0]).toBe(savedSocketIds[savedSocketIds.length - 1]);
+    });
+
+    test('never announces a user who appears offline', async () => {
+        const statuses: string[] = [];
+        await connect('watcher', (msg) => {
+            if (msg.type === 'friend:status-changed' && msg.data.userId === 'hidden-user') {
+                statuses.push(msg.data.status);
+            }
+        });
+
+        const hidden = await connect('hidden-user');
+        await wait(150);
+        hidden.close();
+        await wait(250);
+        expect(statuses).toEqual([]);
     });
 });

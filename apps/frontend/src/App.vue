@@ -17,6 +17,7 @@ import { useDownloadStore } from '@/stores/downloadStore'
 import { useUserStore } from '@/stores/userStore'
 import { useFriendsStore } from '@/stores/friendsStore'
 import { useNotificationStore } from '@/stores/notificationStore'
+import { usePresenceStore } from '@/stores/presenceStore'
 import { useChatStore } from '@/stores/chatStore'
 import { useThemeStore } from '@/stores/themeStore'
 import { useUpdaterStore } from '@/stores/updaterStore'
@@ -30,6 +31,7 @@ const router = useRouter()
 const userStore = useUserStore()
 const friendsStore = useFriendsStore()
 const notificationStore = useNotificationStore()
+const presenceStore = usePresenceStore()
 const chatStore = useChatStore()
 const themeStore = useThemeStore() // Initialize theme
 const updaterStore = useUpdaterStore()
@@ -61,8 +63,10 @@ onMounted(async () => {
       friendsStore.startPolling()
       void notificationStore.fetchNotifications()
       notificationStore.startAutoRefresh()
+      void presenceStore.load()
     } else {
       notificationStore.clear()
+      presenceStore.reset()
       friendsStore.stopPolling()
       steamPurchaseStore.stopPolling()
     }

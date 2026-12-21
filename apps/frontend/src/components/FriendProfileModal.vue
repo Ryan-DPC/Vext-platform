@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
 import axios from 'axios'
 import { avatarSrc, onAvatarError } from '@/utils/avatar'
 import { useLobbyStore } from '@/stores/lobbyStore'
 import { useToastStore } from '@/stores/toastStore'
 import { useUserStore } from '@/stores/userStore'
+import { useChatStore } from '@/stores/chatStore'
 
 const props = withDefaults(
   defineProps<{
@@ -20,10 +20,10 @@ const emit = defineEmits<{
   (e: 'open-chat', friend: any): void
 }>()
 
-const router = useRouter()
 const lobbyStore = useLobbyStore()
 const toastStore = useToastStore()
 const userStore = useUserStore()
+const chatStore = useChatStore()
 
 const loading = ref(false)
 const profile = ref<any>(null)
@@ -81,7 +81,8 @@ const sendMessage = () => {
     emit('open-chat', friend)
     return
   }
-  router.push(`/chat/${friend.id}`)
+  // The floating chat window is available on every page and keeps the user where they are.
+  chatStore.openChat(friend)
 }
 
 const joinGame = () => {

@@ -11,6 +11,10 @@ export const handleFriendsMessage = async (ws: any, type: string, payload: any) 
             const userId = ws.data.userId;
             console.log(`[presence] User ${userId} status: ${status}`);
 
+            // A user who appears offline keeps showing offline, whatever this client sends.
+            const hidden = await UsersService.isAppearingOffline(userId).catch(() => false);
+            const visibleStatus = hidden ? 'offline' : status;
+
             // Logic from legacy: Mock friends or lookup
             // For now, we rely on UsersService to find friends and broadcast
             try {
@@ -18,9 +22,9 @@ export const handleFriendsMessage = async (ws: any, type: string, payload: any) 
                 friends.forEach((friend: any) => {
                     WebSocketService.publish(`user:${friend.id}`, 'friend:status-changed', {
                         userId: userId,
-                        status: status,
-                        lobbyId: payload?.lobbyId,
-                        gameName: payload?.gameName
+                        status: visibleStatus,
+                        lobbyId: hidden ? undefined : payload?.lobbyId,
+                        gameName: hidden ? undefined : payload?.gameName
                     });
                 });
             } catch (err) {

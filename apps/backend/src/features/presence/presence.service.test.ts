@@ -24,6 +24,15 @@ describe('computePresence', () => {
         expect(computePresence({ socket_id: 'abc' }, now).status).toBe('online');
     });
 
+    it('hors ligne pour ses amis quand il apparaît hors ligne, même connecté et en jeu', () => {
+        const p = computePresence({
+            appear_offline: true,
+            socket_id: 'abc',
+            presence: { status: 'in-game', game_name: 'Breachline: Overclock', updated_at: new Date(now - 30_000) }
+        }, now);
+        expect(p).toEqual({ status: 'offline' });
+    });
+
     it('un bot est toujours au moins en ligne', () => {
         expect(computePresence({ is_bot: true }, now).status).toBe('online');
     });
