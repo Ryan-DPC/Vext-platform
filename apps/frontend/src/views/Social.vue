@@ -1146,7 +1146,7 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
 .status-dot.invisible { background: transparent; border: 2px solid #888; width: 6px; height: 6px; }
 .status-dot.reconnecting { background: #f5a623; box-shadow: 0 0 8px #f5a623; }
 .status-menu {
-  position: absolute; top: calc(100% + 6px); right: 0; z-index: 20; min-width: 230px;
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 20; min-width: 260px;
   display: flex; flex-direction: column; padding: 6px; border-radius: 12px;
   background: var(--bg-secondary, #1b1622); border: 1px solid var(--glass-border);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
