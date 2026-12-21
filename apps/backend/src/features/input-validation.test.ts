@@ -67,6 +67,17 @@ describe('lobby routes', () => {
         expect(await statusOf(lobbyRoutes, 'POST', '/api/lobby/remove-player', { socketId: 'sock-2' })).toBe(200);
     });
 
+    test('a user cannot remove a player added by someone else', async () => {
+        const { lobbyId } = await (await call(lobbyRoutes, 'POST', '/api/lobby/create', { socketId: 'victim' })).json();
+        const attacker = token({ id: OTHER_ID, username: 'a#0002', isAdmin: false });
+        for (const route of ['remove-player', 'leave']) {
+            const res = await call(lobbyRoutes, 'POST', `/api/lobby/${route}`, { socketId: 'victim' }, attacker);
+            expect((await res.json()).success).toBe(false);
+        }
+        expect(await (await call(lobbyRoutes, 'GET', `/api/lobby/${lobbyId}/players`)).json()).toEqual(['victim']);
+        expect((await (await call(lobbyRoutes, 'POST', '/api/lobby/leave', { socketId: 'victim' })).json()).success).toBe(true);
+    });
+
     test('rejects missing, non-string or oversized identifiers', async () => {
         expect(await statusOf(lobbyRoutes, 'POST', '/api/lobby/join', {})).toBe(422);
         expect(await statusOf(lobbyRoutes, 'POST', '/api/lobby/join', { lobbyId: { $gt: '' } })).toBe(422);

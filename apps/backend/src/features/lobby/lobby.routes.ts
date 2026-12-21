@@ -18,9 +18,9 @@ export const lobbyRoutes = new Elysia({ prefix: '/api/lobby' })
             return { message: 'Unauthorized' };
         }
     })
-    .post('/create', ({ body }) => {
+    .post('/create', ({ body, user }) => {
         const { socketId } = body;
-        return { lobbyId: lobbyService.createLobby(socketId as string) };
+        return { lobbyId: lobbyService.createLobby(socketId as string, user!.id) };
     }, {
         // The desktop client also sends the game it is creating the lobby for.
         body: t.Object({
@@ -29,9 +29,9 @@ export const lobbyRoutes = new Elysia({ prefix: '/api/lobby' })
             gameName: t.Optional(BoundedString(LIMITS.gameName, 0))
         })
     })
-    .post('/join', ({ body }) => {
+    .post('/join', ({ body, user }) => {
         const { lobbyId, socketId } = body;
-        const joined = lobbyService.joinLobby(lobbyId, socketId as string);
+        const joined = lobbyService.joinLobby(lobbyId, socketId as string, user!.id);
         return { success: joined };
     }, {
         body: t.Object({
@@ -39,9 +39,9 @@ export const lobbyRoutes = new Elysia({ prefix: '/api/lobby' })
             socketId: t.Optional(SocketId())
         })
     })
-    .post('/leave', ({ body }) => {
+    .post('/leave', ({ body, user }) => {
         const { socketId } = body;
-        const lobbyId = lobbyService.leaveLobby(socketId as string);
+        const lobbyId = lobbyService.leaveLobby(socketId as string, user!.id);
         return { success: !!lobbyId, lobbyId };
     }, {
         // The desktop client identifies the lobby it leaves rather than its socket.
@@ -55,9 +55,9 @@ export const lobbyRoutes = new Elysia({ prefix: '/api/lobby' })
     }, {
         params: t.Object({ lobbyId: LobbyId() })
     })
-    .post('/remove-player', ({ body }) => {
+    .post('/remove-player', ({ body, user }) => {
         const { socketId } = body;
-        const lobbyId = lobbyService.removePlayer(socketId);
+        const lobbyId = lobbyService.removePlayer(socketId, user!.id);
         return { success: !!lobbyId, lobbyId };
     }, {
         body: t.Object({ socketId: SocketId() })

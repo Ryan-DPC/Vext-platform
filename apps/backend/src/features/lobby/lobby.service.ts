@@ -5,33 +5,39 @@ import crypto from 'crypto';
 import { execSync } from 'child_process';
 import Games from '../games/game.model';
 
+interface LobbyPlayer {
+    socketId: string;
+    userId: string;
+}
+
 // In-memory lobby store
 class LobbyStore {
     // Prototype-less map: a lobby id such as "constructor" or "__proto__" must not resolve to an inherited property.
     private lobbies: { [key: string]: any } = Object.create(null);
 
-    createLobby(socketId: string) {
+    createLobby(socketId: string, userId: string) {
         const lobbyId = Math.random().toString(36).substring(2, 8);
         this.lobbies[lobbyId] = {
-            players: [socketId],
+            players: [{ socketId, userId }],
             createdAt: Date.now(),
             timeout: null,
         };
         return lobbyId;
     }
 
-    joinLobby(lobbyId: string, socketId: string) {
+    joinLobby(lobbyId: string, socketId: string, userId: string) {
         if (this.lobbies[lobbyId]) {
-            this.lobbies[lobbyId].players.push(socketId);
+            this.lobbies[lobbyId].players.push({ socketId, userId });
             return true;
         }
         return false;
     }
 
-    leaveLobby(socketId: string) {
+    /** Removes a player entry; only the user who added it may do so. */
+    leaveLobby(socketId: string, userId: string) {
         for (const lobbyId in this.lobbies) {
             const lobby = this.lobbies[lobbyId];
-            const index = lobby.players.indexOf(socketId);
+            const index = lobby.players.findIndex((p: LobbyPlayer) => p.socketId === socketId && p.userId === userId);
 
             if (index !== -1) {
                 lobby.players.splice(index, 1);
@@ -45,11 +51,11 @@ class LobbyStore {
     }
 
     getPlayers(lobbyId: string) {
-        return this.lobbies[lobbyId]?.players || [];
+        return (this.lobbies[lobbyId]?.players || []).map((p: LobbyPlayer) => p.socketId);
     }
 
-    removePlayer(socketId: string) {
-        return this.leaveLobby(socketId);
+    removePlayer(socketId: string, userId: string) {
+        return this.leaveLobby(socketId, userId);
     }
 
     getAllLobbies() {
@@ -65,24 +71,24 @@ const lobbyStore = new LobbyStore();
 
 export class LobbyService {
     // --- Lobby Management (In-Memory) ---
-    static createLobby(socketId: string) {
-        return lobbyStore.createLobby(socketId);
+    static createLobby(socketId: string, userId: string) {
+        return lobbyStore.createLobby(socketId, userId);
     }
 
-    static joinLobby(lobbyId: string, socketId: string) {
-        return lobbyStore.joinLobby(lobbyId, socketId);
+    static joinLobby(lobbyId: string, socketId: string, userId: string) {
+        return lobbyStore.joinLobby(lobbyId, socketId, userId);
     }
 
     static getPlayers(lobbyId: string) {
         return lobbyStore.getPlayers(lobbyId);
     }
 
-    static removePlayer(socketId: string) {
-        return lobbyStore.removePlayer(socketId);
+    static removePlayer(socketId: string, userId: string) {
+        return lobbyStore.removePlayer(socketId, userId);
     }
 
-    static leaveLobby(socketId: string) {
-        return lobbyStore.leaveLobby(socketId);
+    static leaveLobby(socketId: string, userId: string) {
+        return lobbyStore.leaveLobby(socketId, userId);
     }
 
     static getLobby(lobbyId: string) {

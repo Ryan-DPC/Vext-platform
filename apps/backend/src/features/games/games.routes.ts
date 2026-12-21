@@ -170,7 +170,12 @@ export const gamesRoutes = new Elysia({ prefix: '/api/games' })
             port: t.Optional(t.Integer({ minimum: 1024, maximum: 65535 }))
         }))
     })
-    .get('/breachline/rooms/:code', ({ params: { code }, set }) => {
+    .get('/breachline/rooms/:code', async ({ params: { code }, headers, set }) => {
+        // A room code reveals the host's IP address: slow down code guessing.
+        if (!(await allowShared(`breachline-room-lookup:${clientIp(headers)}`, BREACHLINE_LOOKUPS_PER_IP_PER_MINUTE, 60_000))) {
+            set.status = 429;
+            return errorResponse('ERR_RATE_LIMIT', 'Trop de recherches de salon. Réessayez dans une minute.');
+        }
         const clean = code.trim().toUpperCase();
         const room = breachlineRooms.get(clean);
         if (!room || Date.now() - room.createdAt > BREACHLINE_ROOM_TTL_MS) {
@@ -184,6 +189,7 @@ export const gamesRoutes = new Elysia({ prefix: '/api/games' })
 const BREACHLINE_ROOM_TTL_MS = 30 * 60 * 1000;
 const BREACHLINE_MAX_ROOMS = 5_000;
 const BREACHLINE_ROOMS_PER_IP_PER_HOUR = 30;
+const BREACHLINE_LOOKUPS_PER_IP_PER_MINUTE = 30;
 const BREACHLINE_DEFAULT_PORT = 7777;
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
