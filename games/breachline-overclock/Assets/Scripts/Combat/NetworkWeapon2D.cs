@@ -119,7 +119,14 @@ namespace Breachline.Combat
 
         private NetworkPlayerController2D _player;
         private float _nextFireTime;
+        private float _nextServerFireTime;
         private float _nextFireLog;
+        /// <summary>Shots refused by the server (fire-rate or muzzle position checks), for the auto-test report.</summary>
+        public static int RejectedShots;
+        /// <summary>Accepted fire interval as a share of the real one: absorbs network jitter between two shots.</summary>
+        private const float ServerFireIntervalTolerance = 0.75f;
+        /// <summary>Furthest a client-reported muzzle may be from the shooter's server position.</summary>
+        private const float MaxMuzzleOffset = 1.5f;
         private float _nextThrowTime;
         private static ProjectilePool _sharedPool;
         // Achats de la phase en cours : revendus au prix fort ; le reste est revendu à moitié prix
@@ -542,9 +549,17 @@ namespace Breachline.Combat
             }
             if (direction.sqrMagnitude < 0.001f) return;
             if (IsReloading || Ammo.Value == 0) { DryFires++; return; }
-            if (Ammo.Value > 0) Ammo.Value--;
 
             var weapon = CurrentWeapon;
+            float interval = 1f / Mathf.Max(0.5f, weapon.FireRate * _player.Modifiers.FireRateMultiplier);
+            if (Time.time < _nextServerFireTime || !TryValidateMuzzle(origin, out origin))
+            {
+                RejectedShots++;
+                return;
+            }
+            _nextServerFireTime = Time.time + interval * ServerFireIntervalTolerance;
+            if (Ammo.Value > 0) Ammo.Value--;
+
             Vector2 baseDir = direction.normalized;
             int dmg = Mathf.RoundToInt(weapon.DamagePerPellet * _player.Modifiers.DamageMultiplier);
             int bounces = 0; // pas de rebond : une balle s'arrête au premier mur
@@ -575,6 +590,20 @@ namespace Breachline.Combat
             }
 
             MuzzleFlashClientRpc(origin, baseDir, weapon.Silenced);
+        }
+
+        /// <summary>
+        /// Server check of a client-reported muzzle: it must sit close to the shooter's server position
+        /// with no wall in between, so a modified client cannot spawn bullets next to a target or behind
+        /// cover. Returns the position to fire from.
+        /// </summary>
+        private bool TryValidateMuzzle(Vector2 reported, out Vector2 muzzle)
+        {
+            Vector2 body = transform.position;
+            muzzle = reported;
+            if (float.IsNaN(reported.x) || float.IsNaN(reported.y) || float.IsInfinity(reported.x) || float.IsInfinity(reported.y)) return false;
+            if ((reported - body).sqrMagnitude > MaxMuzzleOffset * MaxMuzzleOffset) return false;
+            return Physics2D.Linecast(body, reported, _player.ObstacleMaskValue).collider == null;
         }
 
         /// <summary>Dispersion totale (degrés) : précise à l'arrêt, imprécise en mouvement — on s'arrête pour tirer.</summary>

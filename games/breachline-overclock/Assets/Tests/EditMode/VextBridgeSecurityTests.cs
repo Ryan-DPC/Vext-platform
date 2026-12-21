@@ -1,3 +1,4 @@
+using Breachline.Player;
 using Breachline.Vext;
 using NUnit.Framework;
 
@@ -60,6 +61,34 @@ namespace Breachline.Tests
             Assert.IsFalse(cfg.HasAuth);
             Assert.AreEqual(0, cfg.IpcPort);
             Assert.AreEqual(string.Empty, cfg.UserId);
+        }
+
+        [TestCase("Ryan", "Ryan")]
+        [TestCase("  Ryan  ", "Ryan")]
+        [TestCase("<size=200>Big</size>", "size=200Big/size")]
+        [TestCase("a\nb\tc", "abc")]
+        [TestCase("   ", "fallback")]
+        [TestCase("<>", "fallback")]
+        public void SanitizePlayerName_StripsMarkupAndControlCharacters(string raw, string expected)
+        {
+            Assert.AreEqual(expected, NetworkPlayerController2D.SanitizePlayerName(raw, "fallback"));
+        }
+
+        [Test]
+        public void SanitizePlayerName_FitsTheNetworkField()
+        {
+            string name = NetworkPlayerController2D.SanitizePlayerName(new string('\u00E9', 60) + "\U0001F600", "fallback");
+
+            Assert.LessOrEqual(System.Text.Encoding.UTF8.GetByteCount(name), NetworkPlayerController2D.MaxPlayerNameBytes);
+            Assert.AreEqual(NetworkPlayerController2D.MaxPlayerNameChars, name.Length);
+        }
+
+        [Test]
+        public void SanitizePlayerName_NeverSplitsAnEmoji()
+        {
+            string name = NetworkPlayerController2D.SanitizePlayerName(new string('a', 23) + "\U0001F600", "fallback");
+
+            Assert.AreEqual(new string('a', 23) + "\U0001F600", name);
         }
     }
 }
