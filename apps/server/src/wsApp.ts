@@ -11,7 +11,8 @@ export interface WsAppOptions {
     /** Secret of the backend relay; defaults to WS_RELAY_SECRET, then to a value derived from jwtSecret. */
     relaySecret?: string;
     allowedOrigins?: (string | RegExp)[];
-    usersService?: Pick<typeof UsersService, 'saveSocketId' | 'removeSocketId' | 'getFriends'>;
+    usersService?: Pick<typeof UsersService, 'saveSocketId' | 'removeSocketId' | 'getFriends'>
+        & Partial<Pick<typeof UsersService, 'isAppearingOffline'>>;
     onMessage?: (ws: any, message: any) => Promise<void>;
     onDisconnect?: (ws: any) => Promise<void>;
 }
@@ -54,6 +55,8 @@ export function createWsApp(options: WsAppOptions) {
 
     /** Tells every friend of `userId` about a presence change. */
     async function notifyFriendsOfStatus(userId: string, status: 'online' | 'offline') {
+        // A user who appears offline is never announced: friends already see them offline.
+        if (await usersService.isAppearingOffline?.(userId)) return;
         const friends = await usersService.getFriends(userId);
         const message = JSON.stringify({
             type: 'friend:status-changed',

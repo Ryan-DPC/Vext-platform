@@ -29,6 +29,7 @@ export interface ComputedPresence {
 
 /** Statut affiché d'un utilisateur à partir de son document (socket, bot, présence + fraîcheur). */
 export function computePresence(user: any, now = Date.now()): ComputedPresence {
+    if (user?.appear_offline === true && !user?.is_bot) return { status: 'offline' };
     const p = user?.presence;
     const updated = p?.updated_at ? new Date(p.updated_at).getTime() : 0;
     const fresh = updated > 0 && now - updated < PRESENCE_TTL_MS;
@@ -49,6 +50,37 @@ const clean = (v: unknown, max = 120) =>
     typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null;
 
 export class PresenceService {
+    /** Whether the user currently appears offline to their friends. */
+    static async getVisibility(userId: string): Promise<{ appearOffline: boolean }> {
+        const user = await UserModel.findById(userId, { appear_offline: 1 }).lean<any>();
+        if (!user) throw new Error('Utilisateur introuvable');
+        return { appearOffline: user.appear_offline === true };
+    }
+
+    /**
+     * Shows or hides the user's presence. Friends get the resulting status right away:
+     * "offline" when hidden, otherwise the status computed from connections and game.
+     */
+    static async setVisibility(userId: string, appearOffline: boolean, now = Date.now()) {
+        const user = await UserModel.findByIdAndUpdate(
+            userId,
+            { $set: { appear_offline: appearOffline } },
+            { new: true, projection: { socket_id: 1, is_bot: 1, presence: 1, appear_offline: 1 } }
+        ).lean<any>();
+        if (!user) throw new Error('Utilisateur introuvable');
+
+        const presence = computePresence(user, now);
+        const friends = await this.friendIds(userId);
+        await relayToUsers(friends, 'friend:status-changed', {
+            userId,
+            status: presence.status,
+            gameName: presence.current_game ?? null,
+            platform: presence.platform ?? null,
+            details: presence.details ?? null
+        });
+        return { appearOffline, status: presence.status };
+    }
+
     /** Ids des amis acceptés d'un utilisateur. */
     static async friendIds(userId: string): Promise<string[]> {
         const rows = await FriendModel.find({ user_id: userId, status: 'accepted' }, { friend_id: 1 }).lean();
@@ -64,7 +96,7 @@ export class PresenceService {
         const gameName = inGame ? clean(input.gameName) : null;
         const gameKey = inGame ? clean(input.gameKey, 80) || `name:${gameName!.toLowerCase()}` : null;
 
-        const user = await UserModel.findById(userId, { presence: 1 }).lean<any>();
+        const user = await UserModel.findById(userId, { presence: 1, appear_offline: 1 }).lean<any>();
         if (!user) throw new Error('Utilisateur introuvable');
         const prev = user.presence || {};
         const prevFresh = prev.updated_at && now.getTime() - new Date(prev.updated_at).getTime() < PRESENCE_TTL_MS;
@@ -85,7 +117,8 @@ export class PresenceService {
         if (inGame) session = await this.recordPlaytime(userId, gameKey!, gameName!, presence.platform || 'desktop', now);
 
         // Notifie les amis seulement si le statut visible change (pas à chaque heartbeat)
-        if (!sameGame || (prev.details || null) !== presence.details) {
+        // et jamais pour un utilisateur qui apparaît hors ligne.
+        if (!user.appear_offline && (!sameGame || (prev.details || null) !== presence.details)) {
             const friends = await this.friendIds(userId);
             await relayToUsers(friends, 'friend:status-changed', {
                 userId,

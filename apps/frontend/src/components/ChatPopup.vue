@@ -3,7 +3,8 @@ import UsernameLabel from '@/components/UsernameLabel.vue'
 import { avatarSrc, onAvatarError } from '@/utils/avatar'
 import { computed, ref, onMounted, nextTick, onUnmounted, watch } from 'vue'
 import axios from 'axios'
-import { socketService } from '../services/socket'
+import { socketService, SOCKET_RESYNC_EVENT } from '../services/socket'
+import { mergePendingMessages } from '../utils/pendingMessages'
 import ChatMessageMedia from './ChatMessageMedia.vue'
 import ChatStickerPicker from './ChatStickerPicker.vue'
 import ChatGroupInviteLink from './ChatGroupInviteLink.vue'
@@ -101,7 +102,8 @@ const stopDrag = () => {
 // Handle incoming messages
 const handleNewMessage = (event: CustomEvent) => {
   const data = event.detail
-  if (data.from_user_id === props.friend.id) {
+  if (String(data.from_user_id) === String(props.friend.id)) {
+    if (messages.value.some((m) => String(m.id) === String(data.id))) return
     messages.value.push(data)
     isTyping.value = false
     nextTick(() => scrollToBottom())
@@ -236,6 +238,21 @@ const sendMessage = async () => {
   socketService.sendChatMessage(props.friend.id, messageContent)
 }
 
+/** Reloads the conversation after a reconnection, without hiding messages still being sent. */
+const resyncMessages = async () => {
+  const conversationId = props.friend.id
+  if (!conversationId) return
+  try {
+    const response = await axios.get(`/chat/conversation/${conversationId}`)
+    if (conversationId !== props.friend.id) return
+    const fetched = Array.isArray(response.data) ? response.data : (response.data?.messages || [])
+    messages.value = mergePendingMessages(fetched, messages.value, (m) => m.is_from_me === true)
+    nextTick(() => scrollToBottom())
+  } catch (error) {
+    console.error('Failed to resync messages:', error)
+  }
+}
+
 const scrollToBottom = () => {
   if (messagesContainer.value) {
     messagesContainer.value.scrollTop = messagesContainer.value.scrollHeight
@@ -245,6 +262,7 @@ const scrollToBottom = () => {
 onMounted(() => {
   loadMessages()
   window.addEventListener('chat:new-message', handleNewMessage as EventListener)
+  window.addEventListener(SOCKET_RESYNC_EVENT, resyncMessages)
   window.addEventListener('chat:typing', handleRemoteTyping as EventListener)
   window.addEventListener('chat:stop-typing', handleRemoteStopTyping as EventListener)
 })
@@ -252,6 +270,7 @@ onMounted(() => {
 onUnmounted(() => {
   stopDrag()
   window.removeEventListener('chat:new-message', handleNewMessage as EventListener)
+  window.removeEventListener(SOCKET_RESYNC_EVENT, resyncMessages)
   window.removeEventListener('chat:typing', handleRemoteTyping as EventListener)
   window.removeEventListener('chat:stop-typing', handleRemoteStopTyping as EventListener)
 })

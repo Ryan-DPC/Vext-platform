@@ -104,11 +104,16 @@ const syncGames = async (force: boolean = false) => {
     lastSyncResults.value = data
     
     if (data.success) {
-      const synced = data.results.filter((r: any) => r.success && !r.skipped).length
-      const skipped = data.results.filter((r: any) => r.skipped).length
-      const failed = data.results.filter((r: any) => !r.success).length
-      
-      toastStore.success(`Sync terminé — Synchronisés : ${synced}, Ignorés : ${skipped}, Échecs : ${failed}`)
+      // The API refreshes the catalogue cache and returns a summary; per-game results are optional.
+      const results: any[] = Array.isArray(data.results) ? data.results : []
+      if (results.length > 0) {
+        const synced = results.filter((r: any) => r.success && !r.skipped).length
+        const skipped = results.filter((r: any) => r.skipped).length
+        const failed = results.filter((r: any) => !r.success).length
+        toastStore.success(`Sync terminé — Synchronisés : ${synced}, Ignorés : ${skipped}, Échecs : ${failed}`)
+      } else {
+        toastStore.success(data.message || 'Sync terminé')
+      }
       await fetchSyncStatus()
     } else {
       toastStore.error('Erreur : ' + data.error)
@@ -118,29 +123,6 @@ const syncGames = async (force: boolean = false) => {
     toastStore.error('Erreur lors de la synchronisation')
   } finally {
     isSyncing.value = false
-  }
-}
-
-const syncDB = async () => {
-  const confirmed = await alertStore.showConfirm({
-    title: 'Synchronisation base de données',
-    message: 'Lancer la synchronisation de la base de données ?',
-    type: 'info',
-    confirmText: 'Lancer',
-    cancelText: 'Annuler'
-  })
-  if (!confirmed) {
-    return
-  }
-
-  try {
-    const response = await axios.post('/admin/sync-db')
-    
-    const data = response.data
-    toastStore.success(data.message || 'DB sync complet')
-  } catch (error) {
-    console.error('DB sync failed:', error)
-    toastStore.error('Erreur lors de la synchro DB')
   }
 }
 
@@ -185,9 +167,9 @@ const formatDate = (dateString: string | null) => {
         <div class="action-card">
           <div class="card-icon">💾</div>
           <h3>Sync Database</h3>
-          <p>Synchronise la base de données (placeholder)</p>
-          <button @click="syncDB" class="btn btn-secondary">
-            Sync DB
+          <p>Synchronisation de la base de données, pas encore disponible.</p>
+          <button class="btn btn-secondary" disabled title="Pas encore disponible">
+            Bientôt
           </button>
         </div>
 
@@ -236,13 +218,13 @@ const formatDate = (dateString: string | null) => {
           </div>
           
           <p v-if="!syncStatus?.games || Object.keys(syncStatus.games).length === 0" class="no-games">
-            Aucun jeu trouvé dans slug.json
+            Aucun jeu en base
           </p>
         </div>
       </div>
 
       <!-- Last Sync Results -->
-      <div v-if="lastSyncResults" class="results-section">
+      <div v-if="lastSyncResults?.results?.length" class="results-section">
         <h2>📋 Derniers Résultats</h2>
         <div class="results-grid">
           <div 

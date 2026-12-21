@@ -17,6 +17,12 @@ export class UsersService {
         return Users.getUserBySocketId(socketId);
     }
 
+    /** True when the user chose to appear offline: their connections must not be announced. */
+    static async isAppearingOffline(userId: string): Promise<boolean> {
+        if (userId === BACKEND_SERVICE_ID || !mongoose.isValidObjectId(userId)) return false;
+        return Users.isAppearingOffline(userId);
+    }
+
     static async removeSocketId(socketId: string) {
         return Users.removeSocketId(socketId);
     }

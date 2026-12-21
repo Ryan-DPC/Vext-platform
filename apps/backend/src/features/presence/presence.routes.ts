@@ -34,6 +34,22 @@ export const presenceRoutes = new Elysia()
             return { message: e.message };
         }
     }, { body: presenceBody })
+    .get('/api/presence/visibility', async ({ user, set }) => {
+        try {
+            return await PresenceService.getVisibility(user!.id);
+        } catch (e: any) {
+            set.status = 400;
+            return { message: e.message };
+        }
+    })
+    .put('/api/presence/visibility', async ({ user, body, set }) => {
+        try {
+            return await PresenceService.setVisibility(user!.id, body.appearOffline);
+        } catch (e: any) {
+            set.status = 400;
+            return { message: e.message };
+        }
+    }, { body: t.Object({ appearOffline: t.Boolean() }) })
     .post('/api/bots/presence', async ({ user, body, set }) => {
         try {
             return await PresenceService.updateBot(user!.id, body);

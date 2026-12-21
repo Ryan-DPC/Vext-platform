@@ -50,6 +50,15 @@ curl -i -N --http1.1 \
 La CI (`release.yml`) publie l'installateur signé sur `POST /api/updates/publish`
 (en-tête `x-update-token` = secret GitHub `VEXT_UPDATE_TOKEN`). L'app lit `/api/updates/latest.json`.
 
+### Automatic releases
+
+`auto-release.yml` releases the desktop app without a manual tag. When `CI` and `Build Tauri App` are both green on
+the tip of `main` and `apps/frontend` changed since the last tag, it bumps the patch version, pushes the `vX.Y.Z` tag
+and starts `release.yml` on it.
+
+- Do not bump the version in a pull request, except for a minor or major release: a version ahead of the last tag is used as is.
+- The backend and WebSocket containers are not deployed by this workflow. Deploy them before merging a desktop change that needs them.
+
 ## Pare-feu : ports des bases de données
 
 Docker publie MongoDB (27017), Redis (6379), Postgres (5432) et S3 (9000) sur toutes les interfaces et

@@ -2,7 +2,7 @@
 import { Elysia, t } from 'elysia';
 import { authPlugin } from '../../utils/auth';
 import { libraryService } from './library.service';
-import { WebSocketService } from '../../services/websocket.service';
+import { relayToUsers } from '../../services/wsRelay';
 import { notifyUser } from '../notifications/notifications.service';
 import { createMongoMarketplaceStore, purchaseListing, PurchaseError } from '../game-ownership/marketplace-purchase.service';
 
@@ -34,7 +34,7 @@ export const libraryRoutes = new Elysia({ prefix: '/api/library' })
 
                 if (result.success) {
                     const userId = (user as any).id;
-                    WebSocketService.publish(userId, 'transaction:success', {
+                    void relayToUsers([String(userId)], 'transaction:success', {
                         game: {
                             game_name: result.game_name,
                             purchase_price: 0
@@ -59,7 +59,7 @@ export const libraryRoutes = new Elysia({ prefix: '/api/library' })
                 const result = await libraryService.purchaseGame((user as any).id, gameId);
                 if (result.success) {
                     const userId = (user as any).id;
-                    WebSocketService.publish(userId, 'transaction:success', {
+                    void relayToUsers([String(userId)], 'transaction:success', {
                         game: {
                             game_name: result.game_name,
                             purchase_price: 0
@@ -96,11 +96,11 @@ export const libraryRoutes = new Elysia({ prefix: '/api/library' })
             try {
                 const result = await purchaseListing(buyerId, sellerId, { ownershipToken, gameKey }, createMongoMarketplaceStore());
 
-                WebSocketService.publish(buyerId, 'transaction:success', {
+                void relayToUsers([buyerId], 'transaction:success', {
                     game: { game_name: result.gameName, purchase_price: result.price },
                     gameKey: result.gameKey
                 });
-                WebSocketService.publish(sellerId, 'transaction:seller_notification', {
+                void relayToUsers([String(sellerId)], 'transaction:seller_notification', {
                     message: `Vous avez vendu ${result.gameName} pour ${result.sellerAmount} CHF.`
                 });
                 void notifyUser(buyerId, {

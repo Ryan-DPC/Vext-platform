@@ -122,16 +122,31 @@ const setSlide = (index: number) => {
   currentSlide.value = index
 }
 
+const SLIDE_INTERVAL_MS = 5000
+let isUnmounted = false
+
+/** Rotates the banner, unless the pointer is on it: a click must hit the slide the user is reading. */
+const startAutoplay = () => {
+  if (slideInterval || isUnmounted) return
+  slideInterval = setInterval(nextSlide, SLIDE_INTERVAL_MS)
+}
+
+const stopAutoplay = () => {
+  if (slideInterval) clearInterval(slideInterval)
+  slideInterval = null
+}
+
 onMounted(async () => {
   await Promise.allSettled([
     gameStore.fetchHomeData(),
     gameStore.scanAllPlatforms()
   ])
-  slideInterval = setInterval(nextSlide, 5000)
+  startAutoplay()
 })
 
 onUnmounted(() => {
-  if (slideInterval) clearInterval(slideInterval)
+  isUnmounted = true
+  stopAutoplay()
 })
 
 // Filtres unifiés (Vext + Steam + Epic) : même liste pour toutes les sources
@@ -156,7 +171,7 @@ const categories = [
       <div class="centered-wrapper">
         <!-- Hero Carousel Section -->
         <section class="hero-section">
-          <div class="carousel-container">
+          <div class="carousel-container" @mouseenter="stopAutoplay" @mouseleave="startAutoplay">
             <div class="carousel-track" :style="{ transform: `translateX(-${currentSlide * 100}%)` }">
               <div v-for="slide in slides" :key="slide.id" class="hero-card">
                 <img :src="slide.image" :alt="slide.title" class="hero-bg" />

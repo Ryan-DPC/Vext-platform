@@ -2,6 +2,7 @@ import { defineStore } from 'pinia';
 import axios from 'axios';
 import { socketService } from '../services/socket';
 import { useUserStore } from './userStore';
+import { mergePendingMessages } from '../utils/pendingMessages';
 
 const TYPING_TTL_MS = 3500;
 const typingTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -78,16 +79,20 @@ export const useGroupStore = defineStore('groups', {
     },
 
     actions: {
-        async fetchMyGroups() {
-            this.isLoading = true;
+        /**
+         * Loads the user's groups. A silent refresh (e.g. after a reconnection) keeps the current
+         * list on screen, without loading state, and keeps it as is if the request fails.
+         */
+        async fetchMyGroups(silent = false) {
+            if (!silent) this.isLoading = true;
             try {
                 const response = await axios.get('/groups/my-groups');
                 this.myGroups = response.data;
             } catch (error) {
                 console.error('Failed to fetch groups:', error);
-                this.myGroups = [];
+                if (!silent) this.myGroups = [];
             } finally {
-                this.isLoading = false;
+                if (!silent) this.isLoading = false;
             }
         },
 
@@ -127,6 +132,24 @@ export const useGroupStore = defineStore('groups', {
             } catch (error) {
                 console.error('Failed to fetch messages:', error);
                 this.messages[groupId] = [];
+            }
+        },
+
+        /** Reloads the open conversation after a reconnection, keeping the messages still being sent. */
+        async resyncActiveGroupMessages() {
+            const groupId = this.activeGroupId;
+            if (!groupId || !this.messages[groupId]) return;
+            try {
+                const response = await axios.get(`/groups/${groupId}/messages`);
+                const userStore = useUserStore();
+                const currentUserId = String(userStore.user?.id || userStore.user?._id || '');
+                this.messages[groupId] = mergePendingMessages(
+                    Array.isArray(response.data) ? response.data : [],
+                    this.messages[groupId] || [],
+                    (m: GroupMessage) => String(m.user?.id || '') === currentUserId
+                );
+            } catch (error) {
+                console.error('Failed to resync group messages:', error);
             }
         },
 

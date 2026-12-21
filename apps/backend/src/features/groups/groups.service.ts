@@ -31,7 +31,7 @@ export class GroupInviteError extends Error {
     }
 }
 
-const MEMBER_FIELDS = { username: 1, profile_pic: 1, socket_id: 1, is_bot: 1, presence: 1 };
+const MEMBER_FIELDS = { username: 1, profile_pic: 1, socket_id: 1, is_bot: 1, presence: 1, appear_offline: 1 };
 
 function groupMediaFields(msg: any) {
     return {

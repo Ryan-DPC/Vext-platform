@@ -1,0 +1,94 @@
+name: Auto release
+
+# Once CI and the Tauri build are both green on a main commit that changes the
+# desktop app: bump the version, tag it, then start release.yml on that tag.
+
+on:
+  workflow_run:
+    workflows: [ CI, Build Tauri App ]
+    types: [ completed ]
+    branches: [ main ]
+
+concurrency:
+  group: auto-release
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  tag:
+    # The event check keeps out pull requests from forks whose branch is named "main".
+    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Check that every required workflow passed
+        id: gate
+        run: |
+          for workflow in ci.yml build.yml; do
+            result="$(gh api "repos/$GH_REPO/actions/workflows/$workflow/runs?head_sha=$SHA&event=push&per_page=1" \
+              --jq '.workflow_runs[0].conclusion // "pending"')"
+            echo "$workflow: $result"
+            if [ "$result" != "success" ]; then
+              echo "::notice::$workflow is $result for $SHA, nothing to release yet."
+              exit 0
+            fi
+          done
+          echo "passed=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.gate.outputs.passed == 'true'
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+
+      - name: Bump version and push tag
+        id: tag
+        if: steps.gate.outputs.passed == 'true'
+        run: |
+          if [ "$(git rev-parse origin/main)" != "$SHA" ]; then
+            echo "::notice::main has moved past $SHA, the newer commit will be released."
+            exit 0
+          fi
+
+          latest_tag="$(git tag --list 'v[0-9]*' --sort=-v:refname --merged "$SHA" | sed -n 1p)"
+          if [ -n "$latest_tag" ] && git diff --quiet "$latest_tag" "$SHA" -- apps/frontend; then
+            echo "::notice::No desktop change since $latest_tag, nothing to release."
+            exit 0
+          fi
+
+          declared="$(jq -r .version apps/frontend/src-tauri/tauri.conf.json)"
+          version="$(scripts/release/next-version.sh "$declared")"
+          scripts/release/set-desktop-version.sh "$version"
+
+          if ! git diff --quiet; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -am "chore(release): bump desktop to $version"
+          fi
+          git tag "v$version"
+          git push --atomic origin HEAD:refs/heads/main "refs/tags/v$version"
+          echo "name=v$version" >> "$GITHUB_OUTPUT"
+
+      # Tags pushed with GITHUB_TOKEN do not trigger "on: push: tags", so start it explicitly.
+      - name: Start the release build
+        if: steps.tag.outputs.name != ''
+        env:
+          TAG: ${{ steps.tag.outputs.name }}
+        run: |
+          for attempt in 1 2 3; do
+            if gh workflow run release.yml --ref "$TAG"; then
+              echo "Release $TAG started." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::$TAG was pushed but release.yml did not start. Run it manually on that tag."
+          exit 1
