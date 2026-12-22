@@ -361,11 +361,14 @@ namespace Breachline.UI
                 }
                 _matchOverText.text = $"<size=52><b><color=#{headColor}>{headline}</color></b></size>\n{teamLine}\n<size=26><color=#5AA9FF>{mgr.Team0Score.Value}</color>  —  <color=#FF6B6B>{mgr.Team1Score.Value}</color></size>";
 
-                if (!_reportedResult && nm.IsServer)
+                if (!_reportedResult && localPlayer != null)
                 {
                     _reportedResult = true;
-                    string winKey = mgr.Team0Score.Value > mgr.Team1Score.Value ? "team0" : "team1";
-                    _ = VextBridge.ReportMatchResultAsync(winKey, mgr.Team0Score.Value, mgr.Team1Score.Value);
+                    bool onBlue = localPlayer.TeamId.Value == 0;
+                    int teamScore = onBlue ? mgr.Team0Score.Value : mgr.Team1Score.Value;
+                    int opponentScore = onBlue ? mgr.Team1Score.Value : mgr.Team0Score.Value;
+                    bool? won = teamScore == opponentScore ? (bool?)null : teamScore > opponentScore;
+                    _ = VextBridge.ReportMatchResultAsync(won, teamScore, opponentScore);
                 }
             }
         }

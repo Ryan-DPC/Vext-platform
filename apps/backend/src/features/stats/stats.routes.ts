@@ -2,6 +2,10 @@
 import { Elysia, t } from 'elysia';
 import { authPlugin } from '../../utils/auth';
 import { StatsService } from './stats.service';
+import { allowShared } from '../../utils/rateLimit';
+
+const MATCH_REPORTS_PER_USER_PER_HOUR = 60;
+const MAX_SCORE = 1000;
 
 export const statsRoutes = new Elysia({ prefix: '/api/stats' })
     .use(authPlugin)
@@ -40,6 +44,28 @@ export const statsRoutes = new Elysia({ prefix: '/api/stats' })
     }, {
         body: t.Object({
             sessionId: t.String()
+        })
+    })
+
+    // Match result reported by a game client, from the calling player's point of view.
+    .post('/match', async ({ body, user, set }) => {
+        if (!(await allowShared(`stats-match:${user!.id}`, MATCH_REPORTS_PER_USER_PER_HOUR, 60 * 60_000))) {
+            set.status = 429;
+            return { message: 'Too many match reports' };
+        }
+        try {
+            return await StatsService.recordMatchResult(user!.id, body);
+        } catch {
+            set.status = 500;
+            return { message: 'Could not record the match result' };
+        }
+    }, {
+        body: t.Object({
+            gameKey: t.String({ pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }),
+            lobbyId: t.Optional(t.String({ maxLength: 128 })),
+            outcome: t.Union([t.Literal('win'), t.Literal('loss'), t.Literal('draw')]),
+            teamScore: t.Integer({ minimum: 0, maximum: MAX_SCORE }),
+            opponentScore: t.Integer({ minimum: 0, maximum: MAX_SCORE })
         })
     })
 

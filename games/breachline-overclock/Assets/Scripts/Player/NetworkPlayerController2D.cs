@@ -335,9 +335,38 @@ namespace Breachline.Player
         [ServerRpc]
         public void SetPlayerNameServerRpc(string playerName)
         {
-            string safe = string.IsNullOrWhiteSpace(playerName) ? $"Player_{OwnerClientId}" : playerName.Trim();
-            if (safe.Length > 48) safe = safe.Substring(0, 48);
-            PlayerName.Value = safe;
+            PlayerName.Value = SanitizePlayerName(playerName, $"Player_{OwnerClientId}");
+        }
+
+        /// <summary>Longest name in UTF-8 bytes that fits a FixedString64Bytes (61 bytes of payload).</summary>
+        public const int MaxPlayerNameBytes = 61;
+        public const int MaxPlayerNameChars = 24;
+
+        /// <summary>
+        /// Name shown to every player: no rich-text tags (a name such as "&lt;size=200&gt;" would hijack the HUD),
+        /// no control characters, at most <see cref="MaxPlayerNameChars"/> visible characters (an emoji counts as one) and never more bytes than
+        /// the network field holds (a longer UTF-8 name made the assignment throw on the server).
+        /// </summary>
+        public static string SanitizePlayerName(string raw, string fallback)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return fallback;
+            var sb = new System.Text.StringBuilder(raw.Length);
+            int bytes = 0;
+            int chars = 0;
+            var e = System.Globalization.StringInfo.GetTextElementEnumerator(raw.Trim());
+            while (e.MoveNext() && chars < MaxPlayerNameChars)
+            {
+                string element = e.GetTextElement();
+                char first = element[0];
+                if (first == '<' || first == '>' || char.IsControl(first)) continue;
+                int size = System.Text.Encoding.UTF8.GetByteCount(element);
+                if (bytes + size > MaxPlayerNameBytes) break;
+                sb.Append(element);
+                bytes += size;
+                chars++;
+            }
+            string safe = sb.ToString().Trim();
+            return safe.Length == 0 ? fallback : safe;
         }
 
         private void ApplyTeamColor(int teamId)

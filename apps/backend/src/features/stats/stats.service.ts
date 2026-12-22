@@ -1,6 +1,7 @@
 
 import { PlaySession } from './playSession.model';
 import { UserGameStats } from './userGameStats.model';
+import { MatchResult, type MatchOutcome } from './matchResult.model';
 import mongoose from 'mongoose';
 
 export class StatsService {
@@ -62,6 +63,29 @@ export class StatsService {
         );
 
         return { success: true, duration };
+    }
+
+    // --- Match Results ---
+
+    /**
+     * Stores the result of one match for the calling player. A second report for the same
+     * lobby is ignored, so a game may retry safely.
+     */
+    static async recordMatchResult(userId: string, input: {
+        gameKey: string;
+        lobbyId?: string;
+        outcome: MatchOutcome;
+        teamScore: number;
+        opponentScore: number;
+    }) {
+        const lobbyId = input.lobbyId?.trim() || undefined;
+        try {
+            const match = await MatchResult.create({ userId, ...input, lobbyId, playedAt: new Date() });
+            return { success: true, matchId: String(match._id), duplicate: false };
+        } catch (error: any) {
+            if (error?.code === 11000) return { success: true, duplicate: true };
+            throw error;
+        }
     }
 
     // --- Statistics Aggregation ---

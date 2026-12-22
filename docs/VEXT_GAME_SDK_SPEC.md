@@ -2,6 +2,8 @@
 
 Ce document définit le contrat complet entre le **Launcher Vext** (`apps/frontend` + Tauri) et **tout jeu distribué sur Vext** (Unity, Godot, Unreal, Web/JS, etc.), en s'inspirant des standards de **Steamworks**, **Epic Online Services (EOS)**, **Discord Rich Presence** et **itch.io (`butler` / `.itch.toml`)**.
 
+> Guide pratique pour les développeurs (variables reçues, routes autorisées, règles de sécurité, checklist) : [`VEXT_GAME_INTEGRATION.md`](./VEXT_GAME_INTEGRATION.md).
+
 L'objectif est de permettre à un jeu d'avoir une intégration **minimale (Plug & Play)** ou **avancée (Rich Presence, Join/Spectate, Badges, Cloud Saves)** selon ses besoins.
 
 ---
@@ -53,7 +55,7 @@ Le jeu remonte périodiquement (ou à chaque changement d'état) un objet de pr�
 * *État* : Menu clic droit prêt dans `FriendsPopup.vue` ; remontée `details`/`partySize`/`spectateSecret` depuis le jeu à spécifier via IPC/WS.
 
 #### Palier 3 : Stats, Classement & Badges
-* **Fin de session / Match** (`POST /api/stats/session/end`) : durée, vainqueur, score, K/D.
+* **Fin de match** (`POST /api/stats/match`) : `gameKey`, `lobbyId`, `outcome` (`win`/`loss`/`draw` du point de vue du joueur), `teamScore`, `opponentScore`. ✅ Implémenté (backend + `Breachline`). Le temps de jeu reste compté par le launcher.
 * **Déblocage de Badges / Succès** (`POST /api/users/me/badges/evaluate`) : déclenchement automatique côté backend après une partie.
 
 #### Palier 4 : Cloud Saves & Économie VTX

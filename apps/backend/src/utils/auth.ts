@@ -32,6 +32,7 @@ const GAME_TOKEN_ROUTES: ReadonlyArray<{ method: string; pattern: RegExp }> = [
     { method: 'GET', pattern: /^\/api\/friends\/list$/ },
     { method: 'GET', pattern: /^\/api\/groups\/my-groups$/ },
     { method: '*', pattern: /^\/api\/stats\/session\/(start|end)$/ },
+    { method: 'POST', pattern: /^\/api\/stats\/match$/ },
     { method: 'GET', pattern: /^\/api\/stats\/[^/]+$/ },
     { method: '*', pattern: /^\/api\/lobby(\/.*)?$/ },
     { method: 'POST', pattern: /^\/api\/(bots\/)?presence$/ },

@@ -760,6 +760,10 @@ namespace Breachline.Testing
             if (!TacticalHud.MinimapReady) Warn("Mini-carte jamais construite");
             Log($"Munitions : {Breachline.Combat.NetworkWeapon2D.Reloads} rechargement(s), {Breachline.Combat.NetworkWeapon2D.DryFires} tir(s) refusé(s) à vide ; spawns vérifiés {_spawnChecks} manche(s), hors camp {_spawnOutside}");
             if (Breachline.Combat.NetworkWeapon2D.Reloads == 0) Warn("Aucun rechargement pendant la partie");
+            int rejectedShots = Breachline.Combat.NetworkWeapon2D.RejectedShots;
+            Log($"Anti-triche : {rejectedShots} tir(s) refusé(s) par le serveur (cadence ou position du canon)");
+            // Honest clients and bots should almost never trip the server checks: many refusals mean they are too strict.
+            if (rejectedShots > Mathf.Max(3, Breachline.Combat.NetworkWeapon2D.PelletsFired / 50)) Warn($"Contrôles serveur trop stricts : {rejectedShots} tir(s) légitime(s) refusé(s)");
             Log($"Charge : {MatchManager2v2.Plants} posée(s), {MatchManager2v2.Defuses} désamorcée(s), {MatchManager2v2.Explosions} explosion(s) ; mi-temps {MatchManager2v2.Halftimes} ; pings envoyés {NetworkPlayerController2D.PingsSent}, affichés {PingSystem.Shown}");
             var mgrH = MatchManager2v2.Instance;
             if (mgrH != null && _rounds.Count > mgrH.HalfRounds && MatchManager2v2.Halftimes == 0) Warn($"Aucun changement de camp après {_rounds.Count} manches (mi-temps prévue après {mgrH.HalfRounds})");
