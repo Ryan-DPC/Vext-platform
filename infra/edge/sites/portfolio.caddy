@@ -1,5 +1,6 @@
 # portfolio.hoopslive.ch and ryan.hoopslive.ch -> portfolio-app (/opt/portfolio).
 http://portfolio.{$DOMAIN}, https://portfolio.{$DOMAIN}, http://ryan.{$DOMAIN}, https://ryan.{$DOMAIN} {
+	import access_log
 	encode zstd gzip
 
 	header {

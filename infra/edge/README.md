@@ -34,6 +34,34 @@ sed -i 's/^MAINTENANCE_MODE=.*/MAINTENANCE_MODE=true/' /opt/edge/.env
 docker compose -f /opt/edge/compose.yml up -d --force-recreate
 ```
 
+## Visit log
+
+Every site block starts with `import access_log` (snippet in `Caddyfile`), so
+requests to all sites end up in one JSON file per day:
+
+```
+/data/logs/access.log                      # today, in the caddy_data volume
+/data/logs/access-<date>-time.log.gz       # previous days, removed after 7 days
+```
+
+- Rotation at 00:00 UTC or 50 MiB, at most 20 archives, so it can never fill the disk.
+- Kept: time, IP address, method, host, URL, status, size, duration, user agent.
+- Never written: headers (cookies, `Authorization`, `Referer`, `Location`) and
+  secrets in URLs (tokens, codes, preview and OBS secrets, invite links), shown as
+  `REDACTED`. A new route with a secret in its path needs a line in `Caddyfile`.
+- The file contains IP addresses: do not copy it off the VPS or to R2.
+
+```bash
+# Who called a given route
+docker exec edge-caddy sh -c 'cat /data/logs/access.log; zcat /data/logs/*.gz 2>/dev/null' \
+  | grep '/vext/api/items/store' \
+  | jq -r '[(.ts|todate), .request.client_ip, .status, .request.uri, .user_agent] | @tsv'
+```
+
+`Caddyfile` is bind-mounted as a single file: update it in place (`cat new >
+/opt/edge/Caddyfile`), because `cp`-by-rename or `mv` leaves the container on the
+old copy. Update it before any site file that imports the snippet.
+
 ## One-time cutover from hoopslive-caddy
 
 Expected downtime: about 10 seconds (ports 80/443 change owner).
