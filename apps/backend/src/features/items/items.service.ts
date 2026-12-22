@@ -7,17 +7,15 @@ import mongoose from 'mongoose';
 import crypto from 'crypto';
 
 import { redisService } from '../../services/redis.service';
+import { buildItemFilters } from './items.filters';
 
 // Stub Cache removed, using redisService
 const logger = { info: console.log, warn: console.warn, error: console.error };
 
 export class ItemsService {
-    static async getAllItems(filters: any = {}) {
+    static async getAllItems(query: Record<string, unknown> = {}) {
         try {
-            if (filters.is_archived === undefined) {
-                filters.is_archived = { $ne: true };
-            }
-
+            const filters = buildItemFilters(query);
             const cacheKey = `items:store:${JSON.stringify(filters)}`;
 
             try {
