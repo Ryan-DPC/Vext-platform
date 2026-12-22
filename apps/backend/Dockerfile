@@ -1,25 +1,17 @@
-# Utiliser l'image officielle Bun
-FROM oven/bun:1
-
+# Stage 1: production dependencies only
+FROM oven/bun:1-slim AS deps
 WORKDIR /app
-
-# COPY root package files for workspace install
 COPY package.json bun.lock ./
 COPY packages ./packages
-
-# COPY app specific files
 COPY apps/backend/package.json ./apps/backend/
+RUN bun install --production
 
-# Install dependencies from root
-RUN bun install
-
-# Copy source code
+# Stage 2: runtime image without the package manager cache
+FROM oven/bun:1-slim
+WORKDIR /app
+ENV NODE_ENV=production
+COPY --from=deps /app ./
 COPY apps/backend ./apps/backend
-
-# Work in the app directory
 WORKDIR /app/apps/backend
-
-# Build/Expose
 EXPOSE 3001
-
 CMD ["bun", "run", "src/index.ts"]
