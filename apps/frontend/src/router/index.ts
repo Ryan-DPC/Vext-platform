@@ -153,9 +153,13 @@ router.beforeEach(async (to, _from, next) => {
         // Token exists, try to fetch profile
         try {
             await userStore.fetchProfile()
-        } catch (e) {
-            // Token is invalid, clear it
-            clearSession()
+        } catch (error: any) {
+            // Only a rejected token ends the session. A network error or a server restarting
+            // during a deploy must not sign the user out.
+            const status = error?.response?.status
+            if (status === 401 || status === 403) {
+                clearSession()
+            }
         }
     }
 

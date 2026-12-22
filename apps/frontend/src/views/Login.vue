@@ -12,7 +12,8 @@ type QrStatus = 'loading' | 'pending' | 'scanned' | 'approved' | 'rejected' | 'e
 const email = ref('')
 const password = ref('')
 const showPassword = ref(false)
-const rememberMe = ref(false)
+// The launcher restarts on every update: keep the session by default so an update never signs the user out.
+const rememberMe = ref(true)
 const error = ref('')
 const userStore = useUserStore()
 const router = useRouter()
