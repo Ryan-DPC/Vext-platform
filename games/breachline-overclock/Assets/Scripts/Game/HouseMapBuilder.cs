@@ -175,6 +175,20 @@ namespace Breachline.Game
     {
         public Vector2 Destination;
         private static readonly Dictionary<int, float> Cooldowns = new Dictionary<int, float>();
+        private static readonly List<VerticalPortal2D> Active = new List<VerticalPortal2D>();
+        /// <summary>Half a portal, plus the distance walked between two position updates.</summary>
+        private const float LinkRadius = 3f;
+
+        private void OnEnable() => Active.Add(this);
+        private void OnDisable() => Active.Remove(this);
+
+        /// <summary>True when a portal explains a jump between these two positions.</summary>
+        public static bool Links(Vector2 from, Vector2 to)
+        {
+            foreach (var portal in Active)
+                if (Vector2.Distance(from, portal.transform.position) <= LinkRadius && Vector2.Distance(to, portal.Destination) <= LinkRadius) return true;
+            return false;
+        }
 
         private void OnTriggerEnter2D(Collider2D other)
         {
