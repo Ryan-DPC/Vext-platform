@@ -401,11 +401,17 @@ namespace Breachline.UI
             return atk ? $"{role}posez la charge sur A ou B" : $"{role}tenez A et B";
         }
 
+        /// <summary>Code of the online room hosted by this machine: the menu that announced it closes as soon as hosting starts.</summary>
+        private static string _hostedRoomCode = string.Empty;
+
         private static string PhaseLabel(MatchPhase phase)
         {
             switch (phase)
             {
-                case MatchPhase.WaitingForPlayers: return "En attente de joueurs…";
+                case MatchPhase.WaitingForPlayers:
+                    return string.IsNullOrEmpty(_hostedRoomCode)
+                        ? "En attente de joueurs…"
+                        : $"En attente de joueurs…   ·   Code du salon : <color=#F5A00A><b>{_hostedRoomCode}</b></color> (copié)";
                 case MatchPhase.CardDraft: return "Draft Overclock — l'équipe perdante choisit une carte";
                 case MatchPhase.MatchOver: return "Fin de partie";
                 default: return string.Empty;
@@ -502,12 +508,14 @@ namespace Breachline.UI
             if (nm == null) return;
             var transport = nm.GetComponent<UnityTransport>();
             if (transport != null) transport.SetConnectionData("0.0.0.0", 7777);
+            _hostedRoomCode = string.Empty;
             nm.StartHost();
             if (!publishRoom) return;
             SetMenuStatus("Création du salon en ligne…");
             var room = await VextBridge.CreateOnlineRoomAsync(7777);
             if (room != null && !string.IsNullOrEmpty(room.code))
             {
+                _hostedRoomCode = room.code;
                 GUIUtility.systemCopyBuffer = room.code;
                 SetMenuStatus($"Salon prêt : {room.code} (copié dans le presse-papiers)");
             }
@@ -560,6 +568,7 @@ namespace Breachline.UI
                 if (nm.IsListening) nm.Shutdown();
                 yield return null;
                 if (transport != null) transport.SetConnectionData(ip, 7777);
+                _hostedRoomCode = string.Empty;
                 nm.StartClient();
                 float until = Time.realtimeSinceStartup + 5f;
                 while (Time.realtimeSinceStartup < until && !nm.IsConnectedClient) yield return null;
