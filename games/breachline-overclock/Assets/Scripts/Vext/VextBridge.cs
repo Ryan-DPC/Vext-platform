@@ -54,6 +54,8 @@ namespace Breachline.Vext
         /// <summary>Auto-test visuel : dossier des captures/rapport (--autotest &lt;dossier&gt;).</summary>
         public string AutoTestDir;
         public float AutoTestSeconds;
+        /// <summary>Auto-test: also create and look up an online room on the Vext API (--autotest-online).</summary>
+        public bool AutoTestOnline;
         /// <summary>Durée d'une manche en secondes (--round-seconds, 0 = valeur par défaut).</summary>
         public float RoundSeconds;
         /// <summary>Joueurs par équipe pour une partie contre des bots (--team-size 3/4/5).</summary>
@@ -164,6 +166,11 @@ namespace Breachline.Vext
                     if (args[i] == "--vext-spectate")
                     {
                         cfg.IsSpectator = true;
+                        continue;
+                    }
+                    if (args[i] == "--autotest-online")
+                    {
+                        cfg.AutoTestOnline = true;
                         continue;
                     }
                     if (args[i] == "--vext-bot")
@@ -291,6 +298,30 @@ namespace Breachline.Vext
             return $"{{\"gameKey\":\"{GameKey}\"{lobbyField},\"outcome\":\"{outcome}\",\"teamScore\":{Math.Max(0, teamScore)},\"opponentScore\":{Math.Max(0, opponentScore)}}}";
         }
 
+        /// <summary>Builds the JSON body of POST /api/auth/login; "username" holds a username or an e-mail address.</summary>
+        public static string BuildLoginJson(string identifier, string password) =>
+            $"{{\"username\":\"{JsonEscape((identifier ?? string.Empty).Trim())}\",\"password\":\"{JsonEscape(password)}\"}}";
+
+        private static async Task<string> RequestGameTokenAsync(string accessToken)
+        {
+            using var req = new UnityWebRequest($"{Config.ApiBaseUrl}/api/auth/game-token", "POST");
+            req.downloadHandler = new DownloadHandlerBuffer();
+            req.SetRequestHeader("Authorization", $"Bearer {accessToken}");
+            req.timeout = 15;
+            var op = req.SendWebRequest();
+            while (!op.isDone) await Task.Yield();
+            if (req.result != UnityWebRequest.Result.Success) return null;
+            try
+            {
+                string token = JsonUtility.FromJson<VextLoginResponse>(req.downloadHandler.text)?.token;
+                return string.IsNullOrEmpty(token) ? null : token;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
         private static bool HasArg(string[] args, string name)
         {
             if (args == null) return false;
@@ -336,7 +367,7 @@ namespace Breachline.Vext
             if (string.IsNullOrWhiteSpace(identifier) || string.IsNullOrEmpty(password)) return false;
 
             string url = $"{Config.ApiBaseUrl}/api/auth/login";
-            string json = $"{{\"email\":\"{JsonEscape(identifier.Trim())}\",\"password\":\"{JsonEscape(password)}\"}}";
+            string json = BuildLoginJson(identifier, password);
 
             using var req = new UnityWebRequest(url, "POST");
             req.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(json));
@@ -354,7 +385,8 @@ namespace Breachline.Vext
                 if (res != null && !string.IsNullOrEmpty(res.token))
                 {
                     var updated = Config;
-                    updated.AuthToken = res.token;
+                    // Keep the limited 12 h game token rather than the 15 min account token, which also reaches the wallet.
+                    updated.AuthToken = await RequestGameTokenAsync(res.token) ?? res.token;
                     if (res.user != null)
                     {
                         updated.UserId = !string.IsNullOrEmpty(res.user.id) ? res.user.id : (res.user._id ?? string.Empty);

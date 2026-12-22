@@ -191,6 +191,29 @@ namespace Breachline.Testing
             return $"lum {mean:0.000} ±{std:0.000}, noir {blackPct:0}%, magenta {magentaPct:0.00}%";
         }
 
+        /// <summary>Vext profile, then online room creation and lookup against the configured API.</summary>
+        private IEnumerator CheckOnline()
+        {
+            var cfg = VextBridge.Config;
+            Log($"Vext : {(cfg.HasAuth ? "connecté" : "invité")}, profil « {cfg.Username} », {VextBridge.Friends.Count} ami(s), API {cfg.ApiBaseUrl}");
+            if (cfg.HasAuth && string.IsNullOrEmpty(cfg.Username)) Warn("Jeton Vext présent mais profil non chargé");
+
+            float t = Time.realtimeSinceStartup;
+            var create = VextBridge.CreateOnlineRoomAsync(7777);
+            while (!create.IsCompleted) yield return null;
+            float createMs = (Time.realtimeSinceStartup - t) * 1000f;
+            string code = create.IsFaulted ? null : create.Result?.code;
+            if (string.IsNullOrEmpty(code)) { Warn("Création du salon en ligne impossible"); yield break; }
+
+            t = Time.realtimeSinceStartup;
+            var resolve = VextBridge.ResolveOnlineRoomAsync(code);
+            while (!resolve.IsCompleted) yield return null;
+            float resolveMs = (Time.realtimeSinceStartup - t) * 1000f;
+            bool ok = !resolve.IsFaulted && resolve.Result != null && resolve.Result.code == code && !string.IsNullOrEmpty(resolve.Result.hostIp);
+            if (!ok) Warn($"Salon {code} créé mais introuvable");
+            else Log($"Salon en ligne {code} : créé en {createMs:0} ms, retrouvé en {resolveMs:0} ms");
+        }
+
         private IEnumerator Start()
         {
             float duration = VextBridge.Config.AutoTestSeconds > 0 ? VextBridge.Config.AutoTestSeconds : 45f;
@@ -207,6 +230,8 @@ namespace Breachline.Testing
                 yield return new WaitForSecondsRealtime(0.2f);
             }
             else Warn("Menu des paramètres absent");
+
+            if (VextBridge.Config.AutoTestOnline) yield return CheckOnline();
 
             var ui = FindFirstObjectByType<BreachlineHudAndDraftUI>();
             if (ui == null) { Log("ERREUR: UI introuvable"); yield return Finish(); yield break; }

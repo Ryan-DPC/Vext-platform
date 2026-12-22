@@ -493,13 +493,17 @@ namespace Breachline.UI
             if (_vextStage != null) _vextStage.SetActive(tab == 2);
         }
 
-        private async void OnHostClicked()
+        private void OnHostClicked() => StartHosting(true);
+
+        /// <summary>Starts hosting; a public room code is only requested for online play, never for a match against bots.</summary>
+        private async void StartHosting(bool publishRoom)
         {
             var nm = NetworkManager.Singleton;
             if (nm == null) return;
             var transport = nm.GetComponent<UnityTransport>();
             if (transport != null) transport.SetConnectionData("0.0.0.0", 7777);
             nm.StartHost();
+            if (!publishRoom) return;
             SetMenuStatus("Création du salon en ligne…");
             var room = await VextBridge.CreateOnlineRoomAsync(7777);
             if (room != null && !string.IsNullOrEmpty(room.code))
@@ -582,13 +586,13 @@ namespace Breachline.UI
         {
             if (teamSize <= 0) teamSize = VextBridge.Config.TeamSize > 0 ? VextBridge.Config.TeamSize : 3;
             MatchManager2v2.RequestedBotTeamSize = Mathf.Clamp(teamSize, 1, 5);
-            OnHostClicked();
+            StartHosting(false);
         }
 
         /// <summary>Héberge une partie et y fait entrer un bot.</summary>
         private void OnPlayWithBotClicked()
         {
-            OnHostClicked();
+            StartHosting(false);
             VextBotLauncher.SpawnJoiningBot("127.0.0.1");
         }
 
