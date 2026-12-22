@@ -158,6 +158,7 @@ namespace Breachline.UI
             if (VextBridge.Config.BotHost)
             {
                 if (transport != null) transport.SetConnectionData("0.0.0.0", 7777);
+                Breachline.Game.HostConnectionGate.Install(nm);
                 nm.StartHost();
                 Debug.Log("[Bot] Hôte démarré sur le port 7777");
                 // L'hôte bot se ferme quand le joueur humain est parti
@@ -509,6 +510,7 @@ namespace Breachline.UI
             var transport = nm.GetComponent<UnityTransport>();
             if (transport != null) transport.SetConnectionData("0.0.0.0", 7777);
             _hostedRoomCode = string.Empty;
+            Breachline.Game.HostConnectionGate.Install(nm);
             nm.StartHost();
             if (!publishRoom) return;
             SetMenuStatus("Création du salon en ligne…");

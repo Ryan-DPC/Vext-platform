@@ -108,5 +108,15 @@ namespace Breachline.Tests
 
             Assert.AreEqual(new string('a', 23) + "\U0001F600", name);
         }
+
+        [TestCase(true, 50, 0, null)]
+        [TestCase(false, 0, 0, null)]
+        [TestCase(false, 9, 0, null)]
+        [TestCase(false, 10, 0, "room full")]
+        [TestCase(false, 1, 4096, "invalid payload")]
+        public void HostConnectionGate_RefusesFullRoomsAndOversizedPayloads(bool isHost, int connected, int payload, string expected)
+        {
+            Assert.AreEqual(expected, Breachline.Game.HostConnectionGate.Evaluate(isHost, connected, payload));
+        }
     }
 }
