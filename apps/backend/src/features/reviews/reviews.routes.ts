@@ -1,6 +1,6 @@
-
 import { Elysia, t } from 'elysia';
 import { authPlugin } from '../../utils/auth';
+import { allowShared } from '../../utils/rateLimit';
 import { ReviewsService } from './reviews.service';
 
 export const reviewsRoutes = new Elysia({ prefix: '/api/games' })
@@ -20,6 +20,11 @@ export const reviewsRoutes = new Elysia({ prefix: '/api/games' })
             return { message: 'Unauthorized' };
         }
 
+        if (!(await allowShared(`review:${user.id}`, 20, 60 * 60_000))) {
+            set.status = 429;
+            return { message: 'Trop d\'avis publiés. Réessayez plus tard.' };
+        }
+
         const { rating, content } = body;
 
         try {
@@ -31,8 +36,10 @@ export const reviewsRoutes = new Elysia({ prefix: '/api/games' })
             return { message: error.message };
         }
     }, {
+        // Integer 1..5 only. The previous `{ min, max }` keys were ignored by TypeBox,
+        // so non-integer ratings used to reach the service and skew a game's average.
         body: t.Object({
-            rating: t.Numeric({ min: 1, max: 5 }),
-            content: t.String({ maxLength: 1000 })
+            rating: t.Numeric({ minimum: 1, maximum: 5, multipleOf: 1 }),
+            content: t.String({ minLength: 1, maxLength: 1000 })
         })
     });
