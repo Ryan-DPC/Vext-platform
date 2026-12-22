@@ -23,11 +23,35 @@ export const BoundedString = (maxLength: number, minLength = 1) =>
 export const LimitQuery = (maximum: number) =>
     t.Optional(t.Numeric({ minimum: 1, maximum, multipleOf: 1 }));
 
+/** A numeric query parameter used as a 1-based page number. */
+export const PageQuery = () => t.Optional(t.Numeric({ minimum: 1, maximum: 10_000, multipleOf: 1 }));
+
+/** A MongoDB ObjectId or a game folder name: older clients send either form. */
+export const GameIdentifier = () => BoundedString(LIMITS.gameIdentifier);
+
+/** An optional price bound of a search. Clients send an empty string when the filter is not set. */
+export const PriceFilterQuery = () =>
+    t.Optional(t.String({ pattern: '^(\\d+(\\.\\d+)?)?$', maxLength: 16 }));
+
+/** An http(s) URL. An empty string means "not set". */
+export const OptionalHttpUrl = () =>
+    t.Optional(t.String({ pattern: '^(https?://\\S+)?$', maxLength: LIMITS.url }));
+
+/** An optional text that clients may also send as null, as stored in older documents. */
+export const NullableText = (maxLength: number) =>
+    t.Optional(t.Union([t.String({ maxLength }), t.Null()]));
+
 /** Upper bounds shared by several features. */
 export const LIMITS = {
     chatContent: 1000,
     gameKey: 128,
     gameName: 100,
+    gameIdentifier: 128,
+    url: 2048,
+    email: 254,
+    searchText: 200,
+    description: 2000,
+    shortText: 200,
     token: 128,
     lobbyId: 64,
     socketId: 128,

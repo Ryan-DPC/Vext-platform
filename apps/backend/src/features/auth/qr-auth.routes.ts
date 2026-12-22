@@ -3,6 +3,7 @@ import { sessionService, type SessionTokens } from './session.service';
 import { Elysia, t } from 'elysia';
 import { UserModel } from '@vext/database';
 import { allowShared, clientIp } from '../../utils/rateLimit';
+import { BoundedString, LIMITS } from '../../utils/validation';
 import { QrAuthError, QrAuthService, sanitizeAuthUser } from './qr-auth.service';
 
 export interface QrAuthRoutesDeps {
@@ -53,8 +54,9 @@ export function createQrAuthRoutes(deps: QrAuthRoutesDeps = {}) {
             }
         }, {
             body: t.Optional(t.Object({
-                deviceName: t.Optional(t.String()),
-                platform: t.Optional(t.String())
+                // The service shortens these labels, so a long one must not block the login.
+                deviceName: t.Optional(t.String({ maxLength: 512 })),
+                platform: t.Optional(t.String({ maxLength: 512 }))
             }))
         })
         .post('/poll', async ({ body, headers, set }) => {
@@ -101,8 +103,8 @@ export function createQrAuthRoutes(deps: QrAuthRoutesDeps = {}) {
             }
         }, {
             body: t.Object({
-                challengeId: t.String({ minLength: 1 }),
-                pollSecret: t.String({ minLength: 1 })
+                challengeId: BoundedString(LIMITS.token),
+                pollSecret: BoundedString(LIMITS.token)
             })
         })
         .post('/inspect', async ({ body, authUser, set }) => {
@@ -229,6 +231,8 @@ export function createQrAuthRoutes(deps: QrAuthRoutesDeps = {}) {
                 set.status = err instanceof QrAuthError ? err.status : 500;
                 return { success: false, message: err?.message || 'Impossible de supprimer le passkey.' };
             }
+        }, {
+            params: t.Object({ keyId: BoundedString(64) })
         })
         .post('/reject', async ({ body, authUser, set }) => {
             if (!authUser) {
@@ -244,7 +248,7 @@ export function createQrAuthRoutes(deps: QrAuthRoutesDeps = {}) {
             }
         }, {
             body: t.Object({
-                challengeId: t.String({ minLength: 1 })
+                challengeId: BoundedString(LIMITS.token)
             })
         });
 }

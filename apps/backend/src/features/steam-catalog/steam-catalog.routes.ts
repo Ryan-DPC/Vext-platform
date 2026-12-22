@@ -2,6 +2,9 @@ import { Elysia, t } from 'elysia';
 import { authPlugin } from '../../utils/auth';
 import { SteamCatalogService, toPublic, GENRES } from './steam-catalog.service';
 
+/** Short text: the service falls back to its defaults for an unknown value. */
+const CatalogParam = () => t.Optional(t.String({ maxLength: 32 }));
+
 export const steamCatalogRoutes = new Elysia({ prefix: '/api/steam-catalog' })
     .use(authPlugin)
     .onBeforeHandle(({ user, set }) => {
@@ -12,15 +15,15 @@ export const steamCatalogRoutes = new Elysia({ prefix: '/api/steam-catalog' })
     })
     .get('/stats', async () => SteamCatalogService.stats())
     .get('/browse', async ({ query }) => SteamCatalogService.browse(query.sort || 'new', Number(query.page) || 1, Number(query.limit) || 48, Number(query.genre) || undefined), {
-        query: t.Object({ genre: t.Optional(t.String()), sort: t.Optional(t.String()), page: t.Optional(t.String()), limit: t.Optional(t.String()) })
+        query: t.Object({ genre: CatalogParam(), sort: CatalogParam(), page: t.Optional(t.String({ pattern: '^\\d{0,6}$' })), limit: CatalogParam() })
     })
     .post('/images', async ({ body }) => SteamCatalogService.imagesFor((body.appids || []).map(Number)), {
-        body: t.Object({ appids: t.Array(t.Union([t.Number(), t.String()]), { maxItems: 100 }) })
+        body: t.Object({ appids: t.Array(t.Union([t.Number(), t.String({ maxLength: 12 })]), { maxItems: 100 }) })
     })
     .get('/genres', () => GENRES)
     .get('/featured', async () => SteamCatalogService.featured())
     .get('/search', async ({ query }) => SteamCatalogService.search(query.q, Number(query.limit) || 24), {
-        query: t.Object({ q: t.String({ minLength: 2, maxLength: 80 }), limit: t.Optional(t.String()) })
+        query: t.Object({ q: t.String({ minLength: 2, maxLength: 80 }), limit: CatalogParam() })
     })
     .get('/app/:appid', async ({ params: { appid }, query, set }) => {
         const id = Number(appid);
@@ -34,7 +37,10 @@ export const steamCatalogRoutes = new Elysia({ prefix: '/api/steam-catalog' })
             return { message: 'Jeu introuvable' };
         }
         return toPublic(doc);
-    }, { query: t.Object({ cc: t.Optional(t.String()) }) })
+    }, {
+        params: t.Object({ appid: t.String({ maxLength: 12 }) }),
+        query: t.Object({ cc: CatalogParam() })
+    })
     .post('/sync', async ({ user, set }) => {
         if (!(user as any)?.isAdmin) {
             set.status = 403;

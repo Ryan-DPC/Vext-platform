@@ -1,11 +1,22 @@
 
-import { Elysia } from 'elysia';
+import { Elysia, t } from 'elysia';
 import { authPlugin } from '../../utils/auth';
 import { financeService } from './finance.service';
 import { stripeService, isStripeConfigured, SUPPORTED_CURRENCIES } from './stripe.service';
+import { BoundedString, LimitQuery, PageQuery } from '../../utils/validation';
 
 const CURRENCIES = ['CHF', 'EUR', 'USD', 'GBP'];
 const MAX_AMOUNT = 100_000;
+
+/**
+ * Types and sizes only: `parseMoney` checks the values and answers with a message the wallet displays.
+ * Older launchers send the amount as a string.
+ */
+const moneyBody = t.Object({
+    amount: t.Optional(t.Union([t.Number(), t.String({ maxLength: 32 }), t.Null()])),
+    currency: t.Optional(t.String({ maxLength: 16 })),
+    method: t.Optional(t.String({ maxLength: 100 }))
+});
 
 /** Valide montant (fini, > 0, 2 décimales max), devise (liste blanche) et moyen de paiement. */
 function parseMoney(body: any): { amount: number; currency: string; method: string } | { error: string } {
@@ -45,8 +56,9 @@ h1{margin:0 0 10px;font-size:24px}p{margin:0;color:#9ca3af;line-height:1.5}</sty
         }
     })
     .get('/history', async ({ user, query }) => {
-        const { page = '1', limit = '20' } = query as any;
-        return await financeService.getTransactionHistory((user as any).id, parseInt(page), parseInt(limit));
+        return await financeService.getTransactionHistory((user as any).id, query.page, query.limit);
+    }, {
+        query: t.Object({ page: PageQuery(), limit: LimitQuery(100) })
     })
     .get('/stripe/config', () => ({
         configured: isStripeConfigured(),
@@ -64,7 +76,7 @@ h1{margin:0 0 10px;font-size:24px}p{margin:0;color:#9ca3af;line-height:1.5}</sty
             set.status = typeof err?.status === 'number' ? err.status : 400;
             return { message: err?.message || 'Erreur Stripe Checkout' };
         }
-    })
+    }, { body: moneyBody })
     .get('/stripe/session/:id', async ({ params, user, set }) => {
         try {
             return await stripeService.getCheckoutSessionStatus(params.id, (user as any).id);
@@ -72,15 +84,19 @@ h1{margin:0 0 10px;font-size:24px}p{margin:0;color:#9ca3af;line-height:1.5}</sty
             set.status = typeof err?.status === 'number' ? err.status : 400;
             return { message: err?.message || 'Erreur vérification session Stripe' };
         }
+    }, {
+        params: t.Object({ id: BoundedString(255) })
     })
     .post('/stripe/connect/onboard', async ({ body, user, set }) => {
         try {
-            const country = String((body as any)?.country || 'CH');
+            const country = body?.country || 'CH';
             return await stripeService.createConnectOnboardingLink((user as any).id, country);
         } catch (err: any) {
             set.status = typeof err?.status === 'number' ? err.status : 400;
             return { message: err?.message || 'Erreur onboarding Stripe Connect' };
         }
+    }, {
+        body: t.Optional(t.Object({ country: t.Optional(t.String({ pattern: '^([A-Za-z]{2})?$' })) }))
     })
     .get('/stripe/connect/status', async ({ user, set }) => {
         try {
@@ -115,7 +131,7 @@ h1{margin:0 0 10px;font-size:24px}p{margin:0;color:#9ca3af;line-height:1.5}</sty
             set.status = 400;
             return { message: err.message };
         }
-    })
+    }, { body: moneyBody })
     .post('/withdraw', async ({ body, user, set }) => {
         const parsed = parseMoney(body);
         if ('error' in parsed) {
@@ -135,4 +151,4 @@ h1{margin:0 0 10px;font-size:24px}p{margin:0;color:#9ca3af;line-height:1.5}</sty
             set.status = typeof err?.status === 'number' ? err.status : 400;
             return { message: err?.message || 'Erreur lors du retrait' };
         }
-    });
+    }, { body: moneyBody });

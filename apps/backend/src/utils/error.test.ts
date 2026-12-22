@@ -57,4 +57,29 @@ describe('standardisation des erreurs', () => {
         expect(valJson.code).toBe('ERR_VALIDATION');
         expect(typeof valJson.message).toBe('string');
     });
+
+    test('a validation error names the field without echoing the submitted values', async () => {
+        const app = new Elysia()
+            .onError(elysiaErrorHandler)
+            .post('/validate', ({ body }) => body, {
+                body: t.Object({
+                    password: t.String({ minLength: 8 }),
+                    links: t.Optional(t.Object({ website: t.String() }))
+                })
+            });
+        const messageFor = async (body: unknown) => {
+            const res = await app.handle(new Request('http://localhost/validate', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body)
+            }));
+            expect(res.status).toBe(422);
+            return ((await res.json()) as { message: string }).message;
+        };
+
+        const shortPassword = await messageFor({ password: 's3cret' });
+        expect(shortPassword).toContain('« password »');
+        expect(shortPassword).not.toContain('s3cret');
+        expect(await messageFor({ password: 'long-enough', links: { website: 42 } })).toContain('« links.website »');
+    });
 });

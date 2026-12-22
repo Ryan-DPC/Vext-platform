@@ -5,6 +5,7 @@ import { FriendsService } from './friends.service';
 import { sendPushToUsers } from '@vext/database';
 import { relayToUsers } from '../../services/wsRelay';
 import { notifyUser } from '../notifications/notifications.service';
+import { ObjectIdString } from '../../utils/validation';
 
 export const friendsRoutes = new Elysia({ prefix: '/api/friends' })
     .use(authPlugin)
@@ -57,7 +58,7 @@ export const friendsRoutes = new Elysia({ prefix: '/api/friends' })
             return { message: err.message };
         }
     }, {
-        body: t.Object({ friendId: t.String({ minLength: 1 }) })
+        body: t.Object({ friendId: ObjectIdString() })
     })
     .post('/accept', async ({ body, user, set }) => {
         const { requestId } = body;
@@ -87,7 +88,7 @@ export const friendsRoutes = new Elysia({ prefix: '/api/friends' })
             return { message: err.message };
         }
     }, {
-        body: t.Object({ requestId: t.String({ minLength: 1 }) })
+        body: t.Object({ requestId: ObjectIdString() })
     })
     .post('/reject/:id', async ({ params: { id }, user, set }) => {
         const rejecterId = String((user as any).id);
@@ -105,6 +106,8 @@ export const friendsRoutes = new Elysia({ prefix: '/api/friends' })
             set.status = 400;
             return { message: err.message };
         }
+    }, {
+        params: t.Object({ id: ObjectIdString() })
     })
     .delete('/:friendId', async ({ params: { friendId }, user, set }) => {
         const removerId = String((user as any).id);
@@ -122,4 +125,6 @@ export const friendsRoutes = new Elysia({ prefix: '/api/friends' })
             set.status = 500;
             return { message: err.message };
         }
+    }, {
+        params: t.Object({ friendId: ObjectIdString() })
     });

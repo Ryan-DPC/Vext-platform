@@ -5,6 +5,10 @@ import { libraryService } from './library.service';
 import { relayToUsers } from '../../services/wsRelay';
 import { notifyUser } from '../notifications/notifications.service';
 import { createMongoMarketplaceStore, purchaseListing, PurchaseError } from '../game-ownership/marketplace-purchase.service';
+import { BoundedString, GameIdentifier, LIMITS, NullableText, ObjectIdString, PriceFilterQuery } from '../../utils/validation';
+
+const GameKey = () => BoundedString(LIMITS.gameKey);
+const KEY_PURPOSES = ['purchase', 'dev', 'streamer', 'external', 'promo'] as const;
 
 function notifyGameAdded(userId: string, gameName: string | undefined): void {
     void notifyUser(userId, {
@@ -50,7 +54,7 @@ export const libraryRoutes = new Elysia({ prefix: '/api/library' })
                 return { message: err.message };
             }
         }, {
-            body: t.Object({ gameId: t.String({ minLength: 1 }) })
+            body: t.Object({ gameId: GameIdentifier() })
         })
         .post('/purchase-game', async ({ body, user, set }) => { // Alias
             const { gameId } = body;
@@ -74,7 +78,7 @@ export const libraryRoutes = new Elysia({ prefix: '/api/library' })
                 return { message: err.message };
             }
         }, {
-            body: t.Object({ gameId: t.String({ minLength: 1 }) })
+            body: t.Object({ gameId: GameIdentifier() })
         })
         .post('/list-for-sale', async ({ body, user, set }) => {
             const { gameKey, askingPrice } = body;
@@ -86,8 +90,8 @@ export const libraryRoutes = new Elysia({ prefix: '/api/library' })
             }
         }, {
             body: t.Object({
-                gameKey: t.String({ minLength: 1 }),
-                askingPrice: t.Number({ minimum: 0 })
+                gameKey: GameKey(),
+                askingPrice: t.Number({ minimum: 0, maximum: LIMITS.askingPrice })
             })
         })
         .post('/purchase-used', async ({ body, user, set }) => {
@@ -128,9 +132,9 @@ export const libraryRoutes = new Elysia({ prefix: '/api/library' })
             }
         }, {
             body: t.Object({
-                sellerId: t.String({ minLength: 24, maxLength: 24 }),
-                ownershipToken: t.Optional(t.String({ minLength: 1, maxLength: 128 })),
-                gameKey: t.Optional(t.String({ minLength: 1, maxLength: 128 }))
+                sellerId: ObjectIdString(),
+                ownershipToken: t.Optional(BoundedString(LIMITS.token)),
+                gameKey: t.Optional(GameKey())
             })
         })
         .get('/my-games', async ({ user }) => {
@@ -151,7 +155,7 @@ export const libraryRoutes = new Elysia({ prefix: '/api/library' })
                 return { message: err.message };
             }
         }, {
-            body: t.Object({ gameKey: t.String({ minLength: 1 }) })
+            body: t.Object({ gameKey: GameKey() })
         })
         .post('/redeem', async ({ body, user, set }) => {
             const { key } = body;
@@ -162,7 +166,7 @@ export const libraryRoutes = new Elysia({ prefix: '/api/library' })
                 return { message: err.message };
             }
         }, {
-            body: t.Object({ key: t.String({ minLength: 1 }) })
+            body: t.Object({ key: GameKey() })
         })
         .post('/keys/generate', async ({ body, user, set }) => {
             if (!(user as any)?.isAdmin) {
@@ -170,28 +174,28 @@ export const libraryRoutes = new Elysia({ prefix: '/api/library' })
                 return { message: 'Admin access required' };
             }
             const { gameId, quantity, purpose } = body;
-            const qty = Number(quantity);
-            if (!Number.isInteger(qty) || qty < 1 || qty > 1000) {
-                set.status = 400;
-                return { message: 'quantity doit être un entier entre 1 et 1000' };
-            }
             try {
-                return await libraryService.generateKeys(gameId, qty, (user as any).id, purpose);
+                return await libraryService.generateKeys(gameId, quantity, (user as any).id, purpose);
             } catch (err: any) {
                 set.status = 400;
                 return { message: err.message };
             }
         }, {
             body: t.Object({
-                gameId: t.String({ minLength: 1 }),
-                quantity: t.Number({ minimum: 1, maximum: 1000 }),
-                purpose: t.Optional(t.String())
+                gameId: ObjectIdString(),
+                quantity: t.Integer({ minimum: 1, maximum: 1000 }),
+                purpose: t.Optional(t.Union(KEY_PURPOSES.map((purpose) => t.Literal(purpose))))
             })
         })
         .get('/keys', async ({ query, user }) => {
             // Need admin check ideally
-            const { gameId, used } = query as any;
-            return await libraryService.getGeneratedKeys(gameId, (user as any).id, used === 'true' ? true : (used === 'false' ? false : null));
+            const { gameId, used } = query;
+            return await libraryService.getGeneratedKeys(gameId ?? null, (user as any).id, used === 'true' ? true : (used === 'false' ? false : null));
+        }, {
+            query: t.Object({
+                gameId: t.Optional(ObjectIdString()),
+                used: t.Optional(t.String({ maxLength: 8 }))
+            })
         })
         .post('/install', async ({ body, user, set }) => {
             const { gameKey } = body;
@@ -202,7 +206,7 @@ export const libraryRoutes = new Elysia({ prefix: '/api/library' })
                 return { message: err.message };
             }
         }, {
-            body: t.Object({ gameKey: t.String({ minLength: 1 }) })
+            body: t.Object({ gameKey: GameKey() })
         })
         .post('/add-manual', async ({ body, user, set }) => {
             const { gameKey, gameData } = body;
@@ -214,8 +218,12 @@ export const libraryRoutes = new Elysia({ prefix: '/api/library' })
             }
         }, {
             body: t.Object({
-                gameKey: t.String({ minLength: 1 }),
-                gameData: t.Optional(t.Any())
+                gameKey: GameKey(),
+                gameData: t.Optional(t.Object({
+                    exe_path: NullableText(1024),
+                    game_name: NullableText(LIMITS.shortText),
+                    description: NullableText(LIMITS.description)
+                }))
             })
         })
     )
@@ -231,4 +239,11 @@ export const libraryRoutes = new Elysia({ prefix: '/api/library' })
         };
 
         return await libraryService.getMarketplaceGames(filters, authUser ? (authUser as any).id : null);
+    }, {
+        query: t.Object({
+            minPrice: PriceFilterQuery(),
+            maxPrice: PriceFilterQuery(),
+            genre: t.Optional(t.String({ maxLength: 64 })),
+            sort: t.Optional(t.String({ maxLength: 32 }))
+        })
     });

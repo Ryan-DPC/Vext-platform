@@ -55,6 +55,8 @@ Ce document centralise les tâches, bugs et améliorations pour le projet **Vext
 
 - [x] **Validation des Inputs (routes secondaires & WebSocket)** : Schémas `t.Object` sur `chat`, `lobby`, `game-categories`, `game-ownership` et `stick-arena` (`apps/backend/src/utils/validation.ts`), et validation TypeBox des événements WS chat, lobby et stick-arena (`apps/server/src/utils/wsValidation.ts`).
 
+- [x] **Validation des Inputs (toutes les routes)** : corps, paramètres d'URL et de recherche typés et bornés sur l'ensemble de l'API. `apps/backend/src/features/route-schemas.test.ts` échoue si une nouvelle route oublie son schéma, et vérifie que les requêtes des apps déjà installées restent acceptées.
+
 - [x] **Validation & Durcissement API** : Swagger restreint hors production (`apps/backend/src/index.ts`) et schémas `t.Object` ajoutés sur `items`, `friends`, `groups` et `library`.
 
 - [x] **CORS & Rate-Limiting WebSocket** : Origines CORS de `apps/server/src/index.ts` alignées sur `apps/backend` (`tauri://localhost`, `CORS_ORIGINS`) et rate-limiter ajouté sur `apps/server/src/socket.handlers.ts`.

@@ -43,11 +43,11 @@ describe('autorisations des routes sensibles', () => {
     });
 
     test('génération de clés : interdite aux non-admins', async () => {
-        expect((await call(libraryRoutes, 'POST', '/api/library/keys/generate', user, { gameId: 'x', quantity: 5 })).status).toBe(403);
+        expect((await call(libraryRoutes, 'POST', '/api/library/keys/generate', user, { gameId: '000000000000000000000001', quantity: 5 })).status).toBe(403);
     });
 
     test('archivage d\'objet : interdit aux non-admins', async () => {
-        expect((await call(itemsRoutes, 'DELETE', '/api/items/abc', user)).status).toBe(403);
+        expect((await call(itemsRoutes, 'DELETE', '/api/items/000000000000000000000001', user)).status).toBe(403);
     });
 
     test('actions de lobby : connexion requise', async () => {

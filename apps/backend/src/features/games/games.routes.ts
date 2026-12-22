@@ -5,6 +5,21 @@ import { Elysia, t } from 'elysia';
 import { authPlugin } from '../../utils/auth';
 import { GamesService, type GameSearchFilters } from './games.service';
 import { errorResponse } from '../../utils/error';
+import { BoundedString, GameIdentifier, LIMITS, OptionalHttpUrl } from '../../utils/validation';
+
+/** Values are parsed by `parseGameFilters`, which ignores the empty ones sent by the search form. */
+const gameFiltersQuery = t.Object({
+    q: t.Optional(t.String({ maxLength: LIMITS.searchText })),
+    search: t.Optional(t.String({ maxLength: LIMITS.searchText })),
+    genre: t.Optional(t.String({ maxLength: 64 })),
+    minPrice: t.Optional(t.String({ maxLength: 16 })),
+    maxPrice: t.Optional(t.String({ maxLength: 16 })),
+    minRating: t.Optional(t.String({ maxLength: 16 })),
+    sort: t.Optional(t.String({ maxLength: 32 }))
+});
+
+const gameParams = t.Object({ id: GameIdentifier() });
+const VersionText = () => t.Optional(t.String({ maxLength: 64 }));
 
 function parseGameFilters(query: Record<string, string | undefined>): GameSearchFilters {
     const minPrice = query.minPrice !== undefined && query.minPrice !== '' ? Number(query.minPrice) : undefined;
@@ -25,16 +40,16 @@ function parseGameFilters(query: Record<string, string | undefined>): GameSearch
 export const gamesRoutes = new Elysia({ prefix: '/api/games' })
     .use(authPlugin)
     .get('/all', async ({ query }) => {
-        const filters = parseGameFilters(query as Record<string, string | undefined>);
+        const filters = parseGameFilters(query);
         const hasFilters = Object.values(filters).some((v) => v !== undefined);
         return hasFilters
             ? await GamesService.searchGames(filters)
             : await GamesService.getAllGames();
-    })
+    }, { query: gameFiltersQuery })
     .get('/search', async ({ query }) => {
-        const filters = parseGameFilters(query as Record<string, string | undefined>);
+        const filters = parseGameFilters(query);
         return await GamesService.searchGames(filters);
-    })
+    }, { query: gameFiltersQuery })
     .get('/:id', async ({ params: { id }, set }) => {
         try {
             const game = await GamesService.getGameByName(id);
@@ -47,7 +62,7 @@ export const gamesRoutes = new Elysia({ prefix: '/api/games' })
             set.status = 404;
             return errorResponse('ERR_NOT_FOUND', err.message);
         }
-    })
+    }, { params: gameParams })
     .get('/details/:id', async ({ params: { id }, user, set }) => {
         try {
             const userId = user ? (user as any).id : null;
@@ -56,7 +71,7 @@ export const gamesRoutes = new Elysia({ prefix: '/api/games' })
             set.status = 404;
             return errorResponse('ERR_NOT_FOUND', err.message);
         }
-    })
+    }, { params: gameParams })
     .get('/:id/manifest', async ({ params: { id }, set }) => {
         try {
             return await GamesService.getManifest(id);
@@ -64,7 +79,7 @@ export const gamesRoutes = new Elysia({ prefix: '/api/games' })
             set.status = 404;
             return errorResponse('ERR_NOT_FOUND', err.message);
         }
-    })
+    }, { params: gameParams })
     .get('/:id/manifest-url', async ({ params: { id }, set }) => {
         try {
             const url = await GamesService.getManifestUrl(id);
@@ -73,7 +88,7 @@ export const gamesRoutes = new Elysia({ prefix: '/api/games' })
             set.status = 404;
             return errorResponse('ERR_NOT_FOUND', err.message);
         }
-    })
+    }, { params: gameParams })
     .post('/add', async ({ body, user, set }) => {
         if (!user) {
             set.status = 401;
@@ -93,15 +108,16 @@ export const gamesRoutes = new Elysia({ prefix: '/api/games' })
         }
     }, {
         body: t.Object({
-            game_name: t.String(),
-            folder_name: t.String(),
-            description: t.Optional(t.String()),
-            genre: t.Optional(t.String()),
-            developer: t.Optional(t.String()),
-            price: t.Optional(t.Number()),
-            github_url: t.Optional(t.String()),
-            image_url: t.Optional(t.String()),
-            status: t.Optional(t.String())
+            game_name: BoundedString(LIMITS.gameName),
+            // Same characters as the hosted build directories (see game-files.routes.ts).
+            folder_name: t.String({ pattern: '^[A-Za-z0-9_-]{1,64}$' }),
+            description: t.Optional(t.String({ maxLength: LIMITS.description })),
+            genre: t.Optional(t.String({ maxLength: 64 })),
+            developer: t.Optional(t.String({ maxLength: LIMITS.gameName })),
+            price: t.Optional(t.Number({ minimum: 0, maximum: LIMITS.askingPrice })),
+            github_url: OptionalHttpUrl(),
+            image_url: t.Optional(t.String({ maxLength: LIMITS.url })),
+            status: t.Optional(t.String({ maxLength: 32 }))
         })
     })
     .post('/update', async ({ body, user, set }) => {
@@ -132,12 +148,12 @@ export const gamesRoutes = new Elysia({ prefix: '/api/games' })
         }
     }, {
         body: t.Object({
-            gameId: t.String(),
-            version: t.Optional(t.String()),
-            latestVersion: t.Optional(t.String()),
-            manifestUrl: t.Optional(t.String()),
-            zipUrl: t.Optional(t.String()),
-            downloadUrl: t.Optional(t.String())
+            gameId: GameIdentifier(),
+            version: VersionText(),
+            latestVersion: VersionText(),
+            manifestUrl: OptionalHttpUrl(),
+            zipUrl: OptionalHttpUrl(),
+            downloadUrl: OptionalHttpUrl()
         })
     })
     .post('/breachline/rooms', async ({ body, headers, set }) => {
@@ -184,6 +200,8 @@ export const gamesRoutes = new Elysia({ prefix: '/api/games' })
             return errorResponse('ERR_NOT_FOUND', 'Salon introuvable ou expiré');
         }
         return { success: true, code: room.code, hostIp: room.hostIp, port: room.port };
+    }, {
+        params: t.Object({ code: BoundedString(32) })
     });
 
 const BREACHLINE_ROOM_TTL_MS = 30 * 60 * 1000;
