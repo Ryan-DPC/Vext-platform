@@ -53,6 +53,12 @@ namespace Breachline.Tests
         }
 
         [Test]
+        public void BuildLoginJson_MatchesTheLoginRoute()
+        {
+            Assert.AreEqual("{\"username\":\"me@example.com\",\"password\":\"p\\\"w\"}", VextBridge.BuildLoginJson(" me@example.com ", "p\"w"));
+        }
+
+        [Test]
         public void BotInstance_NeverInheritsThePlayerToken()
         {
             var cfg = VextBridge.ParseLaunchContext(
