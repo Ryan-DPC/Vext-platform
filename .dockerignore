@@ -1,0 +1,15 @@
+# Keep the build context limited to what the backend and WebSocket images copy.
+**
+!package.json
+!bun.lock
+!packages
+!apps/backend
+!apps/server
+**/node_modules
+**/dist
+**/coverage
+**/.env
+**/.env.*
+**/*.log
+**/*.test.ts
+apps/backend/storage
