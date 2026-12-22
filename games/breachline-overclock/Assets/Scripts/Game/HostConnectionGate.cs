@@ -14,13 +14,24 @@ namespace Breachline.Game
         /// <summary>A Breachline client sends no connection payload; anything large is refused before parsing.</summary>
         public const int MaxPayloadBytes = 1024;
 
+        public const string RoomFullReason = "room full";
+
         public static int Refused { get; private set; }
+
+        /// <summary>
+        /// Turns approval on. The flag is part of the Netcode config hash, so clients must call this before
+        /// StartClient too: otherwise the host drops them with "possible NetworkConfig mismatch".
+        /// </summary>
+        public static void EnableApproval(NetworkManager networkManager)
+        {
+            if (networkManager != null) networkManager.NetworkConfig.ConnectionApproval = true;
+        }
 
         /// <summary>Enables approval on the network manager. Call before StartHost or StartServer.</summary>
         public static void Install(NetworkManager networkManager)
         {
             if (networkManager == null) return;
-            networkManager.NetworkConfig.ConnectionApproval = true;
+            EnableApproval(networkManager);
             networkManager.ConnectionApprovalCallback = (request, response) =>
             {
                 int connected = networkManager.ConnectedClientsIds.Count;
@@ -44,7 +55,7 @@ namespace Breachline.Game
         {
             if (isHostClient) return null;
             if (payloadBytes > MaxPayloadBytes) return "invalid payload";
-            if (connectedClients >= MaxClients) return "room full";
+            if (connectedClients >= MaxClients) return RoomFullReason;
             return null;
         }
     }
