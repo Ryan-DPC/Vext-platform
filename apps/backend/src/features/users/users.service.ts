@@ -98,12 +98,12 @@ export class UsersService {
             const user = await Users.getUserById(userId);
             if (!user) return null;
 
+            // Public profile: never expose another user's wallet/soft-currency balance (`tokens`).
             return {
                 id: user._id,
                 username: user.username,
                 profile_pic: user.profile_pic,
                 elo: user.elo || 1000,
-                tokens: user.tokens || 0,
                 created_at: user.created_at,
                 rank: user.rank || 'Joueur'
             };
