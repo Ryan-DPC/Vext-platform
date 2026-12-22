@@ -3,6 +3,7 @@ import { Elysia, t } from 'elysia';
 import { authPlugin } from '../../utils/auth';
 import { StatsService } from './stats.service';
 import { allowShared } from '../../utils/rateLimit';
+import { GameIdentifier, ObjectIdString } from '../../utils/validation';
 
 const MATCH_REPORTS_PER_USER_PER_HOUR = 60;
 const MAX_SCORE = 1000;
@@ -28,7 +29,7 @@ export const statsRoutes = new Elysia({ prefix: '/api/stats' })
         }
     }, {
         body: t.Object({
-            gameId: t.String()
+            gameId: GameIdentifier()
         })
     })
 
@@ -43,7 +44,7 @@ export const statsRoutes = new Elysia({ prefix: '/api/stats' })
         }
     }, {
         body: t.Object({
-            sessionId: t.String()
+            sessionId: ObjectIdString()
         })
     })
 
@@ -88,4 +89,6 @@ export const statsRoutes = new Elysia({ prefix: '/api/stats' })
             set.status = 500;
             return { message: error.message };
         }
+    }, {
+        params: t.Object({ gameId: GameIdentifier() })
     });

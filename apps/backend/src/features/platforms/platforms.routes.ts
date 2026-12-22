@@ -2,6 +2,8 @@ import { Elysia, t } from 'elysia';
 import { authPlugin } from '../../utils/auth';
 import { UserModel } from '@vext/database';
 
+const PlatformAccountText = () => t.Optional(t.String({ maxLength: 128 }));
+
 export const platformsRoutes = new Elysia({ prefix: '/api/platforms' })
     .use(authPlugin)
     .post('/epic/link/start', async ({ user, set }) => {
@@ -31,8 +33,8 @@ export const platformsRoutes = new Elysia({ prefix: '/api/platforms' })
         return { success: true, epic_id: epicId, epic_username: epicUsername };
     }, {
         body: t.Optional(t.Object({
-            epic_id: t.Optional(t.String()),
-            epic_username: t.Optional(t.String())
+            epic_id: PlatformAccountText(),
+            epic_username: PlatformAccountText()
         }))
     })
     .delete('/epic/link', async ({ user, set }) => {
@@ -60,8 +62,8 @@ export const platformsRoutes = new Elysia({ prefix: '/api/platforms' })
         return { success: true, ea_id: eaId, ea_username: eaUsername };
     }, {
         body: t.Optional(t.Object({
-            ea_id: t.Optional(t.String()),
-            ea_username: t.Optional(t.String())
+            ea_id: PlatformAccountText(),
+            ea_username: PlatformAccountText()
         }))
     })
     .delete('/ea/link', async ({ user, set }) => {

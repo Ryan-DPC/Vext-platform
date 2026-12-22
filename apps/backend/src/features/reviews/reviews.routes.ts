@@ -2,6 +2,9 @@ import { Elysia, t } from 'elysia';
 import { authPlugin } from '../../utils/auth';
 import { allowShared } from '../../utils/rateLimit';
 import { ReviewsService } from './reviews.service';
+import { GameIdentifier } from '../../utils/validation';
+
+const gameParams = t.Object({ id: GameIdentifier() });
 
 export const reviewsRoutes = new Elysia({ prefix: '/api/games' })
     .use(authPlugin)
@@ -13,7 +16,7 @@ export const reviewsRoutes = new Elysia({ prefix: '/api/games' })
             set.status = 500;
             return { message: error.message };
         }
-    })
+    }, { params: gameParams })
     .post('/:id/reviews', async ({ params: { id }, body, user, set }) => {
         if (!user || typeof user.id !== 'string') {
             set.status = 401;
@@ -36,6 +39,7 @@ export const reviewsRoutes = new Elysia({ prefix: '/api/games' })
             return { message: error.message };
         }
     }, {
+        params: gameParams,
         // Integer 1..5 only. The previous `{ min, max }` keys were ignored by TypeBox,
         // so non-integer ratings used to reach the service and skew a game's average.
         body: t.Object({

@@ -13,6 +13,7 @@ import {
     type IssuedVerification
 } from '../../services/emailVerification.service';
 import { sanitizeAuthUser } from './qr-auth.service';
+import { LIMITS } from '../../utils/validation';
 import { renderVerifyConfirmPage, renderVerifyResultPage } from './verifyEmailPages';
 import {
     changeUserPassword,
@@ -116,7 +117,7 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
     }, {
         body: t.Object({
             username: t.String({ minLength: 2, maxLength: 32 }),
-            email: t.String({ format: 'email' }),
+            email: t.String({ format: 'email', maxLength: LIMITS.email }),
             password: t.String({ minLength: PASSWORD_MIN_LENGTH, maxLength: PASSWORD_MAX_LENGTH }),
             tag: t.String({ minLength: 3, maxLength: 4 })
         })
@@ -182,8 +183,9 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
         };
     }, {
         body: t.Object({
-            username: t.String(),
-            password: t.String()
+            // A username or an e-mail. Wide bounds: older accounts may exceed the current password limit.
+            username: t.String({ maxLength: LIMITS.email }),
+            password: t.String({ maxLength: 1024 })
         })
     })
     .post('/verify-code', async ({ body, set, headers }) => {
@@ -223,9 +225,13 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
         };
     }, {
         body: t.Object({
-            email: t.String(),
-            code: t.String(),
-            purpose: t.Optional(t.String())
+            email: t.String({ maxLength: LIMITS.email }),
+            code: t.String({ maxLength: 16 }),
+            purpose: t.Optional(t.Union([
+                t.Literal('email_verify'),
+                t.Literal('password_reset'),
+                t.Literal('email_change')
+            ]))
         })
     })
     .post('/resend-code', async ({ body, set, headers }) => {
@@ -261,8 +267,8 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
         return genericAnswer;
     }, {
         body: t.Object({
-            email: t.String(),
-            purpose: t.Optional(t.String())
+            email: t.String({ maxLength: LIMITS.email }),
+            purpose: t.Optional(t.String({ maxLength: 32 }))
         })
     })
     .post('/verification-status', async ({ body, set, headers }) => {
@@ -363,10 +369,10 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
             headers: HTML_HEADERS
         });
     }, {
-        query: t.Object({ token: t.Optional(t.String()) })
+        query: t.Object({ token: t.Optional(t.String({ maxLength: 256 })) })
     })
     .post('/verify-email', async ({ body, headers }) => {
-        const token = String((body as any)?.token || '');
+        const token = body?.token || '';
         if (!(await allowShared(`verify-email:${clientIp(headers)}`, 30, 15 * 60_000))) {
             return new Response(renderVerifyResultPage('rate-limited'), { headers: HTML_HEADERS });
         }
@@ -374,4 +380,6 @@ export const authRoutes = new Elysia({ prefix: '/api/auth' })
         return new Response(renderVerifyResultPage(result.status, result.status === 'verified' ? result.username : undefined), {
             headers: HTML_HEADERS
         });
+    }, {
+        body: t.Optional(t.Object({ token: t.Optional(t.String({ maxLength: 256 })) }))
     });

@@ -55,6 +55,18 @@ export function statusToErrorCode(status: number): ErrorCode {
     }
 }
 
+/**
+ * One readable sentence naming the first invalid field. Clients display `message` as is, and the
+ * raw Elysia message is a JSON dump of the schema and of the submitted values, passwords included.
+ */
+export function validationMessage(error: unknown): string {
+    const path = (error as { valueError?: { path?: unknown } } | null)?.valueError?.path;
+    const field = typeof path === 'string' ? path.split('/').filter(Boolean).join('.') : '';
+    return field
+        ? `Requête invalide : le champ « ${field} » est manquant ou incorrect.`
+        : 'Requête invalide.';
+}
+
 export function elysiaErrorHandler({
     code,
     error,
@@ -71,11 +83,7 @@ export function elysiaErrorHandler({
 
     if (code === 'VALIDATION') {
         set.status = 422;
-        const message =
-            error instanceof Error && error.message
-                ? error.message
-                : 'Validation error';
-        return errorResponse('ERR_VALIDATION', message);
+        return errorResponse('ERR_VALIDATION', validationMessage(error));
     }
 
     if (code === 'NOT_FOUND') {

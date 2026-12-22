@@ -2,6 +2,7 @@ import { Elysia, t } from 'elysia';
 import { authPlugin } from '../../utils/auth';
 import { Users } from '@vext/database';
 import { SteamService } from './steam.service';
+import { LIMITS } from '../../utils/validation';
 
 function renderCallbackHtml(success: boolean, title: string, message: string) {
     const color = success ? '#00e676' : '#ff5c9e';
@@ -107,7 +108,7 @@ export const steamRoutes = new Elysia({ prefix: '/api/steam' })
             set.status = 401;
             return { success: false, message: 'Unauthorized' };
         }
-        const { steamIdOrUrl } = body as { steamIdOrUrl: string };
+        const { steamIdOrUrl } = body;
         const steamId = await SteamService.resolveSteamIdInput(steamIdOrUrl);
         if (!steamId) {
             set.status = 400;
@@ -132,7 +133,7 @@ export const steamRoutes = new Elysia({ prefix: '/api/steam' })
         };
     }, {
         body: t.Object({
-            steamIdOrUrl: t.String()
+            steamIdOrUrl: t.String({ maxLength: LIMITS.url })
         })
     })
     .delete('/link', async ({ user, set }) => {
@@ -163,7 +164,7 @@ export const steamRoutes = new Elysia({ prefix: '/api/steam' })
             };
         }
 
-        const force = String((query as any).refresh || '') === '1';
+        const force = query.refresh === '1';
         const result = await SteamService.fetchOwnedGames(steamId, force);
         return {
             success: true,
@@ -172,4 +173,6 @@ export const steamRoutes = new Elysia({ prefix: '/api/steam' })
             steam_username: dbUser.steam_username || null,
             ...result
         };
+    }, {
+        query: t.Object({ refresh: t.Optional(t.String({ maxLength: 8 })) })
     });

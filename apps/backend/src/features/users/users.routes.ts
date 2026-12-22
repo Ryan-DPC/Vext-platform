@@ -5,10 +5,19 @@ import { UsersService } from './users.service';
 import { BadgesService } from './badges.service';
 import { registerPushToken, removePushToken } from '@vext/database';
 import { detectImageExt } from '../../utils/media';
+import { GameIdentifier, LIMITS, NullableText, ObjectIdString } from '../../utils/validation';
 import fs from 'fs';
 import path from 'path';
 
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
+
+const userParams = t.Object({ userId: ObjectIdString() });
+/**
+ * Elysia turns a non-object value into `{}` when every property is optional. These objects replace
+ * the stored ones, so an empty one would silently erase the user's links or preferences.
+ */
+const NON_EMPTY = { minProperties: 1 };
+const PreferenceFlag = () => t.Optional(t.Union([t.Boolean(), t.Null()]));
 
 export const usersRoutes = new Elysia({ prefix: '/api/users' })
     .use(authPlugin)
@@ -37,12 +46,21 @@ export const usersRoutes = new Elysia({ prefix: '/api/users' })
         }
     }, {
         body: t.Object({
-            username: t.Optional(t.String()),
-            email: t.Optional(t.String()),
-            language: t.Optional(t.String()),
-            bio: t.Optional(t.String()),
-            social_links: t.Optional(t.Any()), // Using Any for flexibility, could be Record
-            notification_preferences: t.Optional(t.Any()),
+            // The service checks the username and e-mail formats and explains what is wrong.
+            username: t.Optional(t.String({ maxLength: 64 })),
+            email: t.Optional(t.String({ maxLength: LIMITS.email })),
+            language: t.Optional(t.String({ maxLength: 32 })),
+            bio: t.Optional(t.String({ maxLength: LIMITS.description })),
+            social_links: t.Optional(t.Object({
+                twitter: NullableText(LIMITS.shortText),
+                discord: NullableText(LIMITS.shortText),
+                website: NullableText(LIMITS.url)
+            }, NON_EMPTY)),
+            notification_preferences: t.Optional(t.Object({
+                email_updates: PreferenceFlag(),
+                push_notifications: PreferenceFlag(),
+                marketing_emails: PreferenceFlag()
+            }, NON_EMPTY)),
             currentPassword: t.Optional(t.String({ maxLength: 128 }))
         })
     })
@@ -125,7 +143,7 @@ export const usersRoutes = new Elysia({ prefix: '/api/users' })
         }
     }, {
         query: t.Object({
-            q: t.String() // search term
+            q: t.String({ maxLength: LIMITS.searchText })
         })
     })
 
@@ -158,7 +176,7 @@ export const usersRoutes = new Elysia({ prefix: '/api/users' })
         }
     }, {
         body: t.Object({
-            gameId: t.String()
+            gameId: GameIdentifier()
         })
     })
     .delete('/wishlist/:gameId', async ({ user, params: { gameId }, set }) => {
@@ -168,7 +186,7 @@ export const usersRoutes = new Elysia({ prefix: '/api/users' })
             set.status = 500;
             return { message: error.message };
         }
-    })
+    }, { params: t.Object({ gameId: GameIdentifier() }) })
 
     // ELO
     .get('/:userId/elo', async ({ params: { userId }, set }) => {
@@ -178,7 +196,7 @@ export const usersRoutes = new Elysia({ prefix: '/api/users' })
             set.status = 404;
             return { message: error.message };
         }
-    })
+    }, { params: userParams })
     .put('/elo', async ({ user, body, set }) => {
         // Fixer librement son propre ELO = tricher au classement : réservé aux admins
         if (!(user as any)?.isAdmin) {
@@ -194,7 +212,7 @@ export const usersRoutes = new Elysia({ prefix: '/api/users' })
         }
     }, {
         body: t.Object({
-            newElo: t.Number()
+            newElo: t.Integer({ minimum: 0, maximum: 10_000 })
         })
     })
 
@@ -230,7 +248,7 @@ export const usersRoutes = new Elysia({ prefix: '/api/users' })
             set.status = 500;
             return { message: error.message };
         }
-    })
+    }, { params: userParams })
 
     // Public Profile
     .get('/:userId', async ({ params: { userId }, set }) => {
@@ -245,5 +263,5 @@ export const usersRoutes = new Elysia({ prefix: '/api/users' })
             set.status = 500;
             return { message: error.message };
         }
-    });
+    }, { params: userParams });
 

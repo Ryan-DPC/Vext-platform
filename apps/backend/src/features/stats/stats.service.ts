@@ -159,7 +159,10 @@ export class StatsService {
     }
 
     static async getGameStats(userId: string, gameId: string) {
-        const stats = await UserGameStats.findOne({ userId, gameId }).lean();
+        // Aggregated stats only exist for games stored in the database, not for folder names.
+        const stats = mongoose.isValidObjectId(gameId)
+            ? await UserGameStats.findOne({ userId, gameId }).lean()
+            : null;
         if (!stats) return { totalPlaytime: 0, lastPlayed: null, achievements: [] };
 
         return {

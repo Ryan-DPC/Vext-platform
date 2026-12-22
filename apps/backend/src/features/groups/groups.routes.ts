@@ -9,7 +9,14 @@ import { STICKER_IDS } from '../chat/chat.stickers';
 import { deleteStoredMediaFile, detectImageExt, storeMediaFile } from '../../utils/media';
 import { detectAudioExt } from '../../utils/audio';
 import { allowShared } from '../../utils/rateLimit';
-import { OBJECT_ID_PATTERN } from '../../utils/validation';
+import {
+    BoundedString,
+    LIMITS,
+    LimitQuery,
+    OBJECT_ID_PATTERN,
+    ObjectIdString,
+    OptionalHttpUrl
+} from '../../utils/validation';
 import { logger } from '../../utils/logger';
 
 export const MAX_GROUP_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -112,6 +119,10 @@ function deliverGroupMessage(groupId: string, user: any, message: any, group: an
     return payload;
 }
 
+const groupParams = t.Object({ groupId: ObjectIdString() });
+// The service checks the token format and answers 404, which clients show as an unknown invitation.
+const inviteParams = t.Object({ token: BoundedString(LIMITS.token) });
+
 export const groupsRoutes = new Elysia({ prefix: '/api/groups' })
     .use(authPlugin)
     .guard({
@@ -142,9 +153,9 @@ export const groupsRoutes = new Elysia({ prefix: '/api/groups' })
             }
         }, {
             body: t.Object({
-                name: t.String({ minLength: 1 }),
-                description: t.Optional(t.String()),
-                iconUrl: t.Optional(t.String())
+                name: BoundedString(100),
+                description: t.Optional(t.String({ maxLength: 500 })),
+                iconUrl: OptionalHttpUrl()
             })
         })
 
@@ -161,7 +172,7 @@ export const groupsRoutes = new Elysia({ prefix: '/api/groups' })
                 set.status = typeof err?.status === 'number' ? err.status : 400;
                 return { message: err?.message || 'Invitation introuvable' };
             }
-        })
+        }, { params: inviteParams })
 
         // Accept group invitation by token
         .post('/invites/:token/accept', async ({ params: { token }, user, set }) => {
@@ -184,7 +195,7 @@ export const groupsRoutes = new Elysia({ prefix: '/api/groups' })
                 set.status = typeof err?.status === 'number' ? err.status : 400;
                 return { message: err?.message || "Impossible d'accepter l'invitation" };
             }
-        })
+        }, { params: inviteParams })
 
         // Decline group invitation by token
         .post('/invites/:token/decline', async ({ params: { token }, user, set }) => {
@@ -196,7 +207,7 @@ export const groupsRoutes = new Elysia({ prefix: '/api/groups' })
                 set.status = typeof err?.status === 'number' ? err.status : 400;
                 return { message: err?.message || "Impossible de refuser l'invitation" };
             }
-        })
+        }, { params: inviteParams })
 
         // Get group details
         .get('/:groupId', async ({ params: { groupId }, user, set }) => {
@@ -206,7 +217,7 @@ export const groupsRoutes = new Elysia({ prefix: '/api/groups' })
                 set.status = 404;
                 return { message: err.message };
             }
-        })
+        }, { params: groupParams })
 
         // Invite member (creates a pending invite and delivers the invite link via DM)
         .post('/:groupId/invite', async ({ params: { groupId }, body, user, set }) => {
@@ -240,7 +251,8 @@ export const groupsRoutes = new Elysia({ prefix: '/api/groups' })
                 return { message: err.message };
             }
         }, {
-            body: t.Object({ friendId: t.String({ minLength: 1 }) })
+            params: groupParams,
+            body: t.Object({ friendId: ObjectIdString() })
         })
 
         // Leave group
@@ -259,7 +271,7 @@ export const groupsRoutes = new Elysia({ prefix: '/api/groups' })
                 set.status = 400;
                 return { message: err.message };
             }
-        })
+        }, { params: groupParams })
 
         // Delete group
         .delete('/:groupId', async ({ params: { groupId }, user, set }) => {
@@ -275,7 +287,7 @@ export const groupsRoutes = new Elysia({ prefix: '/api/groups' })
                 set.status = 403;
                 return { message: err.message };
             }
-        })
+        }, { params: groupParams })
 
         // Send a message over HTTP (fallback when the WebSocket is unavailable)
         .post('/:groupId/messages', async ({ params: { groupId }, body, user, set }) => {
@@ -294,6 +306,7 @@ export const groupsRoutes = new Elysia({ prefix: '/api/groups' })
                 return { message: err.message };
             }
         }, {
+            params: groupParams,
             body: t.Object({ content: t.String({ minLength: 1, maxLength: 2000 }) })
         })
 
@@ -417,12 +430,14 @@ export const groupsRoutes = new Elysia({ prefix: '/api/groups' })
 
         // Get messages
         .get('/:groupId/messages', async ({ params: { groupId }, query, user, set }) => {
-            const limit = query.limit ? parseInt(query.limit as string) : 50;
             try {
-                return await GroupsService.getMessages(groupId, (user as any).id, limit);
+                return await GroupsService.getMessages(groupId, (user as any).id, query.limit);
             } catch (err: any) {
                 set.status = 403;
                 return { message: err.message };
             }
+        }, {
+            params: groupParams,
+            query: t.Object({ limit: LimitQuery(100) })
         })
     );
