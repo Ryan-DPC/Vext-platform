@@ -1,0 +1,16 @@
+title = "Vext gitleaks config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Known false positives: documentation examples, dependency lockfile checksums and test fixtures"
+paths = [
+  '''.*\.spec\.ts$''',
+  '''.*\.test\.ts$''',
+  '''.*Podfile\.lock$''',
+]
+regexes = [
+  # RFC 6455 sample WebSocket key used in curl documentation examples.
+  '''dGhlIHNhbXBsZSBub25jZQ==''',
+]
