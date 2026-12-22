@@ -1,5 +1,6 @@
 # relay.hoopslive.ch -> relay-app (/opt/relay, not versioned in a repo yet).
 http://relay.{$DOMAIN}, https://relay.{$DOMAIN} {
+	import access_log
 	encode zstd gzip
 
 	header {

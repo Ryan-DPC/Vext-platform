@@ -6,6 +6,41 @@
 	email {$ACME_EMAIL}
 	# Cloudflare "Flexible" compatibility: serve :80 without forcing HTTPS.
 	auto_https disable_redirects
+
+	# Visit log of every site that imports `access_log`, kept 7 days in the
+	# caddy_data volume. Secrets never reach the disk: all headers are dropped
+	# (cookies, Authorization, Referer, Location) and secrets in URLs are masked.
+	log access {
+		include http.log.access http.log.error
+		output file /data/logs/access.log {
+			roll_at 00:00
+			roll_size 50MiB
+			roll_keep 20
+			roll_keep_for 7d
+		}
+		format filter {
+			request>headers delete
+			request>tls delete
+			resp_headers delete
+			request>uri multi_regexp {
+				regexp "(?i)([?&][^=&]*(?:token|code|secret|password|key|state|preview|email|jwt|auth|session|ticket|sig)[^=&]*=)[^&]*" "${1}REDACTED"
+				regexp "(?i)(/hl-obs/|/invites?/)[^/?]+" "${1}REDACTED"
+				regexp "eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]*)?" "REDACTED"
+			}
+			wrap json
+		}
+	}
+	# Requests only go to the filtered log above, never to `docker logs`.
+	log default {
+		exclude http.log.access http.log.error
+	}
+}
+
+# Imported by each site block. Deliberately a snippet: a site cannot turn on
+# logging on an edge that does not have the filtered logger yet.
+(access_log) {
+	log
+	log_append user_agent {http.request.header.User-Agent}
 }
 
 import /etc/caddy/sites/*.caddy
