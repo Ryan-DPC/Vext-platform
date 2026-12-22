@@ -3,15 +3,22 @@ import { Elysia, t } from 'elysia';
 import { authPlugin } from '../../utils/auth';
 import { itemsService } from './items.service';
 
+const storeQuerySchema = t.Object({
+    type: t.Optional(t.String({ maxLength: 40 })),
+    item_type: t.Optional(t.String({ maxLength: 40 })),
+    rarity: t.Optional(t.String({ maxLength: 40 })),
+    game_id: t.Optional(t.String({ maxLength: 64 })),
+    is_archived: t.Optional(t.String({ maxLength: 8 }))
+});
+
 export const itemsRoutes = new Elysia({ prefix: '/api/items' })
     .use(authPlugin)
     .get('/all', async ({ user, query }) => {
-        // Build filters? The route just calls getAll.
         return await itemsService.getAll(user ? (user as any).id : null, query);
-    })
-    .get('/store', async ({ user, query }) => { // Alias
+    }, { query: storeQuerySchema })
+    .get('/store', async ({ user, query }) => {
         return await itemsService.getAll(user ? (user as any).id : null, query);
-    })
+    }, { query: storeQuerySchema })
     .get('/search', async ({ query }) => {
         const { q } = query as any;
         return await itemsService.searchItems(q || '');
