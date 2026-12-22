@@ -47,8 +47,9 @@ requests to all sites end up in one JSON file per day:
 - Rotation at 00:00 UTC or 50 MiB, at most 20 archives, so it can never fill the disk.
 - Kept: time, IP address, method, host, URL, status, size, duration, user agent.
 - Never written: headers (cookies, `Authorization`, `Referer`, `Location`) and
-  secrets in URLs (tokens, codes, preview and OBS secrets, invite links), shown as
-  `REDACTED`. A new route with a secret in its path needs a line in `Caddyfile`.
+  secrets in URLs (tokens, codes, preview and OBS secrets, invite links, any
+  parameter value of 24 or more plain characters), shown as `REDACTED`. The same
+  filter applies to `docker logs edge-caddy`. A new route with a secret in its path needs a line in `Caddyfile`.
 - The file contains IP addresses: do not copy it off the VPS or to R2.
 
 ```bash

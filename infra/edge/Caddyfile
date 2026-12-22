@@ -2,14 +2,32 @@
 # sites/, owned by the project that serves it. Routes that must sit inside
 # another project's site block (e.g. /vext/* on hoopslive.ch) live under
 # routes/ and are imported by that site block.
+
+# Secrets never reach a log: all headers are dropped (cookies, Authorization,
+# Referer, Location) and secrets in URLs are masked. The 24-character rule
+# catches tokens carried by a parameter whose name is not listed.
+(redacted_format) {
+	format filter {
+		request>headers delete
+		request>tls delete
+		resp_headers delete
+		request>uri multi_regexp {
+			regexp "(?i)([?&](?:k|[^=&]*(?:token|code|secret|password|key|state|preview|email|jwt|auth|session|ticket|sig)[^=&]*)=)[^&]*" "${1}REDACTED"
+			regexp "([?&][^=&]+=)[A-Za-z0-9_-]{24,}[^&]*" "${1}REDACTED"
+			regexp "(?i)(/hl-obs/|/invites?/)[^/?]+" "${1}REDACTED"
+			regexp "eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]*)?" "REDACTED"
+		}
+		wrap json
+	}
+}
+
 {
 	email {$ACME_EMAIL}
 	# Cloudflare "Flexible" compatibility: serve :80 without forcing HTTPS.
 	auto_https disable_redirects
 
 	# Visit log of every site that imports `access_log`, kept 7 days in the
-	# caddy_data volume. Secrets never reach the disk: all headers are dropped
-	# (cookies, Authorization, Referer, Location) and secrets in URLs are masked.
+	# caddy_data volume, without secrets (see redacted_format).
 	log access {
 		include http.log.access http.log.error
 		output file /data/logs/access.log {
@@ -18,20 +36,12 @@
 			roll_keep 20
 			roll_keep_for 7d
 		}
-		format filter {
-			request>headers delete
-			request>tls delete
-			resp_headers delete
-			request>uri multi_regexp {
-				regexp "(?i)([?&][^=&]*(?:token|code|secret|password|key|state|preview|email|jwt|auth|session|ticket|sig)[^=&]*=)[^&]*" "${1}REDACTED"
-				regexp "(?i)(/hl-obs/|/invites?/)[^/?]+" "${1}REDACTED"
-				regexp "eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]*)?" "REDACTED"
-			}
-			wrap json
-		}
+		import redacted_format
 	}
-	# Requests only go to the filtered log above, never to `docker logs`.
+	# Requests go to the log above, not to `docker logs`. Caddy's own warnings
+	# (e.g. an interrupted stream) can still quote a request, hence the filter.
 	log default {
+		import redacted_format
 		exclude http.log.access http.log.error
 	}
 }
@@ -40,7 +50,7 @@
 # logging on an edge that does not have the filtered logger yet.
 (access_log) {
 	log
-	log_append user_agent {http.request.header.User-Agent}
+	log_append <user_agent {http.request.header.User-Agent}
 }
 
 import /etc/caddy/sites/*.caddy
