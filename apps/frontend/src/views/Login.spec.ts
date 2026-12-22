@@ -196,7 +196,7 @@ describe('Login.vue (QR Quick Auth)', () => {
             challengeId: 'chal-1',
             pollSecret: 'sec-1'
         })
-        expect(loginWithTokenSpy).toHaveBeenCalledWith('jwt-qr-token', false, {
+        expect(loginWithTokenSpy).toHaveBeenCalledWith('jwt-qr-token', true, {
             id: 'u1',
             username: 'Ryan#0001'
         }, 'refresh-qr-token')
@@ -281,7 +281,7 @@ describe('Login.vue (QR Quick Auth)', () => {
         await w.find('form').trigger('submit.prevent')
         await flushPromises()
 
-        expect(loginSpy).toHaveBeenCalledWith('Ryan#0001', 'secret123', false)
+        expect(loginSpy).toHaveBeenCalledWith('Ryan#0001', 'secret123', true)
         expect(pushMock).toHaveBeenCalledWith('/home')
     })
 })
