@@ -10,13 +10,39 @@ interface LobbyPlayer {
     userId: string;
 }
 
+/** Bounds of the in-memory store: every lobby lives in the API process memory. */
+export const LOBBY_LIMITS = {
+    maxLobbies: 5_000,
+    maxLobbiesPerUser: 3,
+    maxPlayersPerLobby: 10,
+    ttlMs: 6 * 60 * 60 * 1000
+} as const;
+
+interface Lobby {
+    players: LobbyPlayer[];
+    createdAt: number;
+    timeout: ReturnType<typeof setTimeout> | null;
+}
+
+export type JoinLobbyResult = 'joined' | 'not_found' | 'full';
+
 // In-memory lobby store
 class LobbyStore {
     // Prototype-less map: a lobby id such as "constructor" or "__proto__" must not resolve to an inherited property.
-    private lobbies: { [key: string]: any } = Object.create(null);
+    private lobbies: { [key: string]: Lobby } = Object.create(null);
 
-    createLobby(socketId: string, userId: string) {
-        const lobbyId = Math.random().toString(36).substring(2, 8);
+    /** Creates a lobby, or returns null when the caller or the server already holds too many. */
+    createLobby(socketId: string, userId: string): string | null {
+        this.removeExpired();
+        const ids = Object.keys(this.lobbies);
+        if (ids.length >= LOBBY_LIMITS.maxLobbies) return null;
+        const owned = ids.filter((id) => this.lobbies[id].players[0]?.userId === userId).length;
+        if (owned >= LOBBY_LIMITS.maxLobbiesPerUser) return null;
+
+        let lobbyId: string;
+        do {
+            lobbyId = crypto.randomBytes(6).toString('base64url').slice(0, 8);
+        } while (this.lobbies[lobbyId]);
         this.lobbies[lobbyId] = {
             players: [{ socketId, userId }],
             createdAt: Date.now(),
@@ -25,12 +51,14 @@ class LobbyStore {
         return lobbyId;
     }
 
-    joinLobby(lobbyId: string, socketId: string, userId: string) {
-        if (this.lobbies[lobbyId]) {
-            this.lobbies[lobbyId].players.push({ socketId, userId });
-            return true;
-        }
-        return false;
+    /** Adds a player once; a full or expired lobby refuses new players. */
+    joinLobby(lobbyId: string, socketId: string, userId: string): JoinLobbyResult {
+        const lobby = this.lobbies[lobbyId];
+        if (!lobby || this.isExpired(lobby)) return 'not_found';
+        if (lobby.players.some((p) => p.socketId === socketId && p.userId === userId)) return 'joined';
+        if (lobby.players.length >= LOBBY_LIMITS.maxPlayersPerLobby) return 'full';
+        lobby.players.push({ socketId, userId });
+        return 'joined';
     }
 
     /** Removes a player entry; only the user who added it may do so. */
@@ -65,6 +93,17 @@ class LobbyStore {
     getLobby(lobbyId: string) {
         return this.lobbies[lobbyId] || null;
     }
+
+    private isExpired(lobby: Lobby) {
+        return Date.now() - lobby.createdAt > LOBBY_LIMITS.ttlMs;
+    }
+
+    /** Drops lobbies older than the TTL: a client that crashes never calls leave. */
+    private removeExpired() {
+        for (const lobbyId in this.lobbies) {
+            if (this.isExpired(this.lobbies[lobbyId])) delete this.lobbies[lobbyId];
+        }
+    }
 }
 
 const lobbyStore = new LobbyStore();
@@ -75,7 +114,7 @@ export class LobbyService {
         return lobbyStore.createLobby(socketId, userId);
     }
 
-    static joinLobby(lobbyId: string, socketId: string, userId: string) {
+    static joinLobby(lobbyId: string, socketId: string, userId: string): JoinLobbyResult {
         return lobbyStore.joinLobby(lobbyId, socketId, userId);
     }
 

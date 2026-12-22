@@ -158,6 +158,7 @@ namespace Breachline.UI
             if (VextBridge.Config.BotHost)
             {
                 if (transport != null) transport.SetConnectionData("0.0.0.0", 7777);
+                Breachline.Game.HostConnectionGate.Install(nm);
                 nm.StartHost();
                 Debug.Log("[Bot] Hôte démarré sur le port 7777");
                 // L'hôte bot se ferme quand le joueur humain est parti
@@ -191,10 +192,12 @@ namespace Breachline.UI
                         yield break;
                     }
                     if (transport != null) transport.SetConnectionData(VextBridge.Config.BotJoinAddress, 7777);
+                    Breachline.Game.HostConnectionGate.EnableApproval(nm);
                     nm.StartClient();
                     Debug.Log($"[Bot] Connexion à {VextBridge.Config.BotJoinAddress}:7777…");
                     float until = Time.realtimeSinceStartup + 5f;
                     while (Time.realtimeSinceStartup < until && !nm.IsConnectedClient) yield return null;
+                    if (!nm.IsConnectedClient && !string.IsNullOrEmpty(nm.DisconnectReason)) Debug.Log($"[Bot] Refusé par l'hôte : {nm.DisconnectReason}");
                     if (!nm.IsConnectedClient && nm.IsListening) nm.Shutdown();
                     yield return new WaitForSecondsRealtime(1f);
                 }
@@ -509,6 +512,7 @@ namespace Breachline.UI
             var transport = nm.GetComponent<UnityTransport>();
             if (transport != null) transport.SetConnectionData("0.0.0.0", 7777);
             _hostedRoomCode = string.Empty;
+            Breachline.Game.HostConnectionGate.Install(nm);
             nm.StartHost();
             if (!publishRoom) return;
             SetMenuStatus("Création du salon en ligne…");
@@ -569,12 +573,20 @@ namespace Breachline.UI
                 yield return null;
                 if (transport != null) transport.SetConnectionData(ip, 7777);
                 _hostedRoomCode = string.Empty;
+                Breachline.Game.HostConnectionGate.EnableApproval(nm);
                 nm.StartClient();
                 float until = Time.realtimeSinceStartup + 5f;
                 while (Time.realtimeSinceStartup < until && !nm.IsConnectedClient) yield return null;
                 if (nm.IsConnectedClient)
                 {
                     SetMenuStatus("");
+                    _joinRoutine = null;
+                    yield break;
+                }
+                if (nm.DisconnectReason == Breachline.Game.HostConnectionGate.RoomFullReason)
+                {
+                    if (nm.IsListening) nm.Shutdown();
+                    SetMenuStatus("Salon complet : impossible de rejoindre cette partie.");
                     _joinRoutine = null;
                     yield break;
                 }

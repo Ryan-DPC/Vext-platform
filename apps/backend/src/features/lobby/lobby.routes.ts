@@ -3,6 +3,9 @@ import { Elysia, t } from 'elysia';
 import { authPlugin } from '../../utils/auth';
 import { lobbyService } from './lobby.service';
 import { BoundedString, LIMITS } from '../../utils/validation';
+import { allowShared } from '../../utils/rateLimit';
+
+const LOBBY_CREATES_PER_USER_PER_HOUR = 30;
 
 const LobbyId = () => BoundedString(LIMITS.lobbyId);
 const SocketId = () => BoundedString(LIMITS.socketId);
@@ -18,9 +21,17 @@ export const lobbyRoutes = new Elysia({ prefix: '/api/lobby' })
             return { message: 'Unauthorized' };
         }
     })
-    .post('/create', ({ body, user }) => {
-        const { socketId } = body;
-        return { lobbyId: lobbyService.createLobby(socketId as string, user!.id) };
+    .post('/create', async ({ body, user, set }) => {
+        if (!(await allowShared(`lobby-create:${user!.id}`, LOBBY_CREATES_PER_USER_PER_HOUR, 60 * 60_000))) {
+            set.status = 429;
+            return { message: 'Too many lobbies created' };
+        }
+        const lobbyId = lobbyService.createLobby(body.socketId as string, user!.id);
+        if (!lobbyId) {
+            set.status = 429;
+            return { message: 'Lobby limit reached' };
+        }
+        return { lobbyId };
     }, {
         // The desktop client also sends the game it is creating the lobby for.
         body: t.Object({
@@ -29,10 +40,14 @@ export const lobbyRoutes = new Elysia({ prefix: '/api/lobby' })
             gameName: t.Optional(BoundedString(LIMITS.gameName, 0))
         })
     })
-    .post('/join', ({ body, user }) => {
+    .post('/join', ({ body, user, set }) => {
         const { lobbyId, socketId } = body;
-        const joined = lobbyService.joinLobby(lobbyId, socketId as string, user!.id);
-        return { success: joined };
+        const result = lobbyService.joinLobby(lobbyId, socketId as string, user!.id);
+        if (result === 'full') {
+            set.status = 409;
+            return { success: false, reason: 'full' };
+        }
+        return { success: result === 'joined' };
     }, {
         body: t.Object({
             lobbyId: LobbyId(),

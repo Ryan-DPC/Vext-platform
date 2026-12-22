@@ -108,5 +108,39 @@ namespace Breachline.Tests
 
             Assert.AreEqual(new string('a', 23) + "\U0001F600", name);
         }
+
+        [Test]
+        public void HostConnectionGate_ClientAndHostShareTheSameNetcodeConfigHash()
+        {
+            var hostObject = new UnityEngine.GameObject("host");
+            var clientObject = new UnityEngine.GameObject("client");
+            try
+            {
+                var host = hostObject.AddComponent<Unity.Netcode.NetworkManager>();
+                var client = clientObject.AddComponent<Unity.Netcode.NetworkManager>();
+                host.NetworkConfig = new Unity.Netcode.NetworkConfig();
+                client.NetworkConfig = new Unity.Netcode.NetworkConfig();
+                Breachline.Game.HostConnectionGate.Install(host);
+                Assert.AreNotEqual(host.NetworkConfig.GetConfig(false), client.NetworkConfig.GetConfig(false));
+
+                Breachline.Game.HostConnectionGate.EnableApproval(client);
+                Assert.AreEqual(host.NetworkConfig.GetConfig(false), client.NetworkConfig.GetConfig(false));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(hostObject);
+                UnityEngine.Object.DestroyImmediate(clientObject);
+            }
+        }
+
+        [TestCase(true, 50, 0, null)]
+        [TestCase(false, 0, 0, null)]
+        [TestCase(false, 9, 0, null)]
+        [TestCase(false, 10, 0, "room full")]
+        [TestCase(false, 1, 4096, "invalid payload")]
+        public void HostConnectionGate_RefusesFullRoomsAndOversizedPayloads(bool isHost, int connected, int payload, string expected)
+        {
+            Assert.AreEqual(expected, Breachline.Game.HostConnectionGate.Evaluate(isHost, connected, payload));
+        }
     }
 }
