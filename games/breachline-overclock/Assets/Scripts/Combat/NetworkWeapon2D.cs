@@ -403,7 +403,7 @@ namespace Breachline.Combat
 
         private void ThrowServer(UtilityKind kind, Vector2 target)
         {
-            if (!_player.IsAlive.Value || NetworkPlayerController2D.Frozen || !HasUtility(kind) || Time.time < _nextThrowTime) return;
+            if (!_player.IsAlive.Value || NetworkPlayerController2D.Frozen || _player.MovementRefused || !HasUtility(kind) || Time.time < _nextThrowTime) return;
             _nextThrowTime = Time.time + 0.8f;
             UtilityMask.Value &= ~(1 << (int)kind);
 
@@ -560,7 +560,7 @@ namespace Breachline.Combat
             }
             // Buy phase and round end: a modified client could shoot while everyone else is locked.
             // Not counted as refused, since an honest shot may still be in flight when the round ends.
-            if (NetworkPlayerController2D.Frozen) return;
+            if (NetworkPlayerController2D.Frozen || _player.MovementRefused) return;
             // Negated so that NaN is refused as well
             if (!(direction.sqrMagnitude >= 0.001f) || float.IsInfinity(direction.sqrMagnitude)) return;
             movementFactor = SanitizeMovementFactor(movementFactor);
