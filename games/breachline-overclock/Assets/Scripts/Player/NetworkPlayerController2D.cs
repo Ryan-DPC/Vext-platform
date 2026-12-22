@@ -429,6 +429,7 @@ namespace Breachline.Player
         private const float ArrivalRadius = 1.5f;
         private const float ArrivalTimeout = 2f;
         private const int MaxIgnoredCorrections = 5;
+        private const float CampMargin = 0.5f;
 
         /// <summary>Counters (auto-test): players moved back by the server, players removed for ignoring it.</summary>
         public static int MovementCorrections, MovementKicks;
@@ -437,7 +438,7 @@ namespace Breachline.Player
         private Unity.Netcode.Components.NetworkTransform _netTransform;
         private bool _moveGuardReady, _awaitingOwner;
         private Vector2 _expectedPosition;
-        private double _arrivalDeadline, _lastMoveCheck;
+        private double _arrivalDeadline, _lastMoveCheck, _outsideCampSince = -1d;
         private int _ignoredCorrections;
 
         /// <summary>Server: an illegal move was refused and the owner has not gone back yet.</summary>
@@ -473,6 +474,8 @@ namespace Breachline.Player
                 _moveGuardReady = true;
                 return;
             }
+            if (InBuyPhase && CheckBuyPhasePosition(reported, now)) return;
+            _outsideCampSince = -1d;
             if (_awaitingOwner)
             {
                 if (Vector2.Distance(reported, _expectedPosition) <= ArrivalRadius)
@@ -499,6 +502,33 @@ namespace Breachline.Player
             if (_moveGuard.Step(reported, BaseRunSpeed, dt)) return;
             if (Breachline.Game.VerticalPortal2D.Links(_moveGuard.LastValid, reported)) { _moveGuard.Reset(reported); return; }
             CorrectOwner(_moveGuard.LastValid, reported);
+        }
+
+        /// <summary>
+        /// Buy phase: the owner clamps itself into its camp at once (a player joining late jumps there), so
+        /// only the area is checked. Returns false when the map has no camp or a correction is already pending.
+        /// </summary>
+        private bool CheckBuyPhasePosition(Vector2 reported, double now)
+        {
+            var camp = Breachline.Game.MatchManager2v2.CampBounds(TeamId.Value);
+            if (camp == null) return false;
+            if (MovementGuard.IsInside(camp.Value, reported, CampMargin))
+            {
+                _outsideCampSince = -1d;
+                _awaitingOwner = false;
+                MovementRefused = false;
+                _ignoredCorrections = 0;
+                _moveGuard.Reset(reported);
+                return true;
+            }
+            if (_awaitingOwner) return false;
+            if (_outsideCampSince < 0d) _outsideCampSince = now;
+            if (now - _outsideCampSince >= ArrivalTimeout)
+            {
+                _outsideCampSince = -1d;
+                CorrectOwner(camp.Value.center, reported);
+            }
+            return true;
         }
 
         private void CorrectOwner(Vector2 target, Vector2 reported)

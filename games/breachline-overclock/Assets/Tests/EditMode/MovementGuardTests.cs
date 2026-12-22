@@ -76,6 +76,17 @@ namespace Breachline.Tests
             Assert.Fail($"x{factor} speed was never refused");
         }
 
+        [TestCase(0f, 0f, true)]
+        [TestCase(2.4f, 0f, true)]
+        [TestCase(3f, 0f, false)]
+        [TestCase(0f, -3f, false)]
+        [TestCase(float.NaN, 0f, false)]
+        public void IsInside_ChecksTheCampArea(float x, float y, bool expected)
+        {
+            var camp = new Bounds(Vector3.zero, new Vector3(4f, 4f, 0f));
+            Assert.AreEqual(expected, MovementGuard.IsInside(camp, new Vector2(x, y), 0.5f));
+        }
+
         [Test]
         public void NonFinitePosition_IsRefused()
         {

@@ -38,6 +38,10 @@ namespace Breachline.Player
             return true;
         }
 
+        /// <summary>2D containment, false for NaN.</summary>
+        public static bool IsInside(Bounds area, Vector2 p, float margin) =>
+            p.x >= area.min.x - margin && p.x <= area.max.x + margin && p.y >= area.min.y - margin && p.y <= area.max.y + margin;
+
         public static bool IsFinite(Vector2 v) =>
             !float.IsNaN(v.x) && !float.IsInfinity(v.x) && !float.IsNaN(v.y) && !float.IsInfinity(v.y);
     }
