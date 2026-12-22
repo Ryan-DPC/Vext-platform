@@ -9,6 +9,7 @@ import { Elysia } from 'elysia';
  */
 const SECRET = 'test-secret-'.padEnd(40, 'x'); // must match the other route tests: config/jwt is shared in the process
 const ID = '000000000000000000000001';
+const PLACEHOLDER = 'x'.repeat(12); // stands for any credential: only its type and length matter
 const OTHER_ID = '000000000000000000000002';
 
 type AnyRoute = { method: string; path: string; hooks?: { body?: unknown; params?: unknown } };
@@ -127,8 +128,8 @@ describe('payloads of released clients are accepted', () => {
     const flags = { email_updates: true, push_notifications: false, marketing_emails: false };
     const accepted: [string, string, unknown?][] = [
         // Desktop launcher
-        ['POST', '/auth/login', { username: 'ryan#0001', password: 'x' }],
-        ['POST', '/auth/register', { username: 'ryan', tag: '0001', email: 'a@b.ch', password: 'long-enough', profile_pic: 'ignored' }],
+        ['POST', '/auth/login', { username: 'ryan#0001', password: PLACEHOLDER }],
+        ['POST', '/auth/register', { username: 'ryan', tag: '0001', email: 'a@b.ch', password: PLACEHOLDER, profile_pic: 'ignored' }],
         ['POST', '/auth/verify-code', { email: 'a@b.ch', code: '123456' }],
         ['POST', '/auth/resend-code', { email: 'a@b.ch', purpose: 'email_verify' }],
         ['POST', '/auth/qr/session', { deviceName: 'VEXT Launcher (Windows)', platform: 'Windows · Tauri' }],
@@ -222,7 +223,7 @@ describe('malformed payloads are rejected', () => {
         ['POST', '/games/update', { gameId: 'game', version: '1.0.0', zipUrl: 'file:///etc/passwd' }],
         ['POST', '/items/purchase', { itemId: operator }],
         ['POST', '/stats/session/end', { sessionId: 'abc' }],
-        ['POST', '/auth/login', { username: operator, password: 'x' }],
+        ['POST', '/auth/login', { username: operator, password: PLACEHOLDER }],
         ['POST', '/auth/verify-code', { email: 'a@b.ch', code: '123456', purpose: 'other' }]
     ];
     for (const [method, path, body] of rejected) {
