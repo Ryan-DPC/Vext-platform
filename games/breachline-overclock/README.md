@@ -65,6 +65,9 @@ et le présente au serveur de jeu. Le serveur l'échange contre l'identité du c
 (`POST /api/games/breachline/join-ticket/redeem`) avec sa clé `BREACHLINE_SERVER_KEY` : il ne voit jamais le jeton du
 joueur. Le nom affiché est celui du compte, et un compte ne peut être connecté qu'une fois.
 
+Limite connue : quand l'hôte ou le serveur tourne sous Windows, un joueur dont le jeu est tué brutalement fait aussi
+tomber les autres environ 35 secondes plus tard. Le serveur Linux n'est pas touché : l'utiliser pour les vraies parties.
+
 `BREACHLINE_SERVER_KEY` (32 caractères au minimum, par exemple `openssl rand -hex 32`) doit être identique sur le backend
 et sur le serveur de jeu, et passe uniquement par l'environnement : jamais en argument, ni dans le dépôt ou le build.
 Le serveur appelle l'API en HTTPS : l'image du conteneur doit contenir les certificats racine (`ca-certificates`).
