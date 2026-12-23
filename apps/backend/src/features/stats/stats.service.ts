@@ -19,6 +19,8 @@ import mongoose from 'mongoose';
 const VERIFIED_ONLY = { verified: true } as const;
 const count = (outcome: MatchOutcome) => ({ $sum: { $cond: [{ $eq: ['$outcome', outcome] }, 1, 0] } });
 const winRate = (wins: number, played: number) => (played > 0 ? Math.round((wins / played) * 100) : 0);
+/** A username that contains an e-mail address is never shown to other players. */
+const publicName = (username: unknown) => (typeof username === 'string' && !username.includes('@') ? username : 'Player');
 
 export class StatsService {
     // --- Session Management ---
@@ -162,7 +164,7 @@ export class StatsService {
         return rows.map((row: any, index: number) => ({
             position: index + 1,
             userId: String(row._id),
-            username: row.user.username,
+            username: publicName(row.user.username),
             played: row.played,
             wins: row.wins,
             losses: row.losses,

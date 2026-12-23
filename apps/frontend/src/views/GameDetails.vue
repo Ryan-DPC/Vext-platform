@@ -6,7 +6,7 @@ import axios from 'axios'
 // import defaultGameImg from '@/assets/images/default-game.svg'
 import { getApiUrl } from '../utils/url';
 const defaultGameImg = `${getApiUrl()}/public/default-game.svg`;
-import { statsService } from '../services/stats.service';
+import { GAMES_WITH_MATCH_STATS, statsService } from '../services/stats.service';
 import { useUserStore } from '@/stores/userStore';
 import { useAlertStore } from '@/stores/alertStore';
 import { useDownloadStore } from '@/stores/downloadStore';
@@ -17,6 +17,7 @@ const downloadStore = useDownloadStore();
 import tauriAPI from '../tauri-adapter';
 import { checkVextUpdate } from '../utils/vextGameUpdates';
 import InstallPathSelector from '../components/InstallPathSelector.vue';
+import MatchStats from '../components/MatchStats.vue';
 const pathSelector = ref<InstanceType<typeof InstallPathSelector> | null>(null)
 const route = useRoute()
 const gameId = computed(() => route.params.id as string)
@@ -542,6 +543,8 @@ const submitReview = async () => {
                         </div>
                     </section>
                     
+                    <MatchStats v-if="GAMES_WITH_MATCH_STATS.includes(game.slug)" :game-key="game.slug" />
+
                     <!-- Reviews Section -->
                     <section class="reviews-section">
                         <div class="reviews-header">
