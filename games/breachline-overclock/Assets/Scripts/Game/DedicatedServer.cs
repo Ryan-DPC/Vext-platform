@@ -1,0 +1,78 @@
+using System.Collections;
+using Breachline.Vext;
+using Unity.Netcode;
+using Unity.Netcode.Transports.UTP;
+using UnityEngine;
+
+namespace Breachline.Game
+{
+    /// <summary>
+    /// Headless match server without a local player:
+    /// Breachline --server [--port 7777] [--format 3|4|5] [--empty-minutes 5] -batchmode -nographics
+    /// One process runs one match and quits once nobody has been connected for the configured time.
+    /// </summary>
+    public class DedicatedServer : MonoBehaviour
+    {
+        /// <summary>Uncapped, a headless process uses a full CPU core.</summary>
+        public const int FrameRate = 30;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        private static void Boot()
+        {
+            if (!VextBridge.Config.IsServer) return;
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = FrameRate;
+            var go = new GameObject("DedicatedServer");
+            DontDestroyOnLoad(go);
+            go.AddComponent<DedicatedServer>();
+        }
+
+        private IEnumerator Start()
+        {
+            yield return null;
+            var config = VextBridge.Config;
+            var nm = NetworkManager.Singleton;
+            var transport = nm != null ? nm.GetComponent<UnityTransport>() : null;
+            if (transport == null)
+            {
+                Fail("no network manager in the scene");
+                yield break;
+            }
+
+            transport.SetConnectionData("0.0.0.0", config.Port, "0.0.0.0");
+            MatchManager2v2.ServerFormat = config.ServerFormat;
+            HostConnectionGate.Install(nm, config.ServerFormat * 2);
+            if (!nm.StartServer())
+            {
+                Fail($"could not listen on UDP port {config.Port}");
+                yield break;
+            }
+            Debug.Log($"[Server] Listening on UDP port {config.Port}, format {config.ServerFormat}v{config.ServerFormat}, quits after {config.ServerEmptyMinutes} min without players");
+
+            float emptySince = Time.realtimeSinceStartup;
+            int lastCount = 0;
+            while (nm.IsListening)
+            {
+                yield return new WaitForSecondsRealtime(1f);
+                int players = nm.IsListening ? nm.ConnectedClientsIds.Count : 0;
+                if (players != lastCount) Debug.Log($"[Server] Players connected: {players}");
+                lastCount = players;
+                if (players > 0) emptySince = Time.realtimeSinceStartup;
+                else if (Time.realtimeSinceStartup - emptySince >= config.ServerEmptyMinutes * 60f)
+                {
+                    Debug.Log("[Server] No players left, shutting down.");
+                    nm.Shutdown();
+                    Application.Quit(0);
+                    yield break;
+                }
+            }
+            Fail("the network stopped unexpectedly");
+        }
+
+        private static void Fail(string reason)
+        {
+            Debug.LogError($"[Server] {reason}");
+            Application.Quit(1);
+        }
+    }
+}

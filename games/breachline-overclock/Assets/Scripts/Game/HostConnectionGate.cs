@@ -9,7 +9,7 @@ namespace Breachline.Game
     /// </summary>
     public static class HostConnectionGate
     {
-        /// <summary>Largest format is 5v5; the host's own client counts as one of them.</summary>
+        /// <summary>Largest format is 5v5; the host's own client counts as one of them, a dedicated server has none.</summary>
         public const int MaxClients = 10;
         /// <summary>A Breachline client sends no connection payload; anything large is refused before parsing.</summary>
         public const int MaxPayloadBytes = 1024;
@@ -28,7 +28,7 @@ namespace Breachline.Game
         }
 
         /// <summary>Enables approval on the network manager. Call before StartHost or StartServer.</summary>
-        public static void Install(NetworkManager networkManager)
+        public static void Install(NetworkManager networkManager, int maxClients = MaxClients)
         {
             if (networkManager == null) return;
             EnableApproval(networkManager);
@@ -36,7 +36,7 @@ namespace Breachline.Game
             {
                 int connected = networkManager.ConnectedClientsIds.Count;
                 bool isHostClient = request.ClientNetworkId == NetworkManager.ServerClientId;
-                string reason = Evaluate(isHostClient, connected, request.Payload?.Length ?? 0);
+                string reason = Evaluate(isHostClient, connected, request.Payload?.Length ?? 0, maxClients);
 
                 response.Approved = reason == null;
                 response.CreatePlayerObject = reason == null;
@@ -51,11 +51,11 @@ namespace Breachline.Game
         }
 
         /// <summary>Returns why a connection is refused, or null when it is accepted.</summary>
-        public static string Evaluate(bool isHostClient, int connectedClients, int payloadBytes)
+        public static string Evaluate(bool isHostClient, int connectedClients, int payloadBytes, int maxClients = MaxClients)
         {
             if (isHostClient) return null;
             if (payloadBytes > MaxPayloadBytes) return "invalid payload";
-            if (connectedClients >= MaxClients) return RoomFullReason;
+            if (connectedClients >= maxClients) return RoomFullReason;
             return null;
         }
     }

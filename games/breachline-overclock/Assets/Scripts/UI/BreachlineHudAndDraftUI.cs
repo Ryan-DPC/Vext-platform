@@ -131,6 +131,12 @@ namespace Breachline.UI
 
         private void Awake()
         {
+            // A dedicated server has no screen and no local player.
+            if (VextBridge.Config.IsServer)
+            {
+                enabled = false;
+                return;
+            }
             _selectedWeaponIdx = PlayerPrefs.GetInt("vext_weapon_idx", 0);
             _selectedSkinIdx = PlayerPrefs.GetInt("vext_skin_idx", 0);
             _font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
@@ -157,10 +163,10 @@ namespace Breachline.UI
 
             if (VextBridge.Config.BotHost)
             {
-                if (transport != null) transport.SetConnectionData("0.0.0.0", 7777);
+                if (transport != null) transport.SetConnectionData("0.0.0.0", VextBridge.Config.Port);
                 Breachline.Game.HostConnectionGate.Install(nm);
                 nm.StartHost();
-                Debug.Log("[Bot] Hôte démarré sur le port 7777");
+                Debug.Log($"[Bot] Hôte démarré sur le port {VextBridge.Config.Port}");
                 // L'hôte bot se ferme quand le joueur humain est parti
                 float idleSince = Time.realtimeSinceStartup;
                 bool hadGuest = false;
@@ -178,6 +184,13 @@ namespace Breachline.UI
                 }
             }
 
+            if (!NetworkEndpoint.TryParse(VextBridge.Config.BotJoinAddress, VextBridge.Config.Port, out NetworkEndpoint target))
+            {
+                Debug.LogError($"[Bot] Adresse invalide : {VextBridge.Config.BotJoinAddress}");
+                Application.Quit(1);
+                yield break;
+            }
+
             // Rejoint l'hôte, en réessayant pendant une minute
             float giveUp = Time.realtimeSinceStartup + 60f;
             bool wasConnected = false;
@@ -191,10 +204,10 @@ namespace Breachline.UI
                         Application.Quit();
                         yield break;
                     }
-                    if (transport != null) transport.SetConnectionData(VextBridge.Config.BotJoinAddress, 7777);
+                    if (transport != null) transport.SetConnectionData(target.Address, target.Port);
                     Breachline.Game.HostConnectionGate.EnableApproval(nm);
                     nm.StartClient();
-                    Debug.Log($"[Bot] Connexion à {VextBridge.Config.BotJoinAddress}:7777…");
+                    Debug.Log($"[Bot] Connexion à {target}…");
                     float until = Time.realtimeSinceStartup + 5f;
                     while (Time.realtimeSinceStartup < until && !nm.IsConnectedClient) yield return null;
                     if (!nm.IsConnectedClient && !string.IsNullOrEmpty(nm.DisconnectReason)) Debug.Log($"[Bot] Refusé par l'hôte : {nm.DisconnectReason}");
@@ -510,13 +523,13 @@ namespace Breachline.UI
             var nm = NetworkManager.Singleton;
             if (nm == null) return;
             var transport = nm.GetComponent<UnityTransport>();
-            if (transport != null) transport.SetConnectionData("0.0.0.0", 7777);
+            if (transport != null) transport.SetConnectionData("0.0.0.0", VextBridge.Config.Port);
             _hostedRoomCode = string.Empty;
             Breachline.Game.HostConnectionGate.Install(nm);
             nm.StartHost();
             if (!publishRoom) return;
             SetMenuStatus("Création du salon en ligne…");
-            var room = await VextBridge.CreateOnlineRoomAsync(7777);
+            var room = await VextBridge.CreateOnlineRoomAsync(VextBridge.Config.Port);
             if (room != null && !string.IsNullOrEmpty(room.code))
             {
                 _hostedRoomCode = room.code;
@@ -525,7 +538,7 @@ namespace Breachline.UI
             }
             else
             {
-                SetMenuStatus("Hébergé en LAN sur le port 7777");
+                SetMenuStatus($"Hébergé en LAN sur le port {VextBridge.Config.Port}");
             }
         }
 
@@ -541,10 +554,15 @@ namespace Breachline.UI
                     SetMenuStatus($"Salon {raw.ToUpperInvariant()} introuvable ou expiré");
                     return;
                 }
-                JoinAddress(room.hostIp, 1);
+                JoinAddress(new NetworkEndpoint(room.hostIp, NetworkEndpoint.PortOrDefault(room.port)), 1);
                 return;
             }
-            JoinAddress(raw, 1);
+            if (!NetworkEndpoint.TryParse(raw, VextBridge.Config.Port, out NetworkEndpoint endpoint))
+            {
+                SetMenuStatus("Adresse invalide. Exemple : 192.168.1.20 ou 192.168.1.20:7777");
+                return;
+            }
+            JoinAddress(endpoint, 1);
         }
 
         private IEnumerator RestartMatchRoutine()
@@ -555,23 +573,23 @@ namespace Breachline.UI
             StartBotMatch(_selectedBotSize);
         }
 
-        private void JoinAddress(string ip, int attempts)
+        private void JoinAddress(NetworkEndpoint endpoint, int attempts)
         {
             if (_joinRoutine != null) StopCoroutine(_joinRoutine);
-            _joinRoutine = StartCoroutine(JoinRoutine(ip, attempts));
+            _joinRoutine = StartCoroutine(JoinRoutine(endpoint, attempts));
         }
 
-        private IEnumerator JoinRoutine(string ip, int attempts)
+        private IEnumerator JoinRoutine(NetworkEndpoint endpoint, int attempts)
         {
             var nm = NetworkManager.Singleton;
             if (nm == null) yield break;
             var transport = nm.GetComponent<UnityTransport>();
             for (int i = 1; i <= attempts; i++)
             {
-                SetMenuStatus(attempts > 1 ? $"Connexion à {ip}… (essai {i}/{attempts})" : $"Connexion à {ip}…");
+                SetMenuStatus(attempts > 1 ? $"Connexion à {endpoint}… (essai {i}/{attempts})" : $"Connexion à {endpoint}…");
                 if (nm.IsListening) nm.Shutdown();
                 yield return null;
-                if (transport != null) transport.SetConnectionData(ip, 7777);
+                if (transport != null) transport.SetConnectionData(endpoint.Address, endpoint.Port);
                 _hostedRoomCode = string.Empty;
                 Breachline.Game.HostConnectionGate.EnableApproval(nm);
                 nm.StartClient();
@@ -593,7 +611,7 @@ namespace Breachline.UI
                 if (nm.IsListening) nm.Shutdown();
                 yield return new WaitForSecondsRealtime(1.5f);
             }
-            SetMenuStatus($"Impossible de rejoindre {ip}:7777 (aucune partie hébergée ?)");
+            SetMenuStatus($"Impossible de rejoindre {endpoint} (aucune partie hébergée ?)");
             _joinRoutine = null;
         }
 
@@ -625,7 +643,7 @@ namespace Breachline.UI
                 SetMenuStatus("Impossible de lancer le bot.");
                 return;
             }
-            JoinAddress("127.0.0.1", 8);
+            JoinAddress(new NetworkEndpoint("127.0.0.1", VextBridge.Config.Port), 8);
         }
 
         private void RebuildFriendsList()

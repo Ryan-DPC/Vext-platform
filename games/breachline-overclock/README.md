@@ -30,3 +30,26 @@ Intégration Vext (variables reçues, routes autorisées, sécurité) : voir [`d
      -H "x-update-token: $UPDATE_PUBLISH_TOKEN" \
      -F version=v0.1.0 -F entryPoint=Breachline.exe -F "file=@Breachline.zip"
    ```
+
+## Serveur dédié (sans joueur local)
+
+Module Unity requis : *Linux Dedicated Server Build Support*. Build (sortie dans `Builds/LinuxServer`) :
+
+```bash
+Unity -batchmode -quit -projectPath . -executeMethod Breachline.EditorTools.BreachlineBuild.BuildLinuxServer
+```
+
+Lancement (`--server` est implicite dans le build serveur) :
+
+```bash
+./Breachline.x86_64 --server --port 7777 --format 5 --empty-minutes 5 -batchmode -nographics -logFile -
+```
+
+| Option | Rôle | Défaut |
+|---|---|---|
+| `--port` | Port UDP, de 1024 à 65535 | 7777 |
+| `--format` | Joueurs par équipe (3, 4 ou 5) ; les connexions au-delà sont refusées | 5 |
+| `--empty-minutes` | Arrêt après ce nombre de minutes sans joueur | 5 |
+
+Un processus gère une seule partie, qui démarre dès que 2 joueurs sont connectés. Côté joueur, l'adresse accepte
+`ip:port`, et un code de salon utilise le port renvoyé par l'API.

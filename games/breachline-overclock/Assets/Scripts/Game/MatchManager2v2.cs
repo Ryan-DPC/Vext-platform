@@ -69,6 +69,8 @@ namespace Breachline.Game
 
         /// <summary>Partie contre des bots : taille d'équipe demandée par le menu (lu par le serveur au démarrage).</summary>
         public static int RequestedBotTeamSize;
+        /// <summary>Dedicated server: players per team chosen on the command line; 0 on a player's host.</summary>
+        public static int ServerFormat;
         private const ulong AiKeyBase = 1_000_000UL;
         private int _botCounter;
         private static readonly string[] BotNames = { "Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel", "India", "Juliett" };
@@ -178,6 +180,7 @@ namespace Breachline.Game
         {
             Instance = this;
             if (!IsServer) return;
+            if (ServerFormat > 0) TeamSize.Value = ServerFormat;
             NetworkManager.OnClientConnectedCallback += OnClientConnected;
             NetworkManager.OnClientDisconnectCallback += OnClientDisconnected;
         }
