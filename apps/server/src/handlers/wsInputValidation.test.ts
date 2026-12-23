@@ -2,9 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { handleChatMessage } from './chat';
 import { handleGroupMessage, handleGroupDisconnect } from './groups';
 import { handleLobbyMessage } from './lobby';
-import { stickArenaManager } from '../features/stick-arena/stick-arena.socket';
 import { setWebSocketServer } from '../services/websocket.service';
-import { isWithinRelayLimit } from '../utils/wsValidation';
 
 const FRIEND_ID = '000000000000000000000002';
 const GROUP_ID = '0000000000000000000000e1';
@@ -100,71 +98,6 @@ describe('lobby events', () => {
             expect(ws.sent[0]?.data?.code).toBe('ERR_VALIDATION');
         }
         expect(published).toHaveLength(0);
-    });
-});
-
-describe('stick-arena events', () => {
-    function startMatch() {
-        const a = fakeSocket('ws-a', { userId: 'player-a' });
-        const b = fakeSocket('ws-b', { userId: 'player-b' });
-        stickArenaManager.handleMessage(a, 'stick-arena:findMatch', {});
-        stickArenaManager.handleMessage(b, 'stick-arena:findMatch', {});
-        return { a, b };
-    }
-
-    test('relays well-formed events to the room', () => {
-        const { a, b } = startMatch();
-        try {
-            stickArenaManager.handleMessage(a, 'stick-arena:playerUpdate', { playerId: 1, state: { x: 1, y: 2 } });
-            stickArenaManager.handleMessage(a, 'stick-arena:chat', { message: 'gg' });
-            expect(a.published.map((p) => p.message)).toEqual([
-                { type: 'stick-arena:opponentMoved', data: { x: 1, y: 2, playerId: 1 } },
-                { type: 'stick-arena:chat', data: { senderId: 'player-a', message: 'gg' } }
-            ]);
-        } finally {
-            stickArenaManager.handleDisconnect(a);
-            stickArenaManager.handleDisconnect(b);
-        }
-    });
-
-    test('drops malformed or oversized events instead of relaying or throwing', () => {
-        const { a, b } = startMatch();
-        try {
-            stickArenaManager.handleMessage(a, 'stick-arena:playerUpdate', undefined);
-            stickArenaManager.handleMessage(a, 'stick-arena:shoot', { projectile: 'boom' });
-            stickArenaManager.handleMessage(a, 'stick-arena:chat', { message: 'x'.repeat(201) });
-            stickArenaManager.handleMessage(a, 'stick-arena:melee', { blob: 'x'.repeat(9000) });
-            stickArenaManager.handleMessage(a, 'stick-arena:roundEnd', { winnerId: 'player-a' });
-            expect(a.published).toHaveLength(0);
-            expect(a.sent.filter((m) => m.type === 'error')).toHaveLength(5);
-        } finally {
-            stickArenaManager.handleDisconnect(a);
-            stickArenaManager.handleDisconnect(b);
-        }
-    });
-
-    test('roundEnd still accepts a draw', () => {
-        const { a, b } = startMatch();
-        try {
-            stickArenaManager.handleMessage(a, 'stick-arena:roundEnd', { winnerId: 0 });
-            expect(a.sent.at(-1)).toEqual({
-                type: 'stick-arena:roundEnd',
-                data: { winnerId: 0, scores: { player1: 0, player2: 0 } }
-            });
-        } finally {
-            stickArenaManager.handleDisconnect(a);
-            stickArenaManager.handleDisconnect(b);
-        }
-    });
-});
-
-describe('isWithinRelayLimit', () => {
-    test('rejects values that cannot be serialized', () => {
-        const cyclic: any = {};
-        cyclic.self = cyclic;
-        expect(isWithinRelayLimit(cyclic)).toBe(false);
-        expect(isWithinRelayLimit(undefined)).toBe(false);
-        expect(isWithinRelayLimit({ ok: true })).toBe(true);
     });
 });
 

@@ -53,7 +53,7 @@ Ce document centralise les tâches, bugs et améliorations pour le projet **Vext
 
 - [x] **Cache Redis (Invalidation Items)** : Invalidation de `items:all:*` activée lors de l'achat et de l'archivage d'un item (`apps/backend/src/features/items/items.service.ts`).
 
-- [x] **Validation des Inputs (routes secondaires & WebSocket)** : Schémas `t.Object` sur `chat`, `lobby`, `game-categories`, `game-ownership` et `stick-arena` (`apps/backend/src/utils/validation.ts`), et validation TypeBox des événements WS chat, lobby et stick-arena (`apps/server/src/utils/wsValidation.ts`).
+- [x] **Validation des Inputs (routes secondaires & WebSocket)** : Schémas `t.Object` sur `chat`, `lobby`, `game-categories` et `game-ownership` (`apps/backend/src/utils/validation.ts`), et validation TypeBox des événements WS chat et lobby (`apps/server/src/utils/wsValidation.ts`).
 
 - [x] **Validation des Inputs (toutes les routes)** : corps, paramètres d'URL et de recherche typés et bornés sur l'ensemble de l'API. `apps/backend/src/features/route-schemas.test.ts` échoue si une nouvelle route oublie son schéma, et vérifie que les requêtes des apps déjà installées restent acceptées.
 

@@ -65,7 +65,7 @@ beforeAll(async () => {
     const modules = await Promise.all([
         import('./auth/auth.routes'), import('./auth/qr-auth.routes'), import('./users/users.routes'),
         import('./games/games.routes'), import('./friends/friends.routes'), import('./library/library.routes'),
-        import('./stick-arena/stick-arena.routes'), import('./chat/chat.routes'), import('./items/items.routes'),
+        import('./chat/chat.routes'), import('./items/items.routes'),
         import('./finance/stripe-webhook.routes'), import('./finance/finance.routes'), import('./lobby/lobby.routes'),
         import('./game-categories/game-categories.routes'), import('./game-ownership/game-ownership.routes'),
         import('./reviews/reviews.routes'), import('./stats/stats.routes'), import('./admin/admin.routes'),

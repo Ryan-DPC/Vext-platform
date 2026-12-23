@@ -57,6 +57,5 @@ export const LIMITS = {
     socketId: 128,
     categoryName: 50,
     categoryIcon: 32,
-    askingPrice: 100_000,
-    statValue: 1_000_000
+    askingPrice: 100_000
 } as const;
