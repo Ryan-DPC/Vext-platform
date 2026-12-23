@@ -58,12 +58,21 @@ le format est complet, ou quand tous les présents (2 au minimum) sont prêts. A
 revient pour une revanche. Côté joueur, l'adresse accepte `ip:port`, et un code de salon utilise le port renvoyé par
 l'API.
 
+Départs et retours pendant une partie :
+
+- Un joueur qui revient retrouve son équipe et son argent. S'il est parti en plein combat, il perd son équipement, comme
+  à une élimination.
+- Qui arrive pendant la phase d'achat joue la manche ; plus tard, il la regarde et entre à la suivante.
+- Après un plantage, il peut revenir aussitôt : la nouvelle connexion remplace l'ancienne.
+- Une équipe restée vide 60 secondes perd par abandon. Si tout le monde part, l'équipe partie la première perd, sauf si
+  les deux sont parties à moins de 5 secondes d'intervalle : le match n'a alors pas de résultat.
+
 ### Vérification des comptes Vext
 
 Le joueur connecté à Vext demande un ticket à usage unique, valable 60 secondes (`POST /api/games/breachline/join-ticket`),
 et le présente au serveur de jeu. Le serveur l'échange contre l'identité du compte
 (`POST /api/games/breachline/join-ticket/redeem`) avec sa clé `BREACHLINE_SERVER_KEY` : il ne voit jamais le jeton du
-joueur. Le nom affiché est celui du compte, et un compte ne peut être connecté qu'une fois.
+joueur. Le nom affiché est celui du compte, et un compte n'a qu'une connexion : la plus récente remplace l'autre.
 
 `BREACHLINE_SERVER_KEY` (32 caractères au minimum, par exemple `openssl rand -hex 32`) doit être identique sur le backend
 et sur le serveur de jeu, et passe uniquement par l'environnement : jamais en argument, ni dans le dépôt ou le build.
@@ -73,5 +82,5 @@ Le serveur appelle l'API en HTTPS : l'image du conteneur doit contenir les certi
 
 Sur un serveur dédié, c'est le serveur qui envoie le score final et la liste des joueurs vérifiés
 (`POST /api/games/breachline/match-results`, avec la même clé) ; les jeux des joueurs n'envoient plus rien. Un joueur qui
-quitte avant la fin reçoit le résultat de son équipe. En cas de panne, le serveur réessaie jusqu'à 4 fois sans créer de
-doublon. Sur une partie hébergée par un joueur, chaque jeu envoie encore son propre résultat, sans la marque `verified`.
+quitte avant la fin reçoit le résultat de son équipe ; celui qui n'a joué aucune manche n'en a pas. En cas de panne, le
+serveur réessaie jusqu'à 4 fois sans créer de doublon. Sur une partie hébergée par un joueur, chaque jeu envoie encore son propre résultat, sans la marque `verified`.

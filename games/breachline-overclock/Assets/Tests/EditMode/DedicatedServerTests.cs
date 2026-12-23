@@ -127,6 +127,86 @@ namespace Breachline.Tests
         }
 
         [Test]
+        public void Roster_ReturningPlayerCanTakeBackItsPlaceOnAFullServer()
+        {
+            var roster = new AccountRoster();
+            roster.Admit(1, "u1", "Ana", 2, 0d);
+            roster.Admit(2, "u2", "Bob", 2, 0d);
+            Assert.IsFalse(roster.TryFindClient("u3", out _));
+            Assert.IsTrue(roster.TryFindClient("u2", out ulong older));
+            Assert.AreEqual(2, older);
+            roster.Remove(older);
+            Assert.IsNull(roster.Admit(3, "u2", "Bob", 2, 1d));
+        }
+
+        [TestCase(false, 7, 3)]
+        [TestCase(true, -1, 0)]
+        public void ReturningPlayer_LosesEquipmentOnlyWhenLeavingAFight(bool duringFight, int primary, int gear)
+        {
+            var returning = new ReturningPlayers();
+            returning.Save("u1", 1, new PlayerLoadout { Credits = 1200, Primary = 7, Secondary = -1, Utilities = 1, Gear = 3 }, duringFight);
+            Assert.IsTrue(returning.TryTake("u1", out int team, out PlayerLoadout loadout));
+            Assert.AreEqual(1, team);
+            Assert.AreEqual(1200, loadout.Credits);
+            Assert.AreEqual(primary, loadout.Primary);
+            Assert.AreEqual(-1, loadout.Secondary);
+            Assert.AreEqual(gear, loadout.Gear);
+            Assert.IsFalse(returning.TryTake("u1", out _, out _), "restored once");
+        }
+
+        [Test]
+        public void ReturningPlayer_FollowsTheHalftimeResetAndGuestsAreNotRemembered()
+        {
+            var returning = new ReturningPlayers();
+            returning.Save(null, 0, PlayerLoadout.Empty(500), false);
+            Assert.IsFalse(returning.TryTake(null, out _, out _));
+            returning.Save("u1", 0, new PlayerLoadout { Credits = 9000, Primary = 7, Secondary = 2 }, false);
+            returning.ResetEconomy(800);
+            Assert.IsTrue(returning.TryTake("u1", out _, out PlayerLoadout loadout));
+            Assert.AreEqual(800, loadout.Credits);
+            Assert.AreEqual(-1, loadout.Primary);
+        }
+
+        [TestCase(1, 1, 2, 3, 1, TestName = "Returning: same team even when it is the larger one")]
+        [TestCase(1, 1, 3, 3, 0, TestName = "Returning: other team when the place was taken")]
+        [TestCase(-1, 2, 1, 3, 1, TestName = "New player: smaller team")]
+        [TestCase(-1, 0, 0, 0, 0, TestName = "Player host without a format")]
+        public void JoiningPlayer_GetsATeam(int previous, int team0, int team1, int format, int expected)
+        {
+            Assert.AreEqual(expected, ReturningPlayers.ChooseTeam(previous, team0, team1, format));
+        }
+
+        [Test]
+        public void Forfeit_LeavesTimeToComeBack()
+        {
+            var rule = new ForfeitRule();
+            Assert.AreEqual(-1, rule.Update(1, 1, 0f));
+            Assert.AreEqual(-1, rule.Update(0, 1, 10f));
+            Assert.AreEqual(-1, rule.Update(0, 1, 69f));
+            Assert.AreEqual(-1, rule.Update(1, 1, 69.5f), "came back in time");
+            Assert.AreEqual(-1, rule.Update(0, 1, 80f));
+            Assert.AreEqual(0, rule.Update(0, 1, 140f));
+        }
+
+        [TestCase(4f, -1)]
+        [TestCase(6f, 1)]
+        public void Forfeit_WhenEveryoneLeft_TheFirstTeamGoneLoses(float lead, int expected)
+        {
+            var rule = new ForfeitRule();
+            rule.Update(2, 2, 0f);
+            rule.Update(1, 0, 10f);
+            Assert.AreEqual(expected, rule.Update(0, 0, 10f + lead));
+        }
+
+        [Test]
+        public void Forfeit_NoLoserWhenEveryoneIsCutOffAtOnce()
+        {
+            var rule = new ForfeitRule();
+            rule.Update(1, 1, 0f);
+            Assert.AreEqual(-1, rule.Update(0, 0, 100f));
+        }
+
+        [Test]
         public void Roster_ForgetsClientsThatNeverFinishedConnecting()
         {
             var roster = new AccountRoster();

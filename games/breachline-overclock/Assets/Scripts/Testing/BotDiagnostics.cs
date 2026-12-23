@@ -10,23 +10,26 @@ namespace Breachline.Testing
 {
     /// <summary>
     /// Local tests with headless joining bots (--bot-join): logs the match as this client sees it, and lets a script
-    /// make the bot leave cleanly and come back through the file named by BREACHLINE_BOT_CONTROL ("leave" or "join").
+    /// drive the bot through the file named by BREACHLINE_BOT_CONTROL: "leave" (cleanly), "join", or "wait" (never ready).
     /// </summary>
     public static class BotDiagnostics
     {
         private static string _lastState;
 
-        public static bool ShouldBeAway()
+        public static bool ShouldBeAway() => ReadOrder() == "leave";
+        public static bool ShouldNotBeReady() => ReadOrder() == "wait";
+
+        private static string ReadOrder()
         {
             string path = Environment.GetEnvironmentVariable("BREACHLINE_BOT_CONTROL");
-            if (!VextBridge.Config.IsBot || string.IsNullOrEmpty(path)) return false;
+            if (!VextBridge.Config.IsBot || string.IsNullOrEmpty(path)) return null;
             try
             {
-                return File.Exists(path) && File.ReadAllText(path).Trim() == "leave";
+                return File.Exists(path) ? File.ReadAllText(path).Trim() : null;
             }
             catch (IOException)
             {
-                return false; // being written by the script: read again next second
+                return null; // being written by the script: read again next second
             }
         }
 

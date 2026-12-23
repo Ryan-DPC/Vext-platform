@@ -40,6 +40,19 @@ namespace Breachline.Game
             foreach (ulong clientId in gone) _entries.Remove(clientId);
         }
 
+        /// <summary>Connection already used by this account, if any.</summary>
+        public bool TryFindClient(string userId, out ulong clientId)
+        {
+            foreach (var pair in _entries)
+            {
+                if (pair.Value.UserId != userId) continue;
+                clientId = pair.Key;
+                return true;
+            }
+            clientId = 0;
+            return false;
+        }
+
         /// <summary>Admits a verified player, or returns why it is refused.</summary>
         public string Admit(ulong clientId, string userId, string username, int maxClients, double now)
         {

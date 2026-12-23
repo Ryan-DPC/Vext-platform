@@ -267,12 +267,15 @@ namespace Breachline.Player
             {
                 PlayerName.Value = SanitizePlayerName(verified, $"Player_{OwnerClientId}");
             }
+            // Set before the spawn is sent: clients would otherwise see the player alive, then dying
+            if (IsServer && Breachline.Game.MatchManager2v2.Instance != null && Breachline.Game.MatchManager2v2.Instance.RoundUnderway) WaitForNextRoundServer();
             if (!AllPlayers.Contains(this)) AllPlayers.Add(this);
             TeamId.OnValueChanged += OnTeamChanged;
             SkinIndex.OnValueChanged += OnSkinChanged;
             Health.OnValueChanged += OnHealthChanged;
             IsAlive.OnValueChanged += OnAliveChanged;
             ApplyTeamColor(TeamId.Value);
+            SetBodyEnabled(IsAlive.Value); // no change event for a player who is already dead when we join
             if (!Application.isBatchMode) Breachline.UI.PlayerOverheadUI.Attach(this);
 
             if (IsLocalHuman)
@@ -320,7 +323,7 @@ namespace Breachline.Player
         {
             ApplyTeamColor(TeamId.Value);
             // Mort : le corps disparaît et ne bloque plus ni les balles ni les déplacements
-            foreach (var col in GetComponents<Collider2D>()) col.enabled = alive;
+            SetBodyEnabled(alive);
             if (!alive && _spriteRenderer != null) _spriteRenderer.enabled = false;
             if (!alive && !Application.isBatchMode)
             {
@@ -329,6 +332,11 @@ namespace Breachline.Player
                 if (seen) Breachline.Combat.BulletImpactVFX.SpawnDeath(transform.position, OperatorSkins.ResolveColor(SkinIndex.Value, TeamId.Value));
                 if (IsLocalHuman) Breachline.UI.CameraFollow2D.Shake(0.35f);
             }
+        }
+
+        private void SetBodyEnabled(bool enabled)
+        {
+            foreach (var col in GetComponents<Collider2D>()) col.enabled = enabled;
         }
 
         private void OnTeamChanged(int _, int newTeam)
@@ -427,6 +435,14 @@ namespace Breachline.Player
             {
                 visionCone.SetBonusAngle(visionBonus);
             }
+        }
+
+        /// <summary>Joined while a round is being played: watches it and enters at the next one.</summary>
+        public void WaitForNextRoundServer()
+        {
+            if (!IsServer) return;
+            Health.Value = 0;
+            IsAlive.Value = false;
         }
 
         public void ResetForRoundServer(Vector2 spawnPos)

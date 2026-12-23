@@ -80,6 +80,13 @@ namespace Breachline.Game
             0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
         private float _rematchAt;
         private readonly MatchReport _report = new MatchReport();
+        private readonly ReturningPlayers _returning = new ReturningPlayers();
+        private readonly ForfeitRule _forfeit = new ForfeitRule();
+        /// <summary>Verified accounts of the connected players; the account gate has already forgotten them when they leave.</summary>
+        private readonly Dictionary<ulong, string> _accountIds = new Dictionary<ulong, string>();
+        private bool MatchInProgress => Phase.Value == MatchPhase.PlayingRound || Phase.Value == MatchPhase.CardDraft;
+        /// <summary>Too late to enter the current round: a player joining now watches it.</summary>
+        public bool RoundUnderway => MatchInProgress && !BuyPhaseActive;
         public bool InWaitingRoom => HasWaitingRoom.Value && Phase.Value == MatchPhase.WaitingForPlayers;
         private const ulong AiKeyBase = 1_000_000UL;
         private int _botCounter;
@@ -110,7 +117,7 @@ namespace Breachline.Game
         public readonly NetworkVariable<bool> RoundEnding = new NetworkVariable<bool>(
             false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
 
-        public enum RoundEndReason { Elimination = 0, Timeout = 1, Capture = 2, BombExploded = 3, BombDefused = 4 }
+        public enum RoundEndReason { Elimination = 0, Timeout = 1, Capture = 2, BombExploded = 3, BombDefused = 4, Forfeit = 5 }
 
         /// <summary>Secondes restantes dans la manche (mis à jour par le serveur chaque seconde).</summary>
         public readonly NetworkVariable<int> RoundSecondsLeft = new NetworkVariable<int>(
@@ -214,12 +221,12 @@ namespace Breachline.Game
             var controller = playerObj.GetComponent<NetworkPlayerController2D>();
             if (controller == null) return;
 
-            // Authority assigns team 0 / team 1 balanced
-            int team0Count = CountTeam(0);
-            int team1Count = CountTeam(1);
-            controller.TeamId.Value = team0Count <= team1Count ? 0 : 1;
+            if (VextAccountGate.TryGetUserId(clientId, out string userId)) _accountIds[clientId] = userId;
+            bool returning = _returning.TryTake(userId, out int previousTeam, out PlayerLoadout loadout);
+            controller.TeamId.Value = ReturningPlayers.ChooseTeam(returning ? previousTeam : -1, CountTeam(0), CountTeam(1), TeamSize.Value);
             _players[clientId] = controller;
-            AddToReportServer(clientId, controller);
+            if (MatchInProgress) EnterMatchServer(clientId, controller, returning ? loadout : PlayerLoadout.Empty(StartCredits), returning);
+            else if (HasWaitingRoom.Value) PlaceInCampServer(controller);
 
             if (Phase.Value == MatchPhase.WaitingForPlayers && !HasWaitingRoom.Value && RequestedBotTeamSize <= 0 && _players.Count >= 2)
             {
@@ -227,9 +234,42 @@ namespace Breachline.Game
             }
         }
 
+        /// <summary>
+        /// A player joining during the buy phase plays the round. Later, it watches until the next one: entering a
+        /// fight halfway would let a dead player reconnect to come back to life.
+        /// </summary>
+        private void EnterMatchServer(ulong clientId, NetworkPlayerController2D player, PlayerLoadout loadout, bool returning)
+        {
+            player.Weapon?.RestoreLoadoutServer(loadout);
+            bool plays = !RoundUnderway;
+            if (plays)
+            {
+                AddToReportServer(clientId, player);
+                PlaceInCampServer(player);
+            }
+            else player.WaitForNextRoundServer();
+            Debug.Log($"[Match] {player.PlayerName.Value} {(returning ? "is back" : "joins")} in team {player.TeamId.Value} with {loadout.Credits} credits, {(plays ? "plays this round" : "waits for the next round")}");
+        }
+
+        /// <summary>
+        /// Players are created at the center of the map, inside a bunker: physics throws them out of it, and the
+        /// movement check would send them back into the wall until it removes them.
+        /// </summary>
+        private void PlaceInCampServer(NetworkPlayerController2D player)
+        {
+            var taken = new List<Vector2>();
+            foreach (var other in _players.Values) if (other != player) taken.Add(other.transform.position);
+            if (TryRandomCampSpawn(player.TeamId.Value, taken, out Vector2 spawn)) player.ResetForRoundServer(spawn);
+        }
+
         private void OnClientDisconnected(ulong clientId)
         {
+            _accountIds.TryGetValue(clientId, out string userId);
+            _accountIds.Remove(clientId);
+            if (!_players.TryGetValue(clientId, out var player)) return;
             _players.Remove(clientId);
+            if (MatchInProgress && player != null && player.Weapon != null)
+                _returning.Save(userId, player.TeamId.Value, player.Weapon.SaveLoadout(), !BuyPhaseActive && !RoundEnding.Value);
         }
 
         /// <summary>Zones de capture triées (A puis B).</summary>
@@ -285,12 +325,7 @@ namespace Breachline.Game
                     if (Time.time >= _roundEndAt)
                     {
                         _roundEndAt = -1f;
-                        if (_pendingMatchOver)
-                        {
-                            Phase.Value = MatchPhase.MatchOver;
-                            SendReportServer();
-                            _rematchAt = Time.time + WaitingRoom.RematchDelaySeconds;
-                        }
+                        if (_pendingMatchOver) EndMatchServer();
                         else if (cardDraftEnabled) StartCardDraftServer(_pendingLoser);
                         else StartNextRoundServer();
                     }
@@ -606,8 +641,14 @@ namespace Breachline.Game
                 StartMatchServer();
                 return true;
             }
+            if (MatchInProgress && !_pendingMatchOver)
+            {
+                int loser = _forfeit.Update(CountTeam(0), CountTeam(1), Time.time);
+                if (loser >= 0) ForfeitServer(loser);
+            }
             if (_players.Count == 0)
             {
+                if (_pendingMatchOver) SendReportServer(); // everyone left right after the last round
                 ReturnToWaitingRoomServer();
                 return true;
             }
@@ -616,6 +657,24 @@ namespace Breachline.Game
             if (RematchSecondsLeft.Value != left) RematchSecondsLeft.Value = left;
             if (left == 0) ReturnToWaitingRoomServer();
             return true;
+        }
+
+        /// <summary>The other team wins with the score of a won match, so the result reads as a normal victory.</summary>
+        private void ForfeitServer(int loser)
+        {
+            Debug.Log($"[Match] Team {loser} forfeits: nobody left in it");
+            LastRoundEnd.Value = RoundEndReason.Forfeit;
+            if (loser == 0) Team1Score.Value = roundsToWinMatch; else Team0Score.Value = roundsToWinMatch;
+            EndMatchServer();
+        }
+
+        private void EndMatchServer()
+        {
+            _roundEndAt = -1f;
+            _pendingMatchOver = false;
+            Phase.Value = MatchPhase.MatchOver;
+            SendReportServer();
+            _rematchAt = Time.time + WaitingRoom.RematchDelaySeconds;
         }
 
         /// <summary>Players leaving the waiting room can empty one side: even the teams out before the first round.</summary>
@@ -651,6 +710,7 @@ namespace Breachline.Game
         private void ReturnToWaitingRoomServer()
         {
             _report.Cancel();
+            _returning.Clear();
             _roundEndAt = -1f;
             _pendingMatchOver = false;
             RoundEnding.Value = false;
@@ -688,7 +748,8 @@ namespace Breachline.Game
             ArenaLayout.Apply(TeamSize.Value);
             foreach (var p in _players.Values) p.Weapon?.ResetEconomyServer(StartCredits);
             _report.Begin();
-            foreach (var kvp in _players) AddToReportServer(kvp.Key, kvp.Value);
+            _returning.Clear();
+            _forfeit.Reset();
             StartNextRoundServer();
         }
 
@@ -703,6 +764,7 @@ namespace Breachline.Game
                 AttackingTeam.Value = 1 - AttackingTeam.Value;
                 _lossStreak0 = _lossStreak1 = 0;
                 foreach (var p in _players.Values) p.Weapon?.ResetEconomyServer(StartCredits);
+                _returning.ResetEconomy(StartCredits);
                 Halftimes++;
                 Debug.Log($"[Match] Mi-temps : changement de camp — l'équipe {(AttackingTeam.Value == 0 ? "BLEUE" : "ROUGE")} attaque");
                 HalftimeClientRpc(AttackingTeam.Value);
@@ -711,6 +773,7 @@ namespace Breachline.Game
             BombSecondsLeft.Value = 0;
             BombSite.Value = "";
             foreach (var p in _players.Values) p.SetActionServer(0, 0f);
+            foreach (var kvp in _players) AddToReportServer(kvp.Key, kvp.Value); // only those who play at least one round
             _prepEnd = Time.time + buySeconds;
             foreach (var p in _players.Values) p.Weapon?.BeginBuyPhaseServer();
             _roundDeadline = _prepEnd + RoundDuration;
