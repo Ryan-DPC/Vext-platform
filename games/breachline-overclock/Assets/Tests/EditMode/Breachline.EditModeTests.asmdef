@@ -4,6 +4,8 @@
   "references": [
     "Breachline",
     "Unity.Netcode.Runtime",
+    "Unity.Networking.Transport",
+    "Unity.Collections",
     "UnityEngine.TestRunner",
     "UnityEditor.TestRunner"
   ],
