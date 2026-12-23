@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, test } from 'bun:test';
 import { createHmac } from 'crypto';
 
 /**
- * Input validation of the chat, lobby, game-categories, game-ownership and stick-arena routes.
+ * Input validation of the chat, lobby, game-categories and game-ownership routes.
  * Every rejected request fails schema validation before any database access, so no database is needed.
  */
 const SECRET = 'test-secret-'.padEnd(40, 'x'); // must match the other route tests: config/jwt is shared in the process
@@ -17,7 +17,7 @@ const OTHER_ID = '000000000000000000000002';
 const THIRD_ID = '000000000000000000000003';
 const user = token({ id: USER_ID, username: 'u#0001', isAdmin: false });
 
-let chatRoutes: any, lobbyRoutes: any, gameCategoriesRoutes: any, gameOwnershipRoutes: any, stickArenaRoutes: any;
+let chatRoutes: any, lobbyRoutes: any, gameCategoriesRoutes: any, gameOwnershipRoutes: any;
 
 beforeAll(async () => {
     process.env.JWT_SECRET = SECRET;
@@ -25,7 +25,6 @@ beforeAll(async () => {
     lobbyRoutes = (await import('./lobby/lobby.routes')).lobbyRoutes;
     gameCategoriesRoutes = (await import('./game-categories/game-categories.routes')).gameCategoriesRoutes;
     gameOwnershipRoutes = (await import('./game-ownership/game-ownership.routes')).gameOwnershipRoutes;
-    stickArenaRoutes = (await import('./stick-arena/stick-arena.routes')).stickArenaRoutes;
 });
 
 const call = (app: any, method: string, path: string, body?: unknown, tok: string | undefined = user) =>
@@ -118,24 +117,5 @@ describe('game-ownership routes', () => {
         expect(await statusOf(gameOwnershipRoutes, 'POST', '/api/game-ownership/sell', { gameKey: 'g', askingPrice: 100_001 })).toBe(422);
         expect(await statusOf(gameOwnershipRoutes, 'POST', '/api/game-ownership/cancel-sale', { ownershipToken: ['a'] })).toBe(422);
         expect(await statusOf(gameOwnershipRoutes, 'GET', '/api/game-ownership/marketplace?minPrice=abc')).toBe(422);
-    });
-});
-
-describe('stick-arena routes', () => {
-    test('leaderboard: rejects unknown sort keys and out-of-range limits', async () => {
-        expect(await statusOf(stickArenaRoutes, 'GET', '/api/stick-arena/leaderboard?sortBy=password')).toBe(422);
-        expect(await statusOf(stickArenaRoutes, 'GET', '/api/stick-arena/leaderboard?limit=100000')).toBe(422);
-        expect(await statusOf(stickArenaRoutes, 'GET', '/api/stick-arena/leaderboard/top?limit=0')).toBe(422);
-        expect(await statusOf(stickArenaRoutes, 'GET', '/api/stick-arena/stats/history?limit=abc')).toBe(422);
-        expect(await statusOf(stickArenaRoutes, 'GET', '/api/stick-arena/stats/user/not-an-id')).toBe(422);
-    });
-
-    test('match record: rejects malformed ids and stats, and still checks participation', async () => {
-        expect(await statusOf(stickArenaRoutes, 'POST', '/api/stick-arena/match/record', { winnerId: { $ne: null }, loserId: OTHER_ID })).toBe(422);
-        expect(await statusOf(stickArenaRoutes, 'POST', '/api/stick-arena/match/record', {
-            winnerId: USER_ID, loserId: OTHER_ID, winnerStats: { kills: 1e12 }
-        })).toBe(422);
-        expect(await statusOf(stickArenaRoutes, 'POST', '/api/stick-arena/match/record', { winnerId: OTHER_ID, loserId: THIRD_ID })).toBe(403);
-        expect(await statusOf(stickArenaRoutes, 'POST', '/api/stick-arena/match/record', { winnerId: USER_ID, loserId: USER_ID })).toBe(400);
     });
 });

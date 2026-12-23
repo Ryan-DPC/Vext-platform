@@ -11,7 +11,6 @@ import { usersRoutes } from './features/users/users.routes';
 import { gamesRoutes } from './features/games/games.routes';
 import { friendsRoutes } from './features/friends/friends.routes';
 import { libraryRoutes } from './features/library/library.routes';
-import { stickArenaRoutes } from './features/stick-arena/stick-arena.routes';
 import { chatRoutes } from './features/chat/chat.routes';
 import { itemsRoutes } from './features/items/items.routes';
 import { financeRoutes } from './features/finance/finance.routes';
@@ -125,7 +124,6 @@ app
     .use(gamesRoutes)
     .use(friendsRoutes)
     .use(libraryRoutes)
-    .use(stickArenaRoutes)
     .use(chatRoutes)
     .use(itemsRoutes)
     .use(stripeWebhookRoutes)

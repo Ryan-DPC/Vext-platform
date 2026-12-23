@@ -2,7 +2,6 @@ import { handleUserMessage } from './handlers/user';
 import { handleFriendsMessage } from './handlers/friends';
 import { handleLobbyMessage, handleLobbyDisconnect } from './handlers/lobby';
 import { handleChatMessage } from './handlers/chat';
-import { handleStickArenaMessage, handleStickArenaDisconnect } from './features/stick-arena/stick-arena.socket';
 import { handleGroupMessage, handleGroupDisconnect } from './handlers/groups';
 import { allowWsEvent } from './utils/rateLimit';
 
@@ -14,10 +13,6 @@ export function checkWsRateLimit(ws: any, type: string): boolean {
 
     if (type === 'chat:global' || type === 'chat:broadcast') {
         return allowWsEvent(`ws:${actorId}:global_chat`, 5, WS_RATE_WINDOW_MS);
-    }
-
-    if (type.startsWith('stick-arena:')) {
-        return allowWsEvent(`ws:${actorId}:stick_arena`, 300, WS_RATE_WINDOW_MS);
     }
 
     if (
@@ -84,11 +79,6 @@ export const handleWsMessage = async (ws: any, message: any) => {
     console.log(`📡 Event received: ${type}`);
 
     try {
-        if (type.startsWith('stick-arena:')) {
-            handleStickArenaMessage(ws, type, payload);
-            return;
-        }
-
         if (type.startsWith('lobby:') || type === 'createGame' || type === 'joinGame' || type === 'leaveGame') {
             await handleLobbyMessage(ws, type, payload);
             return;
@@ -128,6 +118,5 @@ export const handleWsMessage = async (ws: any, message: any) => {
 
 export const handleWsDisconnect = async (ws: any) => {
     handleLobbyDisconnect(ws);
-    handleStickArenaDisconnect(ws);
     handleGroupDisconnect(ws);
 };
