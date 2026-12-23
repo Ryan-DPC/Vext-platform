@@ -454,6 +454,7 @@ namespace Breachline.Player
             SpottedUntil.Value = 0; BlindUntil.Value = 0; SlowUntil.Value = 0;
             Weapon?.RefillServer();
             TeleportClientRpc(spawnPos);
+            _moveGuard.GrantDashes(DashDistancePerRound); // the owner gets its dashes back too
             ExpectOwnerAt(spawnPos, false);
         }
 
@@ -466,6 +467,10 @@ namespace Breachline.Player
 
         /// <summary>Counters (auto-test): players moved back by the server, players removed for ignoring it.</summary>
         public static int MovementCorrections, MovementKicks;
+        /// <summary>One physics step of margin per dash, for rounding.</summary>
+        private float DashDistancePerRound => dashesPerRound * dashSpeed * (dashDuration + Time.fixedDeltaTime);
+        /// <summary>Largest lead of this player over the speed check, against <see cref="MovementGuard.MaxLead"/>.</summary>
+        public float PeakMovementLead => _moveGuard.PeakLead;
 
         private readonly MovementGuard _moveGuard = new MovementGuard();
         private Unity.Netcode.Components.NetworkTransform _netTransform;
@@ -504,6 +509,7 @@ namespace Breachline.Player
             {
                 if (!MovementGuard.IsFinite(reported)) return;
                 _moveGuard.Reset(reported);
+                _moveGuard.GrantDashes(DashDistancePerRound);
                 _moveGuardReady = true;
                 return;
             }
@@ -511,7 +517,7 @@ namespace Breachline.Player
             _outsideCampSince = -1d;
             if (_awaitingOwner)
             {
-                if (Vector2.Distance(reported, _expectedPosition) <= ArrivalRadius)
+                if (Vector2.Distance(reported, _expectedPosition) <= ArrivalRadius && WallCheck.CanWalk(_expectedPosition, reported, ObstacleMaskValue))
                 {
                     _awaitingOwner = false;
                     MovementRefused = false;
@@ -532,8 +538,10 @@ namespace Breachline.Player
                 }
                 return;
             }
-            if (_moveGuard.Step(reported, BaseRunSpeed, dt)) return;
-            if (Breachline.Game.VerticalPortal2D.Links(_moveGuard.LastValid, reported)) { _moveGuard.Reset(reported); return; }
+            Vector2 previous = _moveGuard.LastAccepted;
+            bool walkable = MovementGuard.IsFinite(reported) && (reported == previous || WallCheck.CanWalk(previous, reported, ObstacleMaskValue));
+            if (walkable && _moveGuard.Step(reported, BaseRunSpeed, dt)) return;
+            if (Breachline.Game.VerticalPortal2D.Links(previous, reported)) { _moveGuard.Reset(reported); return; }
             CorrectOwner(_moveGuard.LastValid, reported);
         }
 
@@ -567,7 +575,7 @@ namespace Breachline.Player
         private void CorrectOwner(Vector2 target, Vector2 reported)
         {
             MovementCorrections++;
-            Debug.LogWarning($"[AntiCheat] {PlayerName.Value} (client {OwnerClientId}) moved back from {reported} to {target} (total {MovementCorrections})");
+            Debug.LogWarning($"[AntiCheat] {PlayerName.Value} (client {OwnerClientId}) moved back from {reported} to {target}, last accepted {_moveGuard.LastAccepted} (total {MovementCorrections})");
             ExpectOwnerAt(target, true);
             CorrectPositionClientRpc(target, new ClientRpcParams { Send = new ClientRpcSendParams { TargetClientIds = new[] { OwnerClientId } } });
         }
