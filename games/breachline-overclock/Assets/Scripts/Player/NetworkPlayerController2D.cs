@@ -934,7 +934,6 @@ namespace Breachline.Player
 
         private void BotUpdate()
         {
-            if (_dashTimer > 0f) _dashTimer -= Time.deltaTime;
             if (_dashCooldownTimer > 0f) _dashCooldownTimer -= Time.deltaTime;
             BotPickObjective();
             Vector2 pos = transform.position;
@@ -1156,7 +1155,6 @@ namespace Breachline.Player
             if (wantAct && ActionKind.Value != 0) _moveInput = Vector2.zero;
 
             if (_dashCooldownTimer > 0f) _dashCooldownTimer -= Time.deltaTime;
-            if (_dashTimer > 0f) _dashTimer -= Time.deltaTime;
 
             if (!Frozen && Breachline.UI.Binds.Down(Breachline.UI.BindAction.Dash) && _dashCooldownTimer <= 0f && _dashesLeft > 0 && _moveInput.sqrMagnitude > 0.01f)
             {
@@ -1190,7 +1188,7 @@ namespace Breachline.Player
             bool buyPhase = InBuyPhase;
             if (!IsOwner || !IsAlive.Value || (Frozen && !buyPhase))
             {
-                if (IsOwner) _rb.linearVelocity = Vector2.zero;
+                if (IsOwner) { _rb.linearVelocity = Vector2.zero; _dashTimer = 0f; }
                 return;
             }
             MoveStep();
@@ -1218,6 +1216,9 @@ namespace Breachline.Player
 
             if (_dashTimer > 0f)
             {
+                // Counted in physics steps: counted per frame, a slow frame made the dash up to twice as long
+                _dashTimer -= Time.fixedDeltaTime;
+                if (_dashTimer < 0.001f) _dashTimer = 0f; // rounding must not add a step
                 _rb.linearVelocity = _dashDir * dashSpeed;
                 return;
             }
