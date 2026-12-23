@@ -208,6 +208,14 @@ namespace Breachline.UI
             bool wasConnected = false;
             while (true)
             {
+                if (Breachline.Testing.BotDiagnostics.ShouldBeAway())
+                {
+                    if (nm.IsListening) { nm.Shutdown(); Debug.Log("[Bot] Left on request"); }
+                    wasConnected = false;
+                    giveUp = Time.realtimeSinceStartup + 60f;
+                    yield return new WaitForSecondsRealtime(0.5f);
+                    continue;
+                }
                 if (!nm.IsListening)
                 {
                     if (wasConnected || Time.realtimeSinceStartup > giveUp)
@@ -229,6 +237,7 @@ namespace Breachline.UI
                 else
                 {
                     if (nm.IsConnectedClient) wasConnected = true;
+                    Breachline.Testing.BotDiagnostics.LogMatch();
                     var bot = NetworkPlayerController2D.Local;
                     if (bot != null && !bot.IsReady.Value && MatchManager2v2.Instance != null && MatchManager2v2.Instance.InWaitingRoom)
                         bot.SetReadyServerRpc(true);
