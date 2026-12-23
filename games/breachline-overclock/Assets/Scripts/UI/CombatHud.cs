@@ -437,7 +437,8 @@ namespace Breachline.UI
                 string spec = NetworkPlayerController2D.Spectated != null
                     ? $"<color=#9AA4B5>SPECTATEUR</color> — <b>{NetworkPlayerController2D.Spectated.PlayerName.Value}</b>   ·   clic : coéquipier suivant"
                     : "";
-                info = recap.Length > 0 && spec.Length > 0 ? recap + "\n" + spec : recap + spec;
+                if (recap.Length == 0) recap = "<b>MANCHE EN COURS</b> — vous entrez à la prochaine"; // joined halfway
+                info = spec.Length > 0 ? recap + "\n" + spec : recap;
             }
             _infoLabel.text = info;
             InfoText = info;

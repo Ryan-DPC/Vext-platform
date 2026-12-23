@@ -195,6 +195,27 @@ namespace Breachline.Combat
             BeginBuyPhaseServer();
         }
 
+        public Breachline.Game.PlayerLoadout SaveLoadout() => new Breachline.Game.PlayerLoadout
+        {
+            Credits = Credits.Value,
+            Primary = PrimaryIndex.Value,
+            Secondary = SecondaryIndex.Value,
+            Utilities = UtilityMask.Value,
+            Gear = GearMask.Value
+        };
+
+        /// <summary>Gives a player joining a match what it owned before leaving.</summary>
+        public void RestoreLoadoutServer(Breachline.Game.PlayerLoadout loadout)
+        {
+            if (!IsServer) return;
+            ResetEconomyServer(loadout.Credits);
+            PrimaryIndex.Value = loadout.Primary;
+            SecondaryIndex.Value = loadout.Secondary;
+            UtilityMask.Value = loadout.Utilities;
+            GearMask.Value = loadout.Gear;
+            WeaponIndex.Value = loadout.Primary >= 0 ? loadout.Primary : loadout.Secondary >= 0 ? loadout.Secondary : WeaponCatalog.SidearmIndex;
+        }
+
         public void AddCreditsServer(int amount)
         {
             if (!IsServer) return;

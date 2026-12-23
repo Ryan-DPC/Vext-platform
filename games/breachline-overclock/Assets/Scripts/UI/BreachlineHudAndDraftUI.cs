@@ -107,6 +107,7 @@ namespace Breachline.UI
                     MatchManager2v2.RoundEndReason.BombExploded => $"Charge explosée sur le site {mgr.BombSite.Value}   ·   ",
                     MatchManager2v2.RoundEndReason.BombDefused => "Charge désamorcée   ·   ",
                     MatchManager2v2.RoundEndReason.Timeout => "Temps écoulé — la défense tient   ·   ",
+                    MatchManager2v2.RoundEndReason.Forfeit => "Abandon : plus aucun joueur en face   ·   ",
                     _ => "Équipe adverse éliminée   ·   "
                 };
                 string sub = $"{how}BLEU {s0} — {s1} ROUGE";
@@ -208,6 +209,14 @@ namespace Breachline.UI
             bool wasConnected = false;
             while (true)
             {
+                if (Breachline.Testing.BotDiagnostics.ShouldBeAway())
+                {
+                    if (nm.IsListening) { nm.Shutdown(); Debug.Log("[Bot] Left on request"); }
+                    wasConnected = false;
+                    giveUp = Time.realtimeSinceStartup + 60f;
+                    yield return new WaitForSecondsRealtime(0.5f);
+                    continue;
+                }
                 if (!nm.IsListening)
                 {
                     if (wasConnected || Time.realtimeSinceStartup > giveUp)
@@ -229,8 +238,10 @@ namespace Breachline.UI
                 else
                 {
                     if (nm.IsConnectedClient) wasConnected = true;
+                    Breachline.Testing.BotDiagnostics.LogMatch();
                     var bot = NetworkPlayerController2D.Local;
-                    if (bot != null && !bot.IsReady.Value && MatchManager2v2.Instance != null && MatchManager2v2.Instance.InWaitingRoom)
+                    if (bot != null && !bot.IsReady.Value && MatchManager2v2.Instance != null && MatchManager2v2.Instance.InWaitingRoom
+                        && !Breachline.Testing.BotDiagnostics.ShouldNotBeReady())
                         bot.SetReadyServerRpc(true);
                     yield return new WaitForSecondsRealtime(1f);
                 }
@@ -279,6 +290,9 @@ namespace Breachline.UI
 
             if (!isConnected)
             {
+                string refusal = _wasConnected && nm != null ? RefusalMessage(nm.DisconnectReason) : null;
+                if (refusal != null) SetMenuStatus(refusal);
+                _wasConnected = false;
                 _draftPanel.SetActive(false);
                 _matchOverPanel.SetActive(false);
                 _reportedResult = false;
@@ -287,6 +301,7 @@ namespace Breachline.UI
                 return;
             }
 
+            _wasConnected = true;
             var mgr = MatchManager2v2.Instance;
             if (mgr == null) return;
 
@@ -661,11 +676,15 @@ namespace Breachline.UI
                     return "Ce serveur demande un compte Vext : connectez-vous, puis réessayez.";
                 case Breachline.Game.HostConnectionGate.AlreadyConnectedReason:
                     return "Votre compte Vext est déjà connecté à ce serveur. Réessayez dans 30 secondes.";
+                case Breachline.Game.HostConnectionGate.ReplacedReason:
+                    return "Votre compte Vext a rejoint ce serveur depuis un autre jeu : cette connexion a été fermée.";
                 case Breachline.Game.HostConnectionGate.CheckUnavailableReason:
                     return "Vérification du compte Vext impossible. Réessayez dans un instant.";
                 default: return null;
             }
         }
+
+        private bool _wasConnected;
 
         private void SetMenuStatus(string msg)
         {

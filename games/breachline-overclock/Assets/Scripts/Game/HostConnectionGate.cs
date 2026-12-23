@@ -17,6 +17,8 @@ namespace Breachline.Game
         public const string RoomFullReason = "room full";
         public const string NotSignedInReason = "not signed in to Vext";
         public const string AlreadyConnectedReason = "this Vext account is already connected";
+        /// <summary>Sent to the older connection when the same account joins again.</summary>
+        public const string ReplacedReason = "this Vext account joined from another game";
         public const string CheckUnavailableReason = "Vext account check unavailable";
 
         /// <summary>

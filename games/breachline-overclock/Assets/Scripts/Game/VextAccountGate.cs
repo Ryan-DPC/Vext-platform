@@ -34,7 +34,9 @@ namespace Breachline.Game
             {
                 ulong clientId = request.ClientNetworkId;
                 Roster.Prune(networkManager.ConnectedClients.ContainsKey, Time.realtimeSinceStartupAsDouble);
-                string reason = HostConnectionGate.Evaluate(false, Roster.Count, request.Payload?.Length ?? 0, maxClients);
+                // The number of players is checked once the account is known: on a full server, a player whose game
+                // crashed still holds a place and must be able to take it back.
+                string reason = HostConnectionGate.Evaluate(false, 0, request.Payload?.Length ?? 0, maxClients);
                 string ticket = ReadTicket(request.Payload);
                 if (reason == null && ticket == null) reason = HostConnectionGate.NotSignedInReason;
                 if (reason == null && _checks >= MaxConcurrentChecks) reason = HostConnectionGate.CheckUnavailableReason;
@@ -78,6 +80,18 @@ namespace Breachline.Game
         public static bool IsForThisServer(string ticketServer, string publicAddress) =>
             string.IsNullOrEmpty(publicAddress) || string.Equals(ticketServer, publicAddress, StringComparison.Ordinal);
 
+        /// <summary>
+        /// The server notices a crashed game only after the transport timeout (30 s). The ticket proves that the
+        /// newcomer is the same player, so the older connection gives way at once.
+        /// </summary>
+        private static void ReplaceOlderConnection(NetworkManager networkManager, string userId, string username)
+        {
+            if (!Roster.TryFindClient(userId, out ulong older)) return;
+            Debug.Log($"[Server] Client {older} replaced: {username} joined again");
+            networkManager.DisconnectClient(older, HostConnectionGate.ReplacedReason);
+            Roster.Remove(older);
+        }
+
         private static async Task CheckAsync(NetworkManager networkManager, ulong clientId,
             NetworkManager.ConnectionApprovalResponse response, string ticket, string serverKey, string publicAddress, int maxClients)
         {
@@ -94,6 +108,7 @@ namespace Breachline.Game
                 }
                 else if (status == VextBridge.TicketStatus.Valid && IsForThisServer(account.server, publicAddress))
                 {
+                    ReplaceOlderConnection(networkManager, account.userId, account.username);
                     reason = Roster.Admit(clientId, account.userId, account.username, maxClients, Time.realtimeSinceStartupAsDouble);
                     if (reason == null) Debug.Log($"[Server] Client {clientId} is Vext user {account.username}");
                 }
