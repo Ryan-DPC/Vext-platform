@@ -200,6 +200,9 @@ namespace Breachline.UI
                 yield break;
             }
 
+            var signIn = VextBridge.SignInBotAsync();
+            while (!signIn.IsCompleted) yield return null;
+
             // Rejoint l'hôte, en réessayant pendant une minute
             float giveUp = Time.realtimeSinceStartup + 60f;
             bool wasConnected = false;

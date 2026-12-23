@@ -591,9 +591,24 @@ namespace Breachline.Vext
         }
 
         /// <summary>A joining bot never uses the player's session; a developer can give it a test account here.</summary>
-        private static string JoinToken => Config.IsBot
+        private static string JoinToken => Config.IsBot && !_botSignedIn
             ? Environment.GetEnvironmentVariable("BREACHLINE_BOT_TOKEN")
             : Config.AuthToken;
+
+        private static bool _botSignedIn;
+
+        /// <summary>
+        /// Local tests: signs a joining bot in with the test account of BREACHLINE_BOT_USER and BREACHLINE_BOT_PASSWORD,
+        /// through the same code as the sign-in form. Without these variables the bot stays a guest.
+        /// </summary>
+        public static async Task SignInBotAsync()
+        {
+            string user = Environment.GetEnvironmentVariable("BREACHLINE_BOT_USER");
+            string password = Environment.GetEnvironmentVariable("BREACHLINE_BOT_PASSWORD");
+            if (!Config.IsBot || string.IsNullOrEmpty(user) || string.IsNullOrEmpty(password)) return;
+            _botSignedIn = await LoginWithVextAsync(user, password);
+            Debug.Log(_botSignedIn ? $"[Bot] Signed in to Vext as {Config.Username}" : "[Bot] Vext sign-in failed");
+        }
 
         public static bool CanRequestJoinTicket => !string.IsNullOrEmpty(JoinToken);
 

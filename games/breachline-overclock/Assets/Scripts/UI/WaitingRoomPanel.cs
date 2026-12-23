@@ -17,6 +17,7 @@ namespace Breachline.UI
         private Text _title, _roster, _buttonLabel;
         private Image _buttonImage;
         private float _nextRefresh;
+        private string _loggedRoster;
 
         public static WaitingRoomPanel Build(RectTransform hudPanel, Font font)
         {
@@ -73,6 +74,15 @@ namespace Breachline.UI
             if (local != null) local.SetReadyServerRpc(!local.IsReady.Value);
         }
 
+        /// <summary>A headless bot shows nothing: its log says what its waiting room contains.</summary>
+        private void LogRosterForBots(string roster)
+        {
+            if (!Breachline.Vext.VextBridge.Config.IsBot || roster == _loggedRoster) return;
+            _loggedRoster = roster;
+            string plain = System.Text.RegularExpressions.Regex.Replace(roster, "<[^>]+>", string.Empty);
+            Debug.Log($"[Bot] Waiting room: {plain.Trim().Replace("\r", string.Empty).Replace("\n", " | ")}");
+        }
+
         private void Update()
         {
             var match = MatchManager2v2.Instance;
@@ -94,6 +104,7 @@ namespace Breachline.UI
                 string state = player.IsReady.Value ? "<color=#73F29A>prêt</color>" : "<color=#9AA4B5>pas prêt</color>";
                 roster.AppendLine($"{name}   ·   {state}");
             }
+            LogRosterForBots(roster.ToString());
             _title.text = $"<b>SALLE D'ATTENTE  {size}v{size}</b>\n<size=14>{players}/{size * 2} joueurs   ·   {ready} prêts</size>";
             _roster.text = players < WaitingRoom.MinPlayers ? roster + "\nEn attente d'un autre joueur…" : roster.ToString();
             _buttonLabel.text = local.IsReady.Value ? "ANNULER" : "PRÊT";
