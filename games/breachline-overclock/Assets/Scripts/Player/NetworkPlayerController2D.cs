@@ -509,6 +509,14 @@ namespace Breachline.Player
             float dt = (float)(now - _lastMoveCheck);
             _lastMoveCheck = now;
             if (IsOwner || !IsAlive.Value) return;
+            // Nothing is at stake in the waiting room, where players who just joined can push each other apart
+            var game = Breachline.Game.MatchManager2v2.Instance;
+            if (game != null && game.Phase.Value == Breachline.Game.MatchPhase.WaitingForPlayers)
+            {
+                _moveGuardReady = _awaitingOwner = MovementRefused = false;
+                _ignoredCorrections = 0;
+                return;
+            }
 
             // Last position received, not the interpolated one shown on screen
             if (_netTransform == null) _netTransform = GetComponent<Unity.Netcode.Components.NetworkTransform>();

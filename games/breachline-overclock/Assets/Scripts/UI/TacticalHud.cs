@@ -46,6 +46,7 @@ namespace Breachline.UI
         private RectTransform _pingPill;
         private Text _pingText;
         private float _nextPingUpdate;
+        private readonly PingMeter _pingMeter = new PingMeter();
 
         public static TacticalHud Build(RectTransform hudPanel, Font font)
         {
@@ -317,8 +318,12 @@ namespace Breachline.UI
                     var nm = Unity.Netcode.NetworkManager.Singleton;
                     var utp = nm != null ? nm.GetComponent<Unity.Netcode.Transports.UTP.UnityTransport>() : null;
                     int rtt = 0;
-                    if (utp != null && nm != null && nm.IsClient && !nm.IsHost)
-                        rtt = (int)utp.GetCurrentRtt(Unity.Netcode.NetworkManager.ServerClientId);
+                    if (utp != null && nm.IsConnectedClient && !nm.IsHost)
+                    {
+                        _pingMeter.Update(utp.ConnectionData.Address, (int)utp.GetCurrentRtt(Unity.Netcode.NetworkManager.ServerClientId), Time.unscaledTime);
+                        rtt = _pingMeter.Current(Time.unscaledTime);
+                    }
+                    else _pingMeter.Reset();
                     if (rtt <= 0) rtt = GameSettings.SimulatedRttMs();
                     string pingStr = rtt > 0 ? $"PING {rtt} ms" : "PING < 1 ms";
                     if (ArenaLayout.SelectedMap == 1 && local != null)

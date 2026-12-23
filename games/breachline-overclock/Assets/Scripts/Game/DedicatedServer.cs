@@ -15,8 +15,11 @@ namespace Breachline.Game
     /// </summary>
     public class DedicatedServer : MonoBehaviour
     {
-        /// <summary>Uncapped, a headless process uses a full CPU core.</summary>
-        public const int FrameRate = 30;
+        /// <summary>
+        /// Uncapped, a headless process uses a full CPU core. Messages wait for the next frame: 60 instead of 30 shows
+        /// the other players about 30 ms earlier. The network tick rate stays at 30, so older clients can still join.
+        /// </summary>
+        public const int FrameRate = 60;
 
         /// <summary>Vext forgets a server 15 s after its last announcement.</summary>
         public const float AnnounceSeconds = 5f;
