@@ -84,6 +84,17 @@ namespace Breachline.Player
         public readonly NetworkVariable<FixedString64Bytes> PlayerName = new NetworkVariable<FixedString64Bytes>(
             "Operator", NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
 
+        /// <summary>Dedicated server waiting room: this player is ready to start.</summary>
+        public readonly NetworkVariable<bool> IsReady = new NetworkVariable<bool>(
+            false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+
+        [ServerRpc]
+        public void SetReadyServerRpc(bool ready)
+        {
+            var match = Breachline.Game.MatchManager2v2.Instance;
+            if (match != null && match.InWaitingRoom) IsReady.Value = ready;
+        }
+
         /// <summary>Bot piloté par le serveur (complète les équipes en 3v3 / 4v4 / 5v5).</summary>
         public readonly NetworkVariable<bool> IsAi = new NetworkVariable<bool>(
             false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
@@ -252,6 +263,10 @@ namespace Breachline.Player
                 SkinIndex.Value = _pendingAiSkin;
                 TeamId.Value = _pendingAiTeam;
             }
+            else if (IsServer && Breachline.Game.VextAccountGate.TryGetUsername(OwnerClientId, out string verified))
+            {
+                PlayerName.Value = SanitizePlayerName(verified, $"Player_{OwnerClientId}");
+            }
             if (!AllPlayers.Contains(this)) AllPlayers.Add(this);
             TeamId.OnValueChanged += OnTeamChanged;
             SkinIndex.OnValueChanged += OnSkinChanged;
@@ -335,6 +350,8 @@ namespace Breachline.Player
         [ServerRpc]
         public void SetPlayerNameServerRpc(string playerName)
         {
+            // On a dedicated server the name comes from the verified account, not from the client
+            if (Breachline.Game.VextAccountGate.TryGetUsername(OwnerClientId, out string verified)) playerName = verified;
             PlayerName.Value = SanitizePlayerName(playerName, $"Player_{OwnerClientId}");
         }
 
@@ -576,7 +593,7 @@ namespace Breachline.Player
             if (!IsServer || !IsAlive.Value) return;
             // Manche terminée : les balles encore en vol ne comptent plus
             var mgr = Breachline.Game.MatchManager2v2.Instance;
-            if (mgr != null && mgr.RoundEnding.Value) return;
+            if (mgr != null && (mgr.RoundEnding.Value || mgr.InWaitingRoom)) return;
             // Armure : -20 % au corps (pas à la tête)
             if (!headshot && Weapon != null && Weapon.HasArmor)
             {

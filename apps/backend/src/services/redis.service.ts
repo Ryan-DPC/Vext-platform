@@ -60,6 +60,21 @@ class RedisService {
         return count;
     }
 
+    /** Stores a value with an expiry; returns false without waiting when Redis is not ready. */
+    async putOnce(key: string, value: string, ttlMs: number): Promise<boolean> {
+        if (!this.client.isReady) {
+            if (!this.client.isOpen) void this.connect().catch(() => undefined);
+            return false;
+        }
+        await this.client.set(key, value, { PX: ttlMs });
+        return true;
+    }
+
+    /** Reads and deletes a value atomically, so that two callers can never both get it. */
+    async takeOnce(key: string): Promise<string | null> {
+        return this.client.isReady ? await this.client.getDel(key) : null;
+    }
+
     async del(key: string) {
         if (!this.isConnected) await this.connect();
         return await this.client.del(key);

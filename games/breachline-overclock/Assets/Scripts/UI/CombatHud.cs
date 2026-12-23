@@ -253,7 +253,9 @@ namespace Breachline.UI
 
             // Viseur : à la souris (joueur humain) ou au point visé (pilote auto)
             // Boutique ou menu ouvert : curseur visible pour choisir, viseur masqué
-            bool uiOpen = BreachlineHudAndDraftUI.ShopVisible || SettingsMenu.IsOpen;
+            var match = Breachline.Game.MatchManager2v2.Instance;
+            bool waitingRoom = match != null && match.InWaitingRoom;
+            bool uiOpen = BreachlineHudAndDraftUI.ShopVisible || SettingsMenu.IsOpen || waitingRoom;
             _crosshair.gameObject.SetActive(inRound && !uiOpen);
             bool hideCursor = inRound && !uiOpen && !VextBridge.Config.AutoPilot;
             if (hideCursor != _cursorHidden) { Cursor.visible = !hideCursor; _cursorHidden = hideCursor; }

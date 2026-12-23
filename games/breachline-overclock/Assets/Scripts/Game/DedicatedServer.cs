@@ -8,8 +8,10 @@ namespace Breachline.Game
 {
     /// <summary>
     /// Headless match server without a local player:
-    /// Breachline --server [--port 7777] [--format 3|4|5] [--empty-minutes 5] -batchmode -nographics
-    /// One process runs one match and quits once nobody has been connected for the configured time.
+    /// Breachline --server [--port 7777] [--format 3|4|5] [--empty-minutes 5] [--public-address ip:port] -batchmode -nographics
+    /// The key that checks Vext accounts comes from the BREACHLINE_SERVER_KEY environment variable, never from the
+    /// command line (visible to every local user); --allow-guests runs without it, for local tests.
+    /// One process runs one match at a time, with a waiting room before each, and quits once nobody has been connected for the configured time.
     /// </summary>
     public class DedicatedServer : MonoBehaviour
     {
@@ -41,7 +43,23 @@ namespace Breachline.Game
 
             transport.SetConnectionData("0.0.0.0", config.Port, "0.0.0.0");
             MatchManager2v2.ServerFormat = config.ServerFormat;
-            HostConnectionGate.Install(nm, config.ServerFormat * 2);
+            if (config.AllowGuests)
+            {
+                Debug.LogWarning("[Server] Guests allowed: Vext accounts are not checked");
+                HostConnectionGate.Install(nm, config.ServerFormat * 2);
+            }
+            else
+            {
+                string key = System.Environment.GetEnvironmentVariable("BREACHLINE_SERVER_KEY");
+                if (string.IsNullOrEmpty(key))
+                {
+                    Fail("BREACHLINE_SERVER_KEY is not set (use --allow-guests for a local test)");
+                    yield break;
+                }
+                if (string.IsNullOrEmpty(config.PublicAddress))
+                    Debug.LogWarning("[Server] No --public-address: tickets issued for another server are accepted");
+                VextAccountGate.Install(nm, key, config.PublicAddress, config.ServerFormat * 2);
+            }
             if (!nm.StartServer())
             {
                 Fail($"could not listen on UDP port {config.Port}");
