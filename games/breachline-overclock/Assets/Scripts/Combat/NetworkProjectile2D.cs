@@ -33,10 +33,20 @@ namespace Breachline.Combat
 
         public override void OnNetworkSpawn()
         {
+            ConfigureBody(_rb, GetComponent<Collider2D>(), IsServer);
             if (IsServer) return;
-            _rb.bodyType = RigidbodyType2D.Kinematic;
             _rb.linearVelocity = _netVelocity.Value;
             _netVelocity.OnValueChanged += OnNetVelocityChanged;
+        }
+
+        /// <summary>
+        /// Only the server decides what a bullet hits. On a client it is an image moving at constant speed: solid, it
+        /// carried any player on its way along with it, and the server then moved that player back.
+        /// </summary>
+        public static void ConfigureBody(Rigidbody2D body, Collider2D collider, bool isServer)
+        {
+            body.bodyType = isServer ? RigidbodyType2D.Dynamic : RigidbodyType2D.Kinematic;
+            collider.isTrigger = !isServer;
         }
 
         public override void OnNetworkDespawn()
