@@ -27,6 +27,26 @@ namespace Breachline.Player
         /// <summary>Two updates of a dash; more than a player 1.5 times too fast gains over the window.</summary>
         public const float DashExcess = 0.45f;
 
+        // Short bursts: each one is too short for the lead to grow, but they all have the same excess speed.
+        /// <summary>Duration of one speed measure.</summary>
+        public const float BurstWindow = 0.6f;
+        /// <summary>Measures compared: the median of the last ones, so that dashes and network freezes do not count.</summary>
+        public const int BurstSamples = 9;
+        /// <summary>Median speed, relative to running, above which the player is refused.</summary>
+        public const float BurstLimit = 1.15f;
+        /// <summary>Share of the running speed from which a measure counts as a run.</summary>
+        private const float RunShare = 0.85f;
+        /// <summary>A measure is forgotten after this time.</summary>
+        private const double BurstMemory = 60d;
+
+        private readonly Queue<(double time, float ratio)> _bursts = new Queue<(double, float)>();
+        private Vector2 _windowStart;
+        private float _windowTime, _windowReach;
+        private bool _wasRunning;
+
+        /// <summary>Largest median speed seen over enough measures, relative to running (0 = not enough yet).</summary>
+        public float PeakBurst { get; private set; }
+
         private Vector2 _follower;
         private float _saved;
         private float _dashDistance;
@@ -47,6 +67,42 @@ namespace Breachline.Player
             _recent.Enqueue((_clock, position));
             LastValid = position;
             LastAccepted = position;
+            StartWindow(position);
+            _wasRunning = false;
+        }
+
+        private void StartWindow(Vector2 position)
+        {
+            _windowStart = position;
+            _windowTime = _windowReach = 0f;
+        }
+
+        /// <summary>
+        /// Rolling measure of the running speed; false when the player is regularly too fast. The first measure of a run
+        /// is left out: it can hold the distance of packets that came late.
+        /// </summary>
+        private bool CheckBursts(Vector2 reported, float maxSpeed, float deltaTime)
+        {
+            _windowTime += deltaTime;
+            _windowReach += maxSpeed * deltaTime;
+            if (_windowTime < BurstWindow) return true;
+            float ratio = _windowReach > 0.01f ? Vector2.Distance(_windowStart, reported) / _windowReach : 0f;
+            StartWindow(reported);
+            bool running = ratio >= RunShare, counts = running && _wasRunning;
+            _wasRunning = running;
+            if (!counts) return true;
+
+            _bursts.Enqueue((_clock, ratio));
+            while (_bursts.Count > BurstSamples || _clock - _bursts.Peek().time > BurstMemory) _bursts.Dequeue();
+            if (_bursts.Count < BurstSamples) return true;
+            var sorted = new List<float>(BurstSamples);
+            foreach (var (_, r) in _bursts) sorted.Add(r);
+            sorted.Sort();
+            float median = sorted[BurstSamples / 2];
+            PeakBurst = Mathf.Max(PeakBurst, median);
+            if (median <= BurstLimit) return true;
+            _bursts.Clear();
+            return false;
         }
 
         /// <summary>Distance that dashes may still cover until the next call (one per round).</summary>
@@ -73,7 +129,7 @@ namespace Breachline.Player
                 _follower = Vector2.MoveTowards(_follower, reported, dashed);
                 lead -= dashed;
             }
-            if (lead > MaxLead) return false;
+            if (lead > MaxLead || !CheckBursts(reported, maxSpeed, deltaTime)) return false;
 
             PeakLead = Mathf.Max(PeakLead, lead);
             _recent.Enqueue((_clock, reported));

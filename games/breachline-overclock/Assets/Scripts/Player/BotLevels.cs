@@ -59,9 +59,9 @@ namespace Breachline.Player
             new BotProfile { ReactionMin = 0.38f, ReactionMax = 0.65f, AimError = 6.5f, SettledError = 0.6f, TurnSpeed = 280f, Lead = 0.55f, FireCone = 6f, RangeUse = 1f,
                 StrafesPerSecond = 0.9f, Careful = false, BulletDodge = 0.1f, DashWhenHit = 0.2f, Cover = 0.4f, Memory = 1.2f, SupportRange = 16f, ScanAngle = 160f, ExecuteSpread = 2f, SmartBuy = 0.5f },
             new BotProfile { ReactionMin = 0.25f, ReactionMax = 0.40f, AimError = 2.5f, SettledError = 0.45f, TurnSpeed = 420f, Lead = 0.9f, FireCone = 4f, RangeUse = 1f,
-                StrafesPerSecond = 1.3f, Careful = true, BulletDodge = 0.4f, DashWhenHit = 0.45f, Cover = 0.8f, Memory = 2.5f, SupportRange = 24f, ScanAngle = 90f, ExecuteSpread = 1f, SmartBuy = 0.85f },
+                StrafesPerSecond = 1.3f, Careful = true, BulletDodge = 0.4f, DashWhenHit = 0.45f, Cover = 0.8f, Memory = 2.5f, SupportRange = 24f, ScanAngle = 160f, ExecuteSpread = 1f, SmartBuy = 0.85f },
             new BotProfile { ReactionMin = 0.15f, ReactionMax = 0.24f, AimError = 1f, SettledError = 0.35f, TurnSpeed = 600f, Lead = 1f, FireCone = 2.5f, RangeUse = 1f,
-                StrafesPerSecond = 1.5f, Careful = true, BulletDodge = 0.8f, DashWhenHit = 0.7f, Cover = 1f, Memory = 4f, SupportRange = 32f, ScanAngle = 70f, ExecuteSpread = 0.4f, SmartBuy = 1f }
+                StrafesPerSecond = 1.5f, Careful = true, BulletDodge = 0.8f, DashWhenHit = 0.7f, Cover = 1f, Memory = 4f, SupportRange = 32f, ScanAngle = 160f, ExecuteSpread = 0.4f, SmartBuy = 1f }
         };
 
         public static BotProfile Get(BotLevel level) => Profiles[Mathf.Clamp((int)level, 0, Profiles.Length - 1)];
@@ -132,7 +132,7 @@ namespace Breachline.Player
 
         private static readonly WeaponType[] BestFirst =
         {
-            WeaponType.EchoCarbine, WeaponType.Carbine, WeaponType.PulseRepeater, WeaponType.NeedleDmr, WeaponType.Smg
+            WeaponType.EchoCarbine, WeaponType.Carbine, WeaponType.PulseRepeater, WeaponType.NeedleDmr
         };
 
         /// <summary>Shop indexes a careful player buys with these credits, in order. Never costs more than the credits.</summary>

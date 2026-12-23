@@ -681,9 +681,14 @@ namespace Breachline.Game
         /// <summary>Shows in the server log how close honest players come to the limit, before tightening it further.</summary>
         private static void LogMovementChecks()
         {
-            float peak = 0f;
-            foreach (var player in NetworkPlayerController2D.AllPlayers) if (player != null) peak = Mathf.Max(peak, player.PeakMovementLead);
-            Debug.Log($"[AntiCheat] So far: {NetworkPlayerController2D.MovementCorrections} player(s) moved back, {NetworkPlayerController2D.MovementKicks} removed, largest lead {peak:0.00} of {MovementGuard.MaxLead:0.00}");
+            float peak = 0f, burst = 0f;
+            foreach (var player in NetworkPlayerController2D.AllPlayers)
+            {
+                if (player == null) continue;
+                peak = Mathf.Max(peak, player.PeakMovementLead);
+                burst = Mathf.Max(burst, player.PeakMovementBurst);
+            }
+            Debug.Log($"[AntiCheat] So far: {NetworkPlayerController2D.MovementCorrections} player(s) moved back, {NetworkPlayerController2D.MovementKicks} removed, largest lead {peak:0.00} of {MovementGuard.MaxLead:0.00}, largest burst x{burst:0.00} of {MovementGuard.BurstLimit:0.00}");
         }
 
         /// <summary>Players leaving the waiting room can empty one side: even the teams out before the first round.</summary>
