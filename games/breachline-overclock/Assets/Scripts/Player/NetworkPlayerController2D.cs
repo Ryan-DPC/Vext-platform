@@ -607,6 +607,7 @@ namespace Breachline.Player
             DashesUsedThisRound = 0;
             _hugging = false;
             _botSmokeRound = _botFlashRound = _botSensorRound = -1;
+            _botTarget = null;
             if (this == Local) DeathRecap = string.Empty;
             InteractHeld = false; _interactSent = false;
             Breachline.Combat.UtilityFx.ClearAll();
@@ -785,6 +786,11 @@ namespace Breachline.Player
             if (_botBoughtRound == mgr.CurrentRound.Value) return;
             if (Random.value > 0.6f * Time.deltaTime * 10f) return; // petite hésitation, pas tous à la même image
             _botBoughtRound = mgr.CurrentRound.Value;
+            if (Random.value < Profile.SmartBuy)
+            {
+                foreach (int item in BotLevels.SmartKit(w.Credits.Value, w.PrimaryIndex.Value >= 0, w.SecondaryIndex.Value >= 0, w.HasArmor)) w.RequestBuy(item);
+                return;
+            }
             if (w.PrimaryIndex.Value < 0) BotBuyWeapon(w);
             // Avec l'or restant : utilitaires, puis un meilleur pistolet
             int[] order = { 0, 1, 2 };
@@ -829,6 +835,159 @@ namespace Breachline.Player
             }
             if (choices.Count == 0) return;
             w.RequestBuy(choices[Random.Range(0, choices.Count)]);
+        }
+
+        // ---- Level of the bot: see BotLevels ----
+        private BotProfile Profile => BotLevels.Get(BotLevels.ForTeam(TeamId.Value, VextBridge.Config.BotLevel));
+        private NetworkPlayerController2D _botTarget;
+        private Vector2 _botTargetPos, _botTargetVelocity;
+        private float _botTargetSeenAt = -99f, _botFightStart, _botReactAt, _botAimOffset, _botNextAimOffset;
+        private int _botLastHealth;
+        private Vector2 _botCover;
+        private float _botCoverUntil, _botNextCoverSearch;
+        private bool _botCoverWanted, _botInNeed;
+
+        /// <summary>
+        /// Age of the enemies' positions on this screen, plus the way back of the shot: a remote bot must aim further
+        /// ahead, like a player does.
+        /// </summary>
+        private float BotNetDelay
+        {
+            get
+            {
+                if (IsServer || NetworkManager == null) return 0f;
+                float rtt = NetworkManager.NetworkConfig.NetworkTransport.GetCurrentRtt(NetworkManager.ServerClientId) / 1000f;
+                return Mathf.Min(0.4f, rtt + (float)NetworkManager.NetworkTimeSystem.ServerBufferSec + 2f / NetworkManager.NetworkConfig.TickRate);
+            }
+        }
+
+        /// <summary>Follows the enemy in sight: how it moves, and when the bot has had time to react to it.</summary>
+        private void BotTrack(NetworkPlayerController2D target, in BotProfile profile)
+        {
+            Vector2 now = target.transform.position;
+            if (target != _botTarget || Time.time - _botTargetSeenAt > 0.25f)
+            {
+                bool expected = target == _botTarget && Time.time - _botTargetSeenAt < profile.Memory;
+                _botReactAt = Time.time + Random.Range(profile.ReactionMin, profile.ReactionMax) * (expected ? 0.6f : 1f);
+                _botTarget = target;
+                _botTargetVelocity = Vector2.zero;
+                _botFightStart = Time.time;
+                _botNextAimOffset = 0f;
+            }
+            else if (Time.deltaTime > 0f)
+            {
+                Vector2 speed = Vector2.ClampMagnitude((now - _botTargetPos) / Time.deltaTime, 8f);
+                _botTargetVelocity = Vector2.Lerp(_botTargetVelocity, speed, 1f - Mathf.Exp(-Time.deltaTime / 0.12f));
+            }
+            _botTargetPos = now;
+            _botTargetSeenAt = Time.time;
+            if (Time.time >= _botNextAimOffset)
+            {
+                _botNextAimOffset = Time.time + Random.Range(0.35f, 0.6f);
+                float settled = Mathf.Clamp01((Time.time - _botFightStart) / 1.2f);
+                // Sum of two draws: small errors are more frequent than large ones
+                _botAimOffset = (Random.value + Random.value - 1f) * 1.6f * profile.AimError * Mathf.Lerp(1f, profile.SettledError, settled);
+            }
+        }
+
+        /// <summary>Nearest reachable point hidden from the enemy; false when there is none.</summary>
+        private bool BotFindCover(Vector2 pos, Vector2 enemy, out Vector2 cover)
+        {
+            cover = pos;
+            int mask = ObstacleMaskValue;
+            for (float distance = 0.8f; distance < 2.5f; distance += 0.8f)
+            {
+                for (int i = 0; i < 12; i++)
+                {
+                    Vector2 dir = Quaternion.Euler(0f, 0f, i * 30f) * Vector2.up;
+                    Vector2 point = pos + dir * distance;
+                    if (Physics2D.CircleCast(pos, 0.42f, dir, distance, mask).collider != null) continue;
+                    if (Physics2D.Linecast(enemy, point, mask).collider == null) continue;
+                    cover = point;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static readonly Collider2D[] BotBullets = new Collider2D[24];
+        private float _botNextBulletLook, _botDodgeUntil;
+
+        /// <summary>Looks for bullets in flight like a player does: ten times a second, and not at point-blank range.</summary>
+        private void BotWatchBullets(Vector2 pos, in BotProfile profile)
+        {
+            if (profile.BulletDodge <= 0f || Time.time < _botNextBulletLook) return;
+            _botNextBulletLook = Time.time + 0.1f;
+            var bullets = new ContactFilter2D { useTriggers = true };
+            bullets.SetLayerMask(1 << Breachline.Combat.NetworkProjectile2D.ProjectileLayer);
+            int count = Physics2D.OverlapCircle(pos, 6f, bullets, BotBullets);
+            for (int i = 0; i < count; i++)
+            {
+                var body = BotBullets[i].attachedRigidbody;
+                if (body == null || (body.position - pos).sqrMagnitude < 2f * 2f) continue;
+                Vector2 side = BotLevels.DodgeSide(pos, body.position, body.linearVelocity);
+                if (side == Vector2.zero || !CanSee(body.position)) continue;
+                if (Random.value < profile.BulletDodge) { _botStrafeDir = side; _botDodgeUntil = _botStrafeUntil = Time.time + 0.22f; }
+                return;
+            }
+        }
+
+        /// <summary>Movement in a fight. The shot itself is decided by the caller.</summary>
+        private Vector2 BotFightMove(Vector2 pos, Vector2 enemy, in BotProfile profile)
+        {
+            var w = Weapon;
+            Vector2 to = enemy - pos;
+            float dist = to.magnitude;
+            float range = w != null ? w.CurrentWeapon.Range : 10f;
+
+            // Reloading: hide first. Not when hurt: leaving a fight halfway loses it.
+            bool inNeed = w != null && (w.IsReloading || w.Ammo.Value == 0);
+            if (inNeed && !_botInNeed) _botCoverWanted = Random.value < profile.Cover;
+            _botInNeed = inNeed;
+            if (inNeed && _botCoverWanted && dist > 6f)
+            {
+                if (Time.time >= _botNextCoverSearch)
+                {
+                    _botNextCoverSearch = Time.time + 0.25f;
+                    if (BotFindCover(pos, enemy, out _botCover)) _botCoverUntil = Time.time + 0.6f;
+                }
+                if (Time.time < _botCoverUntil) return (_botCover - pos).magnitude > 0.15f ? BotSteer(_botCover - pos) : Vector2.zero;
+            }
+
+            if (dist > range * Mathf.Min(1f, profile.RangeUse) * 0.95f || dist > 11f && profile.RangeUse > 1f)
+            {
+                _walking = dist < range + 2f;
+                return BotSteer(to);
+            }
+            if (dist < 2f) return BotSteer(-to);
+
+            BotWatchBullets(pos, profile);
+            if (Time.time < _botDodgeUntil) return BotSteer(_botStrafeDir);
+
+            // Side steps while shooting: slightly less accurate, but much harder to hit
+            if (Time.time >= _botStrafeUntil && Random.value < profile.StrafesPerSecond * Time.deltaTime)
+            {
+                _botStrafeDir = new Vector2(-to.y, to.x).normalized * (Random.value < 0.5f ? -1f : 1f);
+                _botStrafeUntil = Time.time + Random.Range(0.4f, 0.9f);
+            }
+            if (Time.time >= _botStrafeUntil) return Vector2.zero;
+            _walking = true;
+            return BotSteer(_botStrafeDir);
+        }
+
+        /// <summary>Hit: sometimes dodge sideways, if there is room.</summary>
+        private void BotDodge(Vector2 to, in BotProfile profile)
+        {
+            bool hit = Health.Value < _botLastHealth;
+            _botLastHealth = Health.Value;
+            if (!hit || Frozen || _dashCooldownTimer > 0f || _dashesLeft <= 0 || Random.value >= profile.DashWhenHit) return;
+            Vector2 side = new Vector2(-to.y, to.x).normalized * (Random.value < 0.5f ? -1f : 1f);
+            for (int i = 0; i < 2; i++, side = -side)
+            {
+                if (Physics2D.CircleCast(transform.position, 0.42f, side, dashSpeed * dashDuration, ObstacleMaskValue).collider != null) continue;
+                StartDash(side);
+                return;
+            }
         }
 
         /// <summary>Vrai quand le bot veut tirer (lu par NetworkWeapon2D).</summary>
@@ -929,7 +1088,7 @@ namespace Breachline.Player
                 _botObjectiveName = $"attente {_botSite.Label}";
                 return;
             }
-            if (_botExecuteAt < 0f) _botExecuteAt = Time.time + Random.Range(1f, 4f);
+            if (_botExecuteAt < 0f) _botExecuteAt = Time.time + 1f + Random.Range(0f, Profile.ExecuteSpread);
             if (Time.time < _botExecuteAt)
             {
                 _botObjective = staging;
@@ -940,6 +1099,15 @@ namespace Breachline.Player
             _botObjective = site + _botSiteOffset * _botSite.Radius * 0.5f;
             _botObjectiveName = $"pose {_botSite.Label}";
             if (_botSite.Contains(pos)) _botInteract = true;
+        }
+
+        /// <summary>No time left to look for enemies: a charge to defuse, or the end of the round without a plant.</summary>
+        private bool BotMustHurry()
+        {
+            var mgr = Breachline.Game.MatchManager2v2.Instance;
+            if (mgr == null) return false;
+            bool planted = mgr.Bomb.Value == Breachline.Game.MatchManager2v2.BombPhase.Planted;
+            return mgr.IsAttacker(TeamId.Value) ? !planted && mgr.SitesOpen && mgr.RoundSecondsLeft.Value < 25 : planted;
         }
 
         /// <summary>Direction vers la cible en contournant les obstacles proches (essais à ±30°, ±60°…).</summary>
@@ -971,6 +1139,10 @@ namespace Breachline.Player
             BotPickObjective();
             Vector2 pos = transform.position;
             BotUpdateObjective(pos);
+            BotProfile profile = Profile;
+            Vector2 threatSide = new Vector2(TeamId.Value == 0 ? 1f : -1f, 0f);
+            bool remembers = _botTarget != null && _botTarget.IsAlive.Value && Time.time - _botTargetSeenAt < profile.Memory;
+            bool hurry = profile.Careful && BotMustHurry();
 
             // Ennemi visible le plus proche
             NetworkPlayerController2D target = null;
@@ -1002,7 +1174,7 @@ namespace Breachline.Player
             NetworkPlayerController2D spotted = null;
             if (target == null)
             {
-                float bestSpot = 16f * 16f;
+                float bestSpot = profile.SupportRange * profile.SupportRange;
                 foreach (var other in AllPlayers)
                 {
                     if (other == null || !other.IsAlive.Value || other.TeamId.Value == TeamId.Value || !other.IsSpotted) continue;
@@ -1027,24 +1199,24 @@ namespace Breachline.Player
                     TeamNextPing[tIdx] = Time.time + 2.5f;
                     PingServer(0, target.transform.position);
                 }
-                // Combat : on s'arrête pour tirer juste ; petit pas de côté de temps en temps
                 Vector2 to = (Vector2)target.transform.position - pos;
-                aim = to;
                 float dist = to.magnitude;
-                if (Time.time < _botStrafeUntil) { move = _botStrafeDir; _walking = true; }
-                else if (Random.value < 0.35f * Time.deltaTime)
-                {
-                    _botStrafeDir = new Vector2(-to.y, to.x).normalized * (Random.value < 0.5f ? -1f : 1f);
-                    _botStrafeUntil = Time.time + Random.Range(0.4f, 0.9f);
-                }
-                else if (dist > 11f) { move = to.normalized; _walking = true; }
-                else if (dist < 3f) move = -to.normalized;
+                BotTrack(target, profile);
+                BotDodge(to, profile);
+                move = BotFightMove(pos, target.transform.position, profile);
                 // Tient son angle collé au mur s'il y était (combat depuis la couverture)
-                _botHug = _hugging && dist > 4f;
-                // Tire quand il vise à peu près juste
-                BotWantsFire = Vector2.Angle(transform.up, to) < 10f;
-                // Flash sur un ennemi à moyenne distance, puis on détourne le regard
-                if (bw != null && bw.HasUtility(Breachline.Combat.UtilityKind.Flash) && _botFlashRound != roundNow
+                _botHug = _hugging && dist > 4f && move == Vector2.zero;
+                aim = transform.up;
+                if (Time.time >= _botReactAt && bw != null)
+                {
+                    Breachline.Combat.WeaponStats gun = bw.CurrentWeapon;
+                    Vector2 lead = BotLevels.LeadPoint(pos, target.transform.position, _botTargetVelocity, gun.ProjectileSpeed, BotNetDelay, profile.Lead) - pos;
+                    aim = Quaternion.Euler(0f, 0f, _botAimOffset) * lead;
+                    BotWantsFire = lead.magnitude <= gun.Range * profile.RangeUse
+                                          && Vector2.Angle(transform.up, aim) < Mathf.Max(profile.FireCone, BotLevels.BodyAngle(dist));
+                }
+                // Flash sur un ennemi à moyenne distance, puis on détourne le regard (les bons gardent la leur : voir plus bas)
+                if (!profile.Careful && bw != null && bw.HasUtility(Breachline.Combat.UtilityKind.Flash) && _botFlashRound != roundNow
                     && dist > 5f && dist < 11f && Random.value < 0.8f * Time.deltaTime)
                 {
                     _botFlashRound = roundNow;
@@ -1052,15 +1224,36 @@ namespace Breachline.Player
                     _botLookAway = -to.normalized;
                     _botLookAwayUntil = Time.time + 1.0f;
                 }
-                if (_dashCooldownTimer <= 0f && _dashesLeft > 0 && dist < 5f && Random.value < 0.25f * Time.deltaTime) StartDash(new Vector2(-to.y, to.x));
             }
-            else if (spotted != null && !_botInteract)
+            else if (remembers && !_botInteract && !hurry)
+            {
+                // Lost sight of an enemy: keep the angle, reload behind cover if needed, then go and look
+                aim = _botTargetPos + _botTargetVelocity * 0.3f - pos;
+                BotDodge(aim, profile);
+                float lost = Time.time - _botTargetSeenAt;
+                var game = Breachline.Game.MatchManager2v2.Instance;
+                bool holds = profile.Careful && game != null && !game.IsAttacker(TeamId.Value)
+                             && game.Bomb.Value != Breachline.Game.MatchManager2v2.BombPhase.Planted;
+                // Good players flash an enemy behind a corner, not one who is already shooting at them
+                if (profile.Careful && bw != null && bw.HasUtility(Breachline.Combat.UtilityKind.Flash) && _botFlashRound != roundNow
+                    && lost > 0.3f && aim.magnitude > 4f && aim.magnitude < 9f && Random.value < 2f * Time.deltaTime)
+                {
+                    _botFlashRound = roundNow;
+                    bw.RequestThrow(Breachline.Combat.UtilityKind.Flash, _botTargetPos);
+                    _botLookAway = -aim.normalized;
+                    _botLookAwayUntil = Time.time + Breachline.Combat.UtilityCatalog.FlightSeconds + 0.1f;
+                }
+                if (_botInNeed && _botCoverWanted && Time.time < _botCoverUntil + 1.5f) move = Vector2.zero;
+                else if (!holds && lost > 1f && aim.magnitude > 2f) { move = BotSteer(aim); _walking = true; }
+                _botInNeed = bw != null && bw.IsReloading;
+            }
+            else if (spotted != null && !_botInteract && !hurry)
             {
                 // Repéré par un coéquipier : on se tourne vers lui et on approche en silence
                 aim = (Vector2)spotted.transform.position - pos;
                 if (aim.magnitude > 6f) { move = BotSteer(aim); _walking = true; }
             }
-            else if (!_botInteract && NoiseSystem.TryGetRecentEnemyNoise(TeamId.Value, pos, 3f, out Vector2 heard))
+            else if (!_botInteract && !hurry && NoiseSystem.TryGetRecentEnemyNoise(TeamId.Value, pos, 3f, out Vector2 heard))
             {
                 // Bruit ennemi : on se tourne et on avance prudemment (en marchant)
                 aim = heard - pos;
@@ -1080,14 +1273,18 @@ namespace Breachline.Player
                 if (_botInteract)
                 {
                     // Pose / désamorçage : immobile, on surveille les alentours
-                    aim = Quaternion.Euler(0f, 0f, Time.time * 40f) * Vector2.up;
+                    aim = profile.ScanAngle >= 360f
+                        ? Quaternion.Euler(0f, 0f, Time.time * 40f) * Vector2.up
+                        : Quaternion.Euler(0f, 0f, Mathf.Sin(Time.time * 1.5f) * profile.ScanAngle * 0.5f) * threatSide;
                 }
                 else if (dist > 1.2f)
                 {
                     move = BotSteer(toObj);
                     // Course seulement pour se replacer de son côté ; approche des sites en silence
-                    _walking = dist < 8f || _botSneak;
-                    aim = move;
+                    _walking = !hurry && (dist < 8f || _botSneak);
+                    // Good players already look where enemies may appear when they get close
+                    aim = profile.ScanAngle <= 90f && _botSneak ? threatSide * 4f + toObj.normalized * 2f : move;
+                    if (hurry && remembers) aim = _botTargetPos - pos;
                 }
                 else
                 {
@@ -1119,7 +1316,7 @@ namespace Breachline.Player
                             Vector2 toMid = -pos;
                             _botScanAngle = Mathf.Atan2(toMid.y, toMid.x) * Mathf.Rad2Deg - 90f + Random.Range(-50f, 50f);
                         }
-                        else _botScanAngle = Random.Range(0f, 360f);
+                        else _botScanAngle = Mathf.Atan2(threatSide.y, threatSide.x) * Mathf.Rad2Deg - 90f + Random.Range(-0.5f, 0.5f) * profile.ScanAngle;
                     }
                     aim = Quaternion.Euler(0f, 0f, _botScanAngle) * Vector2.up;
                 }
@@ -1138,7 +1335,7 @@ namespace Breachline.Player
             if (aim.sqrMagnitude > 0.001f)
             {
                 float angle = Mathf.Atan2(aim.y, aim.x) * Mathf.Rad2Deg - 90f;
-                transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.Euler(0f, 0f, angle), 220f * Time.deltaTime);
+                transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.Euler(0f, 0f, angle), profile.TurnSpeed * Time.deltaTime);
             }
 
             if (Time.time >= _botNextLog)

@@ -25,7 +25,7 @@ namespace Breachline.Combat
         private float _spawnTime;
         private Vector2 _velocity;
         private static float _nextImpactLog;
-        private const int ProjectileLayer = 2;
+        public const int ProjectileLayer = 2;
 
         // Vitesse diffusée aux clients (le projectile n'a pas de NetworkTransform)
         private readonly NetworkVariable<Vector2> _netVelocity = new NetworkVariable<Vector2>(

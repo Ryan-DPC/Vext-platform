@@ -49,6 +49,8 @@ namespace Breachline.Vext
         public bool IsBot;
         /// <summary>Bot : héberge la partie au lieu de rejoindre.</summary>
         public bool BotHost;
+        /// <summary>Level of the bots (--bot-level facile|normal|difficile|expert, or blue:red); empty = the menu's choice.</summary>
+        public string BotLevel;
         /// <summary>Bot : adresse de l'hôte à rejoindre (127.0.0.1 par défaut).</summary>
         public string BotJoinAddress;
         /// <summary>Auto-test visuel : dossier des captures/rapport (--autotest &lt;dossier&gt;).</summary>
@@ -239,6 +241,11 @@ namespace Breachline.Vext
                             break;
                         case "--public-address":
                             cfg.PublicAddress = args[++i];
+                            break;
+                        case "--bot-level":
+                            cfg.BotLevel = args[++i];
+                            foreach (string level in cfg.BotLevel.Split(':'))
+                                if (!Breachline.Player.BotLevels.TryParse(level, out _)) Debug.LogWarning($"[Bot] Unknown --bot-level '{level}', using normal");
                             break;
                         case "--format":
                             if (int.TryParse(args[++i], out int format) && format >= 3 && format <= 5) cfg.ServerFormat = format;
