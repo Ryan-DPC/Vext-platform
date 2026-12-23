@@ -10,6 +10,7 @@ import { GameModel as Games } from '../games/game.model';
 import { Users } from '@vext/database';
 import GameOwnership from '../game-ownership/game-ownership.model';
 import Commission from './commissions.model';
+import { computeNewSaleSplit, NEW_SALE_PLATFORM_RATE } from './commissionRates';
 import BlockchainTx from './blockchainTx.model';
 import GameKey from './gameKeys.model';
 
@@ -25,14 +26,6 @@ const logger = {
 const GAMES_LIBRARY_PATH = process.env.GAMES_LIBRARY_PATH || path.resolve(process.cwd(), '../../../../games');
 
 export class LibraryService {
-    platformCommissionRate: number;
-    developerCommissionRate: number;
-
-    constructor() {
-        this.platformCommissionRate = 0.1; // 10% for platform
-        this.developerCommissionRate = 0.05; // 5% for developer
-    }
-
     // Generate unique ownership token (deprecated, replaced by game_key)
     generateOwnershipToken(userId: string, gameId: string) {
         const data = `${userId}-${gameId}-${Date.now()}-${Math.random()}`;
@@ -126,11 +119,10 @@ export class LibraryService {
             }], { session });
 
             if (gamePriceCHF > 0) {
-                const platformCommission = Math.round(gamePriceCHF * this.platformCommissionRate * 100) / 100;
-                const developerCommission = Math.round(gamePriceCHF * this.developerCommissionRate * 100) / 100;
+                const split = computeNewSaleSplit(gamePriceCHF);
                 await Commission.create([
-                    { transaction_id: transaction.transactionId, recipient_type: 'platform', recipient_id: null, amount: platformCommission, percentage: this.platformCommissionRate },
-                    { transaction_id: transaction.transactionId, recipient_type: 'developer', recipient_id: game.developer || null, amount: developerCommission, percentage: this.developerCommissionRate }
+                    { transaction_id: transaction.transactionId, recipient_type: 'platform', recipient_id: null, amount: split.platformFee, percentage: NEW_SALE_PLATFORM_RATE },
+                    { transaction_id: transaction.transactionId, recipient_type: 'developer', recipient_id: game.developer || null, amount: split.developerShare, percentage: 1 - NEW_SALE_PLATFORM_RATE }
                 ], { session, ordered: true });
             }
 
