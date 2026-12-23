@@ -1135,7 +1135,6 @@ namespace Breachline.Player
             return mgr.IsAttacker(TeamId.Value) ? !planted && mgr.SitesOpen && mgr.RoundSecondsLeft.Value < 25 : planted;
         }
 
-        /// <summary>Direction vers la cible en contournant les obstacles proches (essais à ±30°, ±60°…).</summary>
         /// <summary>Shortest way to a point, around the walls. Without a known way, straight ahead and along the walls.</summary>
         private Vector2 BotGoTo(Vector2 point)
         {
@@ -1146,6 +1145,7 @@ namespace Breachline.Player
                 : BotSteer(point - pos);
         }
 
+        /// <summary>Direction vers la cible en contournant les obstacles proches (essais à ±30°, ±60°…).</summary>
         private Vector2 BotSteer(Vector2 desired)
         {
             if (desired.sqrMagnitude < 0.0001f || visionCone == null) return desired;
