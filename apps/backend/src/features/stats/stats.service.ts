@@ -15,6 +15,11 @@ export interface ServerMatchReport {
 }
 import mongoose from 'mongoose';
 
+/** Results shown to players: a self-reported one can be false, or repeat a match that the server reported too. */
+const VERIFIED_ONLY = { verified: true } as const;
+const count = (outcome: MatchOutcome) => ({ $sum: { $cond: [{ $eq: ['$outcome', outcome] }, 1, 0] } });
+const winRate = (wins: number, played: number) => (played > 0 ? Math.round((wins / played) * 100) : 0);
+
 export class StatsService {
     // --- Session Management ---
 
@@ -132,6 +137,38 @@ export class StatsService {
             if (error?.code === 11000) return { success: true, duplicate: true };
             throw error;
         }
+    }
+
+    /** Record of one player in one game, from verified results only. */
+    static async getMatchRecord(userId: string, gameKey: string) {
+        const [totals] = await MatchResult.aggregate([
+            { $match: { userId: new mongoose.Types.ObjectId(userId), gameKey, ...VERIFIED_ONLY } },
+            { $group: { _id: null, played: { $sum: 1 }, wins: count('win'), losses: count('loss'), draws: count('draw'), lastPlayed: { $max: '$playedAt' } } }
+        ]);
+        const { played = 0, wins = 0, losses = 0, draws = 0, lastPlayed = null } = totals ?? {};
+        return { gameKey, played, wins, losses, draws, winRate: winRate(wins, played), lastPlayed };
+    }
+
+    /** Players of one game by wins, then by fewest matches; verified results only, public names only. */
+    static async getMatchLeaderboard(gameKey: string, limit: number) {
+        const rows = await MatchResult.aggregate([
+            { $match: { gameKey, ...VERIFIED_ONLY } },
+            { $group: { _id: '$userId', played: { $sum: 1 }, wins: count('win'), losses: count('loss'), draws: count('draw') } },
+            { $lookup: { from: 'users', localField: '_id', foreignField: '_id', pipeline: [{ $project: { username: 1 } }], as: 'user' } },
+            { $unwind: '$user' }, // deleted accounts leave the board
+            { $sort: { wins: -1, played: 1, _id: 1 } },
+            { $limit: limit }
+        ]);
+        return rows.map((row: any, index: number) => ({
+            position: index + 1,
+            userId: String(row._id),
+            username: row.user.username,
+            played: row.played,
+            wins: row.wins,
+            losses: row.losses,
+            draws: row.draws,
+            winRate: winRate(row.wins, row.played)
+        }));
     }
 
     // --- Statistics Aggregation ---
