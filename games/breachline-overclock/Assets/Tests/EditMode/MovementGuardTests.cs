@@ -116,6 +116,18 @@ namespace Breachline.Tests
             }
         }
 
+        /// <summary>Seen with 60 ms of delay: 5 u away from its spawn when its first position came, 1.9 s after joining.</summary>
+        [Test]
+        public void PlayerWalkingAwayBeforeItsFirstPositionComes_HasArrived()
+        {
+            var spawn = new Vector2(-25.08f, 2.63f);
+            var seen = new Vector2(-21.15f, -0.41f);
+            Assert.IsTrue(MovementGuard.HasArrived(spawn, seen, 1.5f, RunSpeed, 1.9f));
+            Assert.IsFalse(MovementGuard.HasArrived(spawn, seen, 1.5f, RunSpeed, 0.5f), "too far for half a second");
+            Assert.IsFalse(MovementGuard.HasArrived(spawn, Vector2.zero, 1.5f, RunSpeed, 2f), "still where it was created");
+            Assert.IsFalse(MovementGuard.HasArrived(spawn, seen, 1.5f, 0f, 0f), "not back after a refused move");
+        }
+
         [Test]
         public void MoreDashesThanAllowed_AreRefused()
         {

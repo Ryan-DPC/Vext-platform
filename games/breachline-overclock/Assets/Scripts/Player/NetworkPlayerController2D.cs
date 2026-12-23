@@ -476,7 +476,7 @@ namespace Breachline.Player
         private Unity.Netcode.Components.NetworkTransform _netTransform;
         private bool _moveGuardReady, _awaitingOwner;
         private Vector2 _expectedPosition;
-        private double _arrivalDeadline, _lastMoveCheck, _outsideCampSince = -1d;
+        private double _placedAt, _arrivalDeadline, _lastMoveCheck, _outsideCampSince = -1d;
         private int _ignoredCorrections;
 
         /// <summary>Server: an illegal move was refused and the owner has not gone back yet.</summary>
@@ -486,11 +486,20 @@ namespace Breachline.Player
         private void ExpectOwnerAt(Vector2 position, bool refused)
         {
             _expectedPosition = position;
-            _arrivalDeadline = Time.realtimeSinceStartupAsDouble + ArrivalTimeout;
+            _placedAt = Time.realtimeSinceStartupAsDouble;
+            _arrivalDeadline = _placedAt + ArrivalTimeout;
             _awaitingOwner = true;
             _moveGuardReady = true;
             MovementRefused = refused;
             if (!refused) _ignoredCorrections = 0;
+        }
+
+        private bool HasArrived(Vector2 reported, double now)
+        {
+            // After a refused move, the player must really be back: not close by, on the other side of the wall
+            if (MovementRefused)
+                return MovementGuard.HasArrived(_expectedPosition, reported, ArrivalRadius, 0f, 0f) && WallCheck.CanWalk(_expectedPosition, reported, ObstacleMaskValue);
+            return MovementGuard.HasArrived(_expectedPosition, reported, ArrivalRadius, BaseRunSpeed, (float)(now - _placedAt));
         }
 
         private void CheckOwnerMovement()
@@ -517,7 +526,7 @@ namespace Breachline.Player
             _outsideCampSince = -1d;
             if (_awaitingOwner)
             {
-                if (Vector2.Distance(reported, _expectedPosition) <= ArrivalRadius && WallCheck.CanWalk(_expectedPosition, reported, ObstacleMaskValue))
+                if (HasArrived(reported, now))
                 {
                     _awaitingOwner = false;
                     MovementRefused = false;

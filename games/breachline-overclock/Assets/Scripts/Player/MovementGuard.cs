@@ -90,6 +90,13 @@ namespace Breachline.Player
             return Vector2.Distance(position, reported) > maxSpeed * (float)(_clock - time) + DashExcess;
         }
 
+        /// <summary>
+        /// True when a player placed somewhere by the server is seen there, or as far as it can have walked since:
+        /// its first positions can take a while to come, above all when it has just joined.
+        /// </summary>
+        public static bool HasArrived(Vector2 expected, Vector2 reported, float radius, float maxSpeed, float elapsed) =>
+            IsFinite(reported) && Vector2.Distance(expected, reported) <= radius + Mathf.Max(0f, maxSpeed) * SpeedMargin * Mathf.Max(0f, elapsed);
+
         /// <summary>2D containment, false for NaN.</summary>
         public static bool IsInside(Bounds area, Vector2 p, float margin) =>
             p.x >= area.min.x - margin && p.x <= area.max.x + margin && p.y >= area.min.y - margin && p.y <= area.max.y + margin;
