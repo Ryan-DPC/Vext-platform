@@ -79,6 +79,7 @@ namespace Breachline.Game
         public readonly NetworkVariable<int> RematchSecondsLeft = new NetworkVariable<int>(
             0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
         private float _rematchAt;
+        private readonly MatchReport _report = new MatchReport();
         public bool InWaitingRoom => HasWaitingRoom.Value && Phase.Value == MatchPhase.WaitingForPlayers;
         private const ulong AiKeyBase = 1_000_000UL;
         private int _botCounter;
@@ -218,6 +219,7 @@ namespace Breachline.Game
             int team1Count = CountTeam(1);
             controller.TeamId.Value = team0Count <= team1Count ? 0 : 1;
             _players[clientId] = controller;
+            AddToReportServer(clientId, controller);
 
             if (Phase.Value == MatchPhase.WaitingForPlayers && !HasWaitingRoom.Value && RequestedBotTeamSize <= 0 && _players.Count >= 2)
             {
@@ -286,6 +288,7 @@ namespace Breachline.Game
                         if (_pendingMatchOver)
                         {
                             Phase.Value = MatchPhase.MatchOver;
+                            SendReportServer();
                             _rematchAt = Time.time + WaitingRoom.RematchDelaySeconds;
                         }
                         else if (cardDraftEnabled) StartCardDraftServer(_pendingLoser);
@@ -630,8 +633,24 @@ namespace Breachline.Game
             }
         }
 
+        /// <summary>
+        /// Dedicated server: remembers a verified player of the current match. A player who leaves early stays in
+        /// the report and gets the result of the team, so quitting does not erase a defeat.
+        /// </summary>
+        private void AddToReportServer(ulong clientId, NetworkPlayerController2D player)
+        {
+            if (VextAccountGate.TryGetUserId(clientId, out string userId)) _report.Add(userId, player.TeamId.Value);
+        }
+
+        private void SendReportServer()
+        {
+            string json = _report.Finish(Team0Score.Value, Team1Score.Value);
+            if (json != null) _ = Breachline.Vext.VextBridge.ReportServerMatchAsync(json);
+        }
+
         private void ReturnToWaitingRoomServer()
         {
+            _report.Cancel();
             _roundEndAt = -1f;
             _pendingMatchOver = false;
             RoundEnding.Value = false;
@@ -668,6 +687,8 @@ namespace Breachline.Game
             if (TeamSize.Value == 0) TeamSize.Value = Mathf.Max(CountTeam(0), CountTeam(1));
             ArenaLayout.Apply(TeamSize.Value);
             foreach (var p in _players.Values) p.Weapon?.ResetEconomyServer(StartCredits);
+            _report.Begin();
+            foreach (var kvp in _players) AddToReportServer(kvp.Key, kvp.Value);
             StartNextRoundServer();
         }
 

@@ -200,6 +200,9 @@ namespace Breachline.UI
                 yield break;
             }
 
+            var signIn = VextBridge.SignInBotAsync();
+            while (!signIn.IsCompleted) yield return null;
+
             // Rejoint l'hôte, en réessayant pendant une minute
             float giveUp = Time.realtimeSinceStartup + 60f;
             bool wasConnected = false;
@@ -392,7 +395,8 @@ namespace Breachline.UI
                 _matchOverText.text = $"<size=52><b><color=#{headColor}>{headline}</color></b></size>\n{teamLine}\n<size=26><color=#5AA9FF>{mgr.Team0Score.Value}</color>  —  <color=#FF6B6B>{mgr.Team1Score.Value}</color></size>";
                 if (mgr.HasWaitingRoom.Value) _matchOverText.text += $"\n<size=15>Retour en salle d'attente dans {mgr.RematchSecondsLeft.Value} s</size>";
 
-                if (!_reportedResult && localPlayer != null)
+                // A dedicated server reports the results of its players itself
+                if (!_reportedResult && localPlayer != null && !mgr.HasWaitingRoom.Value)
                 {
                     _reportedResult = true;
                     bool onBlue = localPlayer.TeamId.Value == 0;

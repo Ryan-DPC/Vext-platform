@@ -68,3 +68,10 @@ joueur. Le nom affiché est celui du compte, et un compte ne peut être connect�
 `BREACHLINE_SERVER_KEY` (32 caractères au minimum, par exemple `openssl rand -hex 32`) doit être identique sur le backend
 et sur le serveur de jeu, et passe uniquement par l'environnement : jamais en argument, ni dans le dépôt ou le build.
 Le serveur appelle l'API en HTTPS : l'image du conteneur doit contenir les certificats racine (`ca-certificates`).
+
+### Résultats des matchs
+
+Sur un serveur dédié, c'est le serveur qui envoie le score final et la liste des joueurs vérifiés
+(`POST /api/games/breachline/match-results`, avec la même clé) ; les jeux des joueurs n'envoient plus rien. Un joueur qui
+quitte avant la fin reçoit le résultat de son équipe. En cas de panne, le serveur réessaie jusqu'à 4 fois sans créer de
+doublon. Sur une partie hébergée par un joueur, chaque jeu envoie encore son propre résultat, sans la marque `verified`.

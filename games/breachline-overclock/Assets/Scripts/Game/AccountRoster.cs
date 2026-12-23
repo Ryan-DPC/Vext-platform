@@ -51,6 +51,13 @@ namespace Breachline.Game
             return null;
         }
 
+        public bool TryGetUserId(ulong clientId, out string userId)
+        {
+            bool found = _entries.TryGetValue(clientId, out Entry entry);
+            userId = found ? entry.UserId : null;
+            return found;
+        }
+
         public bool TryGetUsername(ulong clientId, out string username)
         {
             bool found = _entries.TryGetValue(clientId, out Entry entry);

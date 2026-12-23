@@ -174,6 +174,7 @@ describe('payloads of released clients are accepted', () => {
         ['POST', '/games/breachline/rooms', { port: 7777 }],
         ['GET', '/games/breachline/rooms/ABC234'],
         ['POST', '/games/breachline/join-ticket', { server: '203.0.113.7:7777' }],
+        ['POST', '/games/breachline/match-results', { matchId: 'a'.repeat(32), team0Score: 5, team1Score: 3, players: [{ userId: ID, team: 0 }, { userId: OTHER_ID, team: 1 }] }],
         ['POST', '/stats/match', { gameKey: 'breachline-overclock', outcome: 'win', teamScore: 13, opponentScore: 7 }],
         ['POST', '/bots/presence', { status: 'in-game', gameName: 'Breachline' }]
     ];

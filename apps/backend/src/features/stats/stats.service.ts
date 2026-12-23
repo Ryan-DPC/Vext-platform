@@ -2,6 +2,17 @@
 import { PlaySession } from './playSession.model';
 import { UserGameStats } from './userGameStats.model';
 import { MatchResult, type MatchOutcome } from './matchResult.model';
+
+/** Lobby ids of matches reported by a dedicated server; a player's own report can never use them. */
+export const SERVER_MATCH_PREFIX = 'server:';
+
+export interface ServerMatchReport {
+    gameKey: string;
+    matchId: string;
+    team0Score: number;
+    team1Score: number;
+    players: { userId: string; team: 0 | 1 }[];
+}
 import mongoose from 'mongoose';
 
 export class StatsService {
@@ -78,9 +89,44 @@ export class StatsService {
         teamScore: number;
         opponentScore: number;
     }) {
-        const lobbyId = input.lobbyId?.trim() || undefined;
+        let lobbyId = input.lobbyId?.trim() || undefined;
+        // Otherwise a player could store a result first and make the server's one look like a duplicate.
+        if (lobbyId?.startsWith(SERVER_MATCH_PREFIX)) lobbyId = undefined;
+        // Field by field: a player must not be able to mark its own report as verified.
+        const { gameKey, outcome, teamScore, opponentScore } = input;
+        return this.storeMatchResult({ userId, gameKey, lobbyId, outcome, teamScore, opponentScore });
+    }
+
+    /**
+     * Stores the result of every player of a match hosted by a dedicated server. The match id makes it
+     * idempotent: after a failure the server sends the same report again and only the missing results are added.
+     */
+    static async recordServerMatch(report: ServerMatchReport) {
+        const stored = await Promise.all(report.players.map(({ userId, team }) => {
+            const [teamScore, opponentScore] = team === 0
+                ? [report.team0Score, report.team1Score]
+                : [report.team1Score, report.team0Score];
+            const outcome: MatchOutcome = teamScore === opponentScore ? 'draw' : teamScore > opponentScore ? 'win' : 'loss';
+            return this.storeMatchResult({
+                userId, gameKey: report.gameKey, lobbyId: SERVER_MATCH_PREFIX + report.matchId,
+                outcome, teamScore, opponentScore, verified: true
+            });
+        }));
+        const duplicates = stored.filter((r) => r.duplicate).length;
+        return { success: true, recorded: stored.length - duplicates, duplicates };
+    }
+
+    private static async storeMatchResult(result: {
+        userId: string;
+        gameKey: string;
+        lobbyId?: string;
+        outcome: MatchOutcome;
+        teamScore: number;
+        opponentScore: number;
+        verified?: boolean;
+    }) {
         try {
-            const match = await MatchResult.create({ userId, ...input, lobbyId, playedAt: new Date() });
+            const match = await MatchResult.create({ ...result, playedAt: new Date() });
             return { success: true, matchId: String(match._id), duplicate: false };
         } catch (error: any) {
             if (error?.code === 11000) return { success: true, duplicate: true };

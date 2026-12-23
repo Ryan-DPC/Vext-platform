@@ -3,8 +3,9 @@ import mongoose, { Schema, Document } from 'mongoose';
 export type MatchOutcome = 'win' | 'loss' | 'draw';
 
 /**
- * Result of one match, reported by the game client of the player it belongs to.
- * Self-reported: used for history and casual stats, never for rewards or ranking.
+ * Result of one match. By default it comes from the game client of the player it belongs to: self-reported,
+ * so it is used for history and casual stats, never for rewards or ranking. `verified` marks the results
+ * that a trusted dedicated server reported.
  */
 export interface IMatchResult extends Document {
     userId: mongoose.Types.ObjectId;
@@ -14,6 +15,7 @@ export interface IMatchResult extends Document {
     teamScore: number;
     opponentScore: number;
     playedAt: Date;
+    verified?: boolean;
 }
 
 const matchResultSchema = new Schema({
@@ -23,7 +25,8 @@ const matchResultSchema = new Schema({
     outcome: { type: String, enum: ['win', 'loss', 'draw'], required: true },
     teamScore: { type: Number, required: true, min: 0 },
     opponentScore: { type: Number, required: true, min: 0 },
-    playedAt: { type: Date, required: true, default: Date.now }
+    playedAt: { type: Date, required: true, default: Date.now },
+    verified: { type: Boolean }
 }, {
     timestamps: true
 });

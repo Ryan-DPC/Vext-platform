@@ -162,6 +162,57 @@ namespace Breachline.Tests
         }
 
         [Test]
+        public void MatchReport_ListsEveryVerifiedPlayerOnce()
+        {
+            var report = new MatchReport();
+            report.Begin();
+            report.Add("aaaaaaaaaaaaaaaaaaaaaaaa", 0);
+            report.Add("bbbbbbbbbbbbbbbbbbbbbbbb", 0);
+            report.Add("bbbbbbbbbbbbbbbbbbbbbbbb", 1); // came back in the other team
+            report.Add(null, 1);
+            string json = report.Finish(5, 3);
+            StringAssert.IsMatch("^{\"matchId\":\"[a-f0-9]{32}\",\"team0Score\":5,\"team1Score\":3,\"players\":\\[" +
+                "{\"userId\":\"a{24}\",\"team\":0},{\"userId\":\"b{24}\",\"team\":1}\\]}$", json);
+            Assert.IsNull(report.Finish(5, 3), "a match is reported once");
+        }
+
+        [Test]
+        public void MatchReport_IsEmptyWithoutAFinishedMatchOrVerifiedPlayers()
+        {
+            var report = new MatchReport();
+            report.Add("aaaaaaaaaaaaaaaaaaaaaaaa", 0);
+            Assert.IsNull(report.Finish(5, 0), "no match started");
+            report.Begin();
+            Assert.IsNull(report.Finish(5, 0), "players from before the match do not count");
+            report.Begin();
+            report.Add("aaaaaaaaaaaaaaaaaaaaaaaa", 0);
+            report.Cancel();
+            Assert.IsNull(report.Finish(0, 0), "abandoned match");
+        }
+
+        [Test]
+        public void MatchReport_HasANewIdForARematch()
+        {
+            var report = new MatchReport();
+            report.Begin();
+            report.Add("aaaaaaaaaaaaaaaaaaaaaaaa", 0);
+            string first = report.Finish(5, 0);
+            report.Begin();
+            report.Add("aaaaaaaaaaaaaaaaaaaaaaaa", 0);
+            Assert.AreNotEqual(first, report.Finish(5, 0));
+        }
+
+        [Test]
+        public void Roster_GivesTheVerifiedUserId()
+        {
+            var roster = new AccountRoster();
+            Assert.IsNull(roster.Admit(7, "aaaaaaaaaaaaaaaaaaaaaaaa", "Ana#0001", 10, 0d));
+            Assert.IsTrue(roster.TryGetUserId(7, out string userId));
+            Assert.AreEqual("aaaaaaaaaaaaaaaaaaaaaaaa", userId);
+            Assert.IsFalse(roster.TryGetUserId(8, out _));
+        }
+
+        [Test]
         public void Gate_FollowsTheServerFormat()
         {
             Assert.IsNull(HostConnectionGate.Evaluate(false, 5, 0, 6));

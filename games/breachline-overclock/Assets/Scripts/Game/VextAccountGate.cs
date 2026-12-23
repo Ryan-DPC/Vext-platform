@@ -55,6 +55,13 @@ namespace Breachline.Game
             return _active && Roster.TryGetUsername(clientId, out username);
         }
 
+        /// <summary>Vext id of the verified account behind a client; false on a player's host or for a guest.</summary>
+        public static bool TryGetUserId(ulong clientId, out string userId)
+        {
+            userId = null;
+            return _active && Roster.TryGetUserId(clientId, out userId);
+        }
+
         /// <summary>Returns the ticket of a connection payload, or null when it does not look like one.</summary>
         public static string ReadTicket(byte[] payload)
         {
