@@ -40,7 +40,7 @@ namespace Breachline.Player
         private const double BurstMemory = 60d;
 
         private readonly Queue<(double time, float ratio)> _bursts = new Queue<(double, float)>();
-        private Vector2 _windowStart;
+        private Vector2 _windowStart, _previousStart;
         private float _windowTime, _windowReach;
         private bool _wasRunning;
 
@@ -68,6 +68,7 @@ namespace Breachline.Player
             LastValid = position;
             LastAccepted = position;
             StartWindow(position);
+            _previousStart = position;
             _wasRunning = false;
         }
 
@@ -87,6 +88,8 @@ namespace Breachline.Player
             _windowReach += maxSpeed * deltaTime;
             if (_windowTime < BurstWindow) return true;
             float ratio = _windowReach > 0.01f ? Vector2.Distance(_windowStart, reported) / _windowReach : 0f;
+            Vector2 twoWindowsAgo = _previousStart;
+            _previousStart = _windowStart;
             StartWindow(reported);
             bool running = ratio >= RunShare, counts = running && _wasRunning;
             _wasRunning = running;
@@ -101,7 +104,9 @@ namespace Breachline.Player
             float median = sorted[BurstSamples / 2];
             PeakBurst = Mathf.Max(PeakBurst, median);
             if (median <= BurstLimit) return true;
+            // Back to where the player was two measures ago: this takes back about what the extra speed gained
             _bursts.Clear();
+            LastValid = twoWindowsAgo;
             return false;
         }
 

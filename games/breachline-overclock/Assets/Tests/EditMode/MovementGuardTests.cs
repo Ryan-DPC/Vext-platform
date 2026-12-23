@@ -203,6 +203,22 @@ namespace Breachline.Tests
                 Assert.Greater(ShortRunsRefusedAt(1.3f, seed, 60f, 0.04f, 0.02f, 0f, out _), 0f, $"seed {seed} was never refused in a minute");
         }
 
+        [Test]
+        public void RefusedShortRun_GoesBackMoreThanAMetre()
+        {
+            var guard = At(Vector2.zero);
+            float x = 0f, direction = 1f;
+            for (int i = 0; i < 3000; i++)
+            {
+                if (i % 100 == 0) direction = -direction;
+                x += direction * RunSpeed * 1.3f * 0.02f;
+                if (guard.Step(new Vector2(x, 0f), RunSpeed, 0.02f)) continue;
+                Assert.Greater(Mathf.Abs(guard.LastValid.x - x), 1f);
+                return;
+            }
+            Assert.Fail("never refused");
+        }
+
         [TestCase(0f, 0f, 0f)]
         [TestCase(0.04f, 0.02f, 0f)]
         [TestCase(0.1f, 0.05f, 0.3f)]
