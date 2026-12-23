@@ -10,6 +10,7 @@ import { StatsService } from '../stats/stats.service';
 import {
     checkServerKey, issueJoinTicket, redeemJoinTicket, JOIN_TICKET_PATTERN, JOIN_TICKETS_PER_USER_PER_MINUTE
 } from './breachline-tickets';
+import { announceServer, listServers, SERVER_ADDRESS_PATTERN } from './breachline-servers';
 import { BoundedString, GameIdentifier, LIMITS, ObjectIdString, OptionalHttpUrl } from '../../utils/validation';
 
 /** Values are parsed by `parseGameFilters`, which ignores the empty ones sent by the search form. */
@@ -188,6 +189,32 @@ export const gamesRoutes = new Elysia({ prefix: '/api/games' })
     }, {
         body: t.Object({ ticket: t.String({ pattern: JOIN_TICKET_PATTERN }) })
     })
+    // Called by dedicated servers only, every few seconds while they run.
+    .post('/breachline/servers', ({ body, headers, set }) => {
+        const refusal = refuseGameServer(headers, set);
+        if (refusal) return refusal;
+        if (!announceServer(body)) {
+            set.status = 503;
+            return errorResponse('ERR_INTERNAL', 'Too many servers');
+        }
+        return { success: true };
+    }, {
+        body: t.Object({
+            address: t.String({ pattern: SERVER_ADDRESS_PATTERN, maxLength: 64 }), // same limit as on join tickets
+            players: t.Integer({ minimum: 0, maximum: 100 }),
+            maxPlayers: t.Integer({ minimum: 1, maximum: 100 }),
+            inMatch: t.Boolean(),
+            protocolVersion: t.Integer({ minimum: 0, maximum: 65535 })
+        })
+    })
+    // Public: the game shows whether the official server is up before asking the player to sign in.
+    .get('/breachline/servers', async ({ headers, set }) => {
+        if (!(await allowShared(`breachline-servers:${clientIp(headers)}`, BREACHLINE_SERVER_LISTS_PER_IP_PER_MINUTE, 60_000))) {
+            set.status = 429;
+            return errorResponse('ERR_RATE_LIMIT', 'Trop de demandes. Réessayez dans une minute.');
+        }
+        return { success: true, servers: listServers() };
+    })
     // Called by dedicated servers only, once per finished match; repeating a report is harmless.
     .post('/breachline/match-results', async ({ body, headers, set }) => {
         const refusal = refuseGameServer(headers, set);
@@ -276,6 +303,7 @@ const BREACHLINE_ROOM_TTL_MS = 30 * 60 * 1000;
 const BREACHLINE_MAX_ROOMS = 5_000;
 const BREACHLINE_ROOMS_PER_IP_PER_HOUR = 30;
 const BREACHLINE_LOOKUPS_PER_IP_PER_MINUTE = 30;
+const BREACHLINE_SERVER_LISTS_PER_IP_PER_MINUTE = 60;
 const BREACHLINE_DEFAULT_PORT = 7777;
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
