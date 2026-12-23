@@ -70,7 +70,7 @@ function makeStore(listings: Listing[], balances: Record<string, number>) {
 
 describe('computeSaleSplit', () => {
     test('splits a price into fees and seller share, in cents', () => {
-        expect(computeSaleSplit(19.99)).toEqual({ price: 19.99, platformFee: 1, developerFee: 0.4, sellerReceives: 18.59 });
+        expect(computeSaleSplit(19.99)).toEqual({ price: 19.99, platformFee: 1, developerFee: 0.6, sellerReceives: 18.39 });
     });
 });
 
@@ -84,7 +84,7 @@ describe('purchaseListing', () => {
 
         expect(result.price).toBe(10);
         expect(balances[BUYER]).toBe(5);
-        expect(balances[SELLER]).toBe(9.3);
+        expect(balances[SELLER]).toBe(9.2);
         expect(listings[0]!.owner).toBe(BUYER);
         expect(sales).toHaveLength(1);
     });
@@ -119,7 +119,7 @@ describe('purchaseListing', () => {
 
         expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
         expect(balances[BUYER]).toBe(0);
-        expect(balances[SELLER]).toBe(9.3);
+        expect(balances[SELLER]).toBe(9.2);
         expect(listings.filter((l) => l.owner === BUYER)).toHaveLength(1);
         expect(listings.filter((l) => l.forSale)).toHaveLength(1);
     });
@@ -138,7 +138,7 @@ describe('purchaseListing', () => {
         expect(failures).toHaveLength(1);
         expect(failures[0]!.reason).toBeInstanceOf(PurchaseError);
         expect(balances[BUYER]! + balances[OTHER_BUYER]!).toBe(10);
-        expect(balances[SELLER]).toBe(9.3);
+        expect(balances[SELLER]).toBe(9.2);
     });
 
     test('refunds the buyer when they got the same game elsewhere meanwhile', async () => {
@@ -156,6 +156,6 @@ describe('purchaseListing', () => {
 
         expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
         expect(balances[BUYER]).toBe(10);
-        expect(balances[SELLER]! + balances[OTHER_BUYER]!).toBe(9.3);
+        expect(balances[SELLER]! + balances[OTHER_BUYER]!).toBe(9.2);
     });
 });

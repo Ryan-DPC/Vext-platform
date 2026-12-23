@@ -4,11 +4,10 @@ import { Users } from '@vext/database';
 import { beginTx } from '../../utils/mongoTx';
 import { GameOwnershipModel } from './game-ownership.model';
 import { CommissionModel } from '../library/commissions.model';
+import { RESALE_DEVELOPER_RATE, RESALE_PLATFORM_RATE, roundMoney } from '../library/commissionRates';
 import { BlockchainTxModel } from '../library/blockchainTx.model';
 import { GameModel } from '../games/game.model';
 
-export const PLATFORM_FEE_RATE = 0.05;
-export const DEVELOPER_FEE_RATE = 0.02;
 const SALE_CURRENCY = 'CHF';
 
 export type PurchaseErrorCode =
@@ -77,14 +76,10 @@ export interface MarketplaceStore {
     runInTransaction<T>(work: () => Promise<T>): Promise<T>;
 }
 
-function roundMoney(value: number): number {
-    return Math.round(value * 100) / 100;
-}
-
 export function computeSaleSplit(price: number): SaleSplit {
     const cleanPrice = roundMoney(price);
-    const platformFee = roundMoney(cleanPrice * PLATFORM_FEE_RATE);
-    const developerFee = roundMoney(cleanPrice * DEVELOPER_FEE_RATE);
+    const platformFee = roundMoney(cleanPrice * RESALE_PLATFORM_RATE);
+    const developerFee = roundMoney(cleanPrice * RESALE_DEVELOPER_RATE);
     return {
         price: cleanPrice,
         platformFee,
@@ -243,8 +238,8 @@ export function createMongoMarketplaceStore(): MarketplaceStore {
                 developerId = (game as any)?.developer ?? null;
             }
             await CommissionModel.create([
-                { transaction_id: transactionId, recipient_type: 'platform', recipient_id: null, amount: split.platformFee, percentage: PLATFORM_FEE_RATE },
-                { transaction_id: transactionId, recipient_type: 'developer', recipient_id: developerId, amount: split.developerFee, percentage: DEVELOPER_FEE_RATE }
+                { transaction_id: transactionId, recipient_type: 'platform', recipient_id: null, amount: split.platformFee, percentage: RESALE_PLATFORM_RATE },
+                { transaction_id: transactionId, recipient_type: 'developer', recipient_id: developerId, amount: split.developerFee, percentage: RESALE_DEVELOPER_RATE }
             ], { ...opts(), ordered: true });
             await BlockchainTxModel.create([{
                 transaction_id: transactionId,

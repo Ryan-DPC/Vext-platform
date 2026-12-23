@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { ref, onMounted, watch } from 'vue'
+import { computed, ref, onMounted, watch } from 'vue'
 import { useMarketplaceStore } from '../stores/marketplaceStore'
 import { useAlertStore } from '../stores/alertStore'
 // import defaultGameImg from '@/assets/images/default-game.svg'
 import { getApiUrl } from '../utils/url';
+import { computeResaleFees, formatRate, RESALE_DEVELOPER_RATE, RESALE_PLATFORM_RATE } from '../utils/resaleFees';
 import BackgroundGlow from '../components/ui/BackgroundGlow.vue';
 import GlassCard from '../components/ui/GlassCard.vue';
 import GlassButton from '../components/ui/GlassButton.vue';
@@ -186,16 +187,7 @@ const cancelSale = async (ownershipToken: string) => {
 }
 
 // Stats logic
-const platformCommission = ref(0)
-const developerCommission = ref(0)
-const netAmount = ref(0)
-
-const updateCommissions = ()  => {
-  const price = sellPrice.value
-  platformCommission.value = price * 0.05
-  developerCommission.value = price * 0.02
-  netAmount.value = price - platformCommission.value - developerCommission.value
-}
+const resaleFees = computed(() => computeResaleFees(sellPrice.value))
 
 const gameStats = ref(null as any)
 
@@ -325,13 +317,13 @@ watch(selectedGameForSale, () => {
             
             <div class="form-group">
                 <label>Price (CHF)</label>
-                <input type="number" v-model="sellPrice" @input="updateCommissions" class="glass-input">
+                <input type="number" v-model="sellPrice" class="glass-input">
             </div>
 
             <div class="commission-info" v-if="sellPrice > 0">
-                <div class="row"><span>Platform Fee (5%)</span> <span>-{{ platformCommission.toFixed(2) }}</span></div>
-                <div class="row"><span>Dev Fee (2%)</span> <span>-{{ developerCommission.toFixed(2) }}</span></div>
-                <div class="row total"><span>You Receive</span> <span>{{ netAmount.toFixed(2) }}</span></div>
+                <div class="row"><span>Platform Fee ({{ formatRate(RESALE_PLATFORM_RATE) }})</span> <span>-{{ resaleFees.platformFee.toFixed(2) }}</span></div>
+                <div class="row"><span>Dev Fee ({{ formatRate(RESALE_DEVELOPER_RATE) }})</span> <span>-{{ resaleFees.developerFee.toFixed(2) }}</span></div>
+                <div class="row total"><span>You Receive</span> <span>{{ resaleFees.sellerReceives.toFixed(2) }}</span></div>
             </div>
 
             <div class="stats-info" v-if="gameStats">
