@@ -55,14 +55,20 @@ namespace Breachline.Player
         private static readonly BotProfile[] Profiles =
         {
             new BotProfile { ReactionMin = 0.70f, ReactionMax = 1.20f, AimError = 14f, SettledError = 0.8f, TurnSpeed = 170f, Lead = 0f, FireCone = 9f, RangeUse = 1.2f,
-                StrafesPerSecond = 0.3f, Careful = false, BulletDodge = 0f, DashWhenHit = 0.05f, Cover = 0f, Memory = 0f, SupportRange = 10f, ScanAngle = 360f, ExecuteSpread = 3f, SmartBuy = 0f },
+                StrafesPerSecond = 0.3f, Careful = false, BulletDodge = 0f, DashWhenHit = 0.05f, Cover = 0f, Memory = 0f, SupportRange = 20f, ScanAngle = 360f, ExecuteSpread = 3f, SmartBuy = 0f },
             new BotProfile { ReactionMin = 0.38f, ReactionMax = 0.65f, AimError = 6.5f, SettledError = 0.6f, TurnSpeed = 280f, Lead = 0.55f, FireCone = 6f, RangeUse = 1f,
-                StrafesPerSecond = 0.9f, Careful = false, BulletDodge = 0.1f, DashWhenHit = 0.2f, Cover = 0.4f, Memory = 1.2f, SupportRange = 16f, ScanAngle = 160f, ExecuteSpread = 2f, SmartBuy = 0.5f },
+                StrafesPerSecond = 0.9f, Careful = false, BulletDodge = 0.1f, DashWhenHit = 0.2f, Cover = 0.4f, Memory = 1.2f, SupportRange = 21f, ScanAngle = 160f, ExecuteSpread = 2f, SmartBuy = 0.5f },
             new BotProfile { ReactionMin = 0.25f, ReactionMax = 0.40f, AimError = 2.5f, SettledError = 0.45f, TurnSpeed = 420f, Lead = 0.9f, FireCone = 4f, RangeUse = 1f,
-                StrafesPerSecond = 1.3f, Careful = true, BulletDodge = 0.4f, DashWhenHit = 0.45f, Cover = 0.8f, Memory = 2.5f, SupportRange = 24f, ScanAngle = 160f, ExecuteSpread = 1f, SmartBuy = 0.85f },
+                StrafesPerSecond = 1.3f, Careful = true, BulletDodge = 0.4f, DashWhenHit = 0.45f, Cover = 0.8f, Memory = 2.5f, SupportRange = 17f, ScanAngle = 160f, ExecuteSpread = 1f, SmartBuy = 0.85f },
             new BotProfile { ReactionMin = 0.15f, ReactionMax = 0.24f, AimError = 1f, SettledError = 0.35f, TurnSpeed = 600f, Lead = 1f, FireCone = 2.5f, RangeUse = 1f,
-                StrafesPerSecond = 1.5f, Careful = true, BulletDodge = 0.8f, DashWhenHit = 0.7f, Cover = 1f, Memory = 4f, SupportRange = 32f, ScanAngle = 160f, ExecuteSpread = 0.4f, SmartBuy = 1f }
+                StrafesPerSecond = 1.5f, Careful = true, BulletDodge = 0.8f, DashWhenHit = 0.7f, Cover = 1f, Memory = 4f, SupportRange = 16f, ScanAngle = 160f, ExecuteSpread = 0.4f, SmartBuy = 1f }
         };
+
+        /// <summary>
+        /// Scale of the 5v5 map, for which the support ranges are chosen: a team that helps from too far leaves no chance to
+        /// the attackers, so the range follows the size of the map.
+        /// </summary>
+        public const float SupportMapScale = 1.15f;
 
         public static BotProfile Get(BotLevel level) => Profiles[Mathf.Clamp((int)level, 0, Profiles.Length - 1)];
 
@@ -134,6 +140,12 @@ namespace Breachline.Player
         {
             WeaponType.EchoCarbine, WeaponType.Carbine, WeaponType.PulseRepeater, WeaponType.NeedleDmr
         };
+
+        /// <summary>
+        /// Site held by a defender, from its rank in the team: the team is spread evenly over the sites, and the site with
+        /// one more defender (or the only one, in 1v1) changes in an order the attackers' choice does not follow.
+        /// </summary>
+        public static int DefendedSite(int rank, int round, int sites) => sites <= 0 ? 0 : (rank + round / 2) % sites;
 
         /// <summary>Shop indexes a careful player buys with these credits, in order. Never costs more than the credits.</summary>
         public static List<int> SmartKit(int credits, bool hasPrimary, bool hasSecondary, bool hasArmor)

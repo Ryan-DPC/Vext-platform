@@ -1031,7 +1031,10 @@ namespace Breachline.Player
             else
             {
                 // Défense répartie sur les deux sites
-                _botSite = zones[(int)(NetworkObjectId % (ulong)zones.Count)];
+                int rank = 0;
+                foreach (var other in AllPlayers)
+                    if (other != null && other.TeamId.Value == TeamId.Value && other.NetworkObjectId < NetworkObjectId) rank++;
+                _botSite = zones[BotLevels.DefendedSite(rank, round, zones.Count)];
             }
             _botSiteOffset = Random.insideUnitCircle * 0.5f;
             _botStagingOffset = new Vector2(Random.Range(-2.5f, 2.5f), Random.Range(-4.5f, 4.5f)); // on s'étale en équipe
@@ -1209,7 +1212,8 @@ namespace Breachline.Player
             NetworkPlayerController2D spotted = null;
             if (target == null)
             {
-                float bestSpot = profile.SupportRange * profile.SupportRange;
+                float support = profile.SupportRange * Breachline.Game.ArenaLayout.ScaleX / BotLevels.SupportMapScale;
+                float bestSpot = support * support;
                 foreach (var other in AllPlayers)
                 {
                     if (other == null || !other.IsAlive.Value || other.TeamId.Value == TeamId.Value || !other.IsSpotted) continue;
