@@ -1131,6 +1131,8 @@ namespace Breachline.UI
             var profLe = profileCol.AddComponent<LayoutElement>();
             profLe.preferredWidth = 488;
 
+            // Both columns grow downwards from the top of the row when their content changes
+            ((RectTransform)menuCol.transform).pivot = ((RectTransform)profileCol.transform).pivot = new Vector2(0.5f, 1f);
             _menuRow = rowGo.transform; _profileCol = profileCol.transform;
             _layoutMode = -1; ApplyScalerForAspect();
 
