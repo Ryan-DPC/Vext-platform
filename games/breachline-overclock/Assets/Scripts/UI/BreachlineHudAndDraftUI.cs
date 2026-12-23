@@ -47,6 +47,8 @@ namespace Breachline.UI
         private GameObject _addBotBtn;
         private GameObject _replayBtn;
         private Coroutine _joinRoutine;
+        private Text _onlineLabel;
+        private bool _searchingOnline;
 
         private Font _font;
         private GameObject _menuWrap;
@@ -194,6 +196,8 @@ namespace Breachline.UI
                 }
             }
 
+            // "online" follows the same path as the "play online" button
+            bool playOnline = VextBridge.Config.BotJoinAddress == "online";
             if (!NetworkEndpoint.TryParse(VextBridge.Config.BotJoinAddress, VextBridge.Config.Port, out NetworkEndpoint target))
             {
                 Debug.LogError($"[Bot] Adresse invalide : {VextBridge.Config.BotJoinAddress}");
@@ -222,6 +226,14 @@ namespace Breachline.UI
                     if (wasConnected || Time.realtimeSinceStartup > giveUp)
                     {
                         Debug.Log("[Bot] Partie terminée ou hôte introuvable, fermeture.");
+                        Application.Quit();
+                        yield break;
+                    }
+                    if (playOnline)
+                    {
+                        yield return PlayOnlineRoutine();
+                        if (nm.IsConnectedClient) continue;
+                        Debug.Log($"[Bot] Online play stopped: {_menuStatusText.text}");
                         Application.Quit();
                         yield break;
                     }
@@ -283,7 +295,8 @@ namespace Breachline.UI
             }
 
             var nm = NetworkManager.Singleton;
-            bool isConnected = nm != null && nm.IsListening;
+            // While a connection is being attempted, the menu stays: it shows the progress and the cancel button
+            bool isConnected = nm != null && nm.IsListening && (nm.IsServer || nm.IsConnectedClient);
 
             _menuPanel.SetActive(!isConnected);
             _hudPanel.SetActive(isConnected);
@@ -538,7 +551,7 @@ namespace Breachline.UI
             _selectedBotSize = size;
             if (_playMainLabel != null)
             {
-                _playMainLabel.text = $"JOUER  ({size} v {size})";
+                _playMainLabel.text = $"CONTRE DES BOTS  ({size} v {size})";
             }
         }
 
@@ -556,6 +569,8 @@ namespace Breachline.UI
         {
             var nm = NetworkManager.Singleton;
             if (nm == null) return;
+            StopJoining();
+            while (nm.ShutdownInProgress) await System.Threading.Tasks.Task.Yield();
             var transport = nm.GetComponent<UnityTransport>();
             if (transport != null) transport.SetConnectionData("0.0.0.0", VextBridge.Config.Port);
             _hostedRoomCode = string.Empty;
@@ -599,6 +614,111 @@ namespace Breachline.UI
             JoinAddress(endpoint, 1);
         }
 
+        /// <summary>Joins the official server; a second click cancels the search.</summary>
+        private void OnPlayOnlineClicked()
+        {
+            if (_searchingOnline)
+            {
+                StopJoining();
+                SetMenuStatus("Recherche annulée.");
+                return;
+            }
+            if (!VextBridge.CanRequestJoinTicket)
+            {
+                SetMenuStatus("Connectez-vous à Vext pour jouer en ligne.");
+                SetRightStage(2);
+                return;
+            }
+            StopJoining();
+            SetSearching(true);
+            _joinRoutine = StartCoroutine(PlayOnlineRoutine());
+        }
+
+        private void StopJoining()
+        {
+            if (_joinRoutine != null) StopCoroutine(_joinRoutine);
+            _joinRoutine = null;
+            SetSearching(false);
+            var nm = NetworkManager.Singleton;
+            if (nm != null && nm.IsListening && !nm.IsConnectedClient) nm.Shutdown();
+        }
+
+        private void SetSearching(bool searching)
+        {
+            _searchingOnline = searching;
+            if (_onlineLabel != null) _onlineLabel.text = searching ? "ANNULER" : "JOUER EN LIGNE";
+        }
+
+        /// <summary>Finds the official server through Vext and joins it, again and again while the problem can go away.</summary>
+        private IEnumerator PlayOnlineRoutine()
+        {
+            var nm = NetworkManager.Singleton;
+            var transport = nm != null ? nm.GetComponent<UnityTransport>() : null;
+            if (transport == null) { SetSearching(false); yield break; }
+            float giveUp = Time.realtimeSinceStartup + OnlinePlay.GiveUpAfterSeconds;
+            for (int attempt = 1; ; attempt++)
+            {
+                SetMenuStatus("Recherche du serveur officiel…");
+                if (nm.IsListening) nm.Shutdown();
+                while (nm.ShutdownInProgress) yield return null;
+                var search = VextBridge.FetchServersAsync();
+                while (!search.IsCompleted) yield return null;
+                var problem = OnlinePlay.Choose(search.IsFaulted ? null : search.Result, Breachline.Game.HostConnectionGate.ProtocolVersion, out NetworkEndpoint endpoint);
+                if (problem == OnlineProblem.None)
+                {
+                    SetMenuStatus("Connexion au serveur officiel…");
+                    transport.SetConnectionData(endpoint.Address, endpoint.Port);
+                    _hostedRoomCode = string.Empty;
+                    yield return PrepareJoin(nm, endpoint);
+                    if (nm.NetworkConfig.ConnectionData.Length == 0)
+                    {
+                        problem = VextBridge.LastTicketStatus == 401 ? OnlineProblem.SessionExpired : OnlineProblem.AccountCheckUnavailable;
+                    }
+                    else
+                    {
+                        nm.StartClient();
+                        float until = Time.realtimeSinceStartup + 6f;
+                        while (Time.realtimeSinceStartup < until && !nm.IsConnectedClient && nm.IsListening) yield return null;
+                        if (nm.IsConnectedClient)
+                        {
+                            SetMenuStatus("");
+                            SetSearching(false);
+                            _joinRoutine = null;
+                            yield break;
+                        }
+                        string reason = nm.DisconnectReason;
+                        if (nm.IsListening) nm.Shutdown();
+                        var cause = OnlinePlay.FromRefusal(reason);
+                        if (cause == null)
+                        {
+                            EndSearch(RefusalMessage(reason));
+                            yield break;
+                        }
+                        problem = cause.Value;
+                    }
+                }
+                string message = OnlinePlay.Message(problem);
+                Debug.Log($"[Online] Attempt {attempt}: {problem}");
+                if (!OnlinePlay.CanRetry(problem) || Time.realtimeSinceStartup > giveUp)
+                {
+                    EndSearch(message);
+                    yield break;
+                }
+                for (int left = OnlinePlay.RetryDelay(problem, attempt); left > 0; left--)
+                {
+                    SetMenuStatus($"{message}\nNouvel essai dans {left} s");
+                    yield return new WaitForSecondsRealtime(1f);
+                }
+            }
+        }
+
+        private void EndSearch(string message)
+        {
+            SetMenuStatus(message);
+            SetSearching(false);
+            _joinRoutine = null;
+        }
+
         private IEnumerator RestartMatchRoutine()
         {
             NetworkManager.Singleton?.Shutdown();
@@ -609,7 +729,7 @@ namespace Breachline.UI
 
         private void JoinAddress(NetworkEndpoint endpoint, int attempts)
         {
-            if (_joinRoutine != null) StopCoroutine(_joinRoutine);
+            StopJoining();
             _joinRoutine = StartCoroutine(JoinRoutine(endpoint, attempts));
         }
 
@@ -941,7 +1061,12 @@ namespace Breachline.UI
             var playLe = menuCol.AddComponent<LayoutElement>();
             playLe.preferredWidth = 380;
 
-            var playBtn = CreateButton(menuCol.transform, "PlayMainBtn", "JOUER  (4 v 4)", new Vector2(340, 52), new Color(0.90f, 0.55f, 0.05f), () => StartBotMatch(_selectedBotSize));
+            var onlineBtn = CreateButton(menuCol.transform, "PlayOnlineBtn", "JOUER EN LIGNE", new Vector2(340, 52), new Color(0.145f, 0.388f, 0.922f), OnPlayOnlineClicked);
+            _onlineLabel = onlineBtn.GetComponentInChildren<Text>();
+            _onlineLabel.fontSize = 18;
+            _onlineLabel.fontStyle = FontStyle.Bold;
+
+            var playBtn = CreateButton(menuCol.transform, "PlayMainBtn", "CONTRE DES BOTS  (4 v 4)", new Vector2(340, 52), new Color(0.90f, 0.55f, 0.05f), () => StartBotMatch(_selectedBotSize));
             _playMainLabel = playBtn.GetComponentInChildren<Text>();
             _playMainLabel.fontSize = 18;
             _playMainLabel.fontStyle = FontStyle.Bold;
@@ -978,7 +1103,7 @@ namespace Breachline.UI
             div1.GetComponent<RectTransform>().sizeDelta = new Vector2(340, 1);
             div1.GetComponent<Image>().color = new Color(1f, 1f, 1f, 0.08f);
 
-            CreateButton(menuCol.transform, "LanTabBtn", "MULTIJOUEUR EN LIGNE / LAN  ▸", new Vector2(340, 40), new Color(0.12f, 0.17f, 0.25f), () =>
+            CreateButton(menuCol.transform, "LanTabBtn", "SALON PRIVÉ / ADRESSE IP  ▸", new Vector2(340, 40), new Color(0.12f, 0.17f, 0.25f), () =>
             {
                 bool open = _lanStage != null && _lanStage.activeSelf;
                 SetRightStage(open ? 0 : 1);
@@ -994,7 +1119,7 @@ namespace Breachline.UI
             CreateButton(menuCol.transform, "QuitGameBtn", "QUITTER", new Vector2(340, 38), new Color(0.36f, 0.13f, 0.18f), Application.Quit);
 
             _menuStatusText = CreateText(menuCol.transform, "MenuStatus", "", 14, TextAnchor.MiddleCenter, new Color(1f, 0.75f, 0.4f));
-            _menuStatusText.rectTransform.sizeDelta = new Vector2(340, 22);
+            _menuStatusText.rectTransform.sizeDelta = new Vector2(340, 58);
 
             // --- Scène Droite : Brief Opération / LAN / Compte VEXT ---
             var profileCol = CreateVerticalGroup(rowGo.transform, "ProfileCol", 12);
@@ -1039,7 +1164,7 @@ namespace Breachline.UI
 
             // 2) Vue En ligne / LAN (masquée par défaut)
             _lanStage = CreateVerticalGroup(profileCol.transform, "LanStage", 10);
-            var lanHead = CreateText(_lanStage.transform, "LanHead", "<b>MULTIJOUEUR EN LIGNE / LAN</b>", 18, TextAnchor.MiddleLeft, new Color(0.58f, 0.78f, 1f));
+            var lanHead = CreateText(_lanStage.transform, "LanHead", "<b>SALON PRIVÉ / ADRESSE IP</b>", 18, TextAnchor.MiddleLeft, new Color(0.58f, 0.78f, 1f));
             lanHead.supportRichText = true; lanHead.rectTransform.sizeDelta = new Vector2(440, 28);
             CreateButton(_lanStage.transform, "HostBtn", "CRÉER UN SALON (CODE + LAN)", new Vector2(440, 44), new Color(0.145f, 0.388f, 0.922f), OnHostClicked);
             var ipLabel = CreateText(_lanStage.transform, "IpLabel", "Code salon (6 caractères) ou adresse IP :", 14, TextAnchor.MiddleLeft, new Color(0.70f, 0.76f, 0.86f));
