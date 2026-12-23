@@ -70,6 +70,10 @@ namespace Breachline.Vext
         public int ServerFormat;
         /// <summary>Dedicated server: minutes without players before it quits (--empty-minutes).</summary>
         public float ServerEmptyMinutes;
+        /// <summary>Dedicated server: accept players without a Vext account (--allow-guests, local tests).</summary>
+        public bool AllowGuests;
+        /// <summary>Dedicated server: "ip:port" that players type; tickets issued for another address are refused.</summary>
+        public string PublicAddress;
         /// <summary>Le joueur local est piloté automatiquement (bot ou auto-test).</summary>
         public bool AutoPilot => IsBot || !string.IsNullOrEmpty(AutoTestDir);
         public bool HasAuth => !string.IsNullOrEmpty(AuthToken);
@@ -153,7 +157,7 @@ namespace Breachline.Vext
                 ServerFormat = DefaultServerFormat,
                 ServerEmptyMinutes = DefaultServerEmptyMinutes
             };
-#if UNITY_SERVER
+#if UNITY_SERVER && !UNITY_EDITOR
             cfg.IsServer = true;
 #endif
 
@@ -192,6 +196,11 @@ namespace Breachline.Vext
                         cfg.IsBot = true;
                         continue;
                     }
+                    if (args[i] == "--allow-guests")
+                    {
+                        cfg.AllowGuests = true;
+                        continue;
+                    }
                     if (args[i] == "--server")
                     {
                         cfg.IsServer = true;
@@ -227,6 +236,9 @@ namespace Breachline.Vext
                         case "--port":
                             if (NetworkEndpoint.TryParsePort(args[++i], out ushort port)) cfg.Port = port;
                             else Debug.LogWarning($"[Vext] Invalid --port '{args[i]}', using {cfg.Port}");
+                            break;
+                        case "--public-address":
+                            cfg.PublicAddress = args[++i];
                             break;
                         case "--format":
                             if (int.TryParse(args[++i], out int format) && format >= 3 && format <= 5) cfg.ServerFormat = format;
@@ -561,6 +573,69 @@ namespace Breachline.Vext
             }
             return true;
         }
+
+        public enum TicketStatus { Valid, Invalid, Unavailable }
+
+        [Serializable]
+        public class JoinTicketOwner
+        {
+            public string userId;
+            public string username;
+            public string server;
+        }
+
+        [Serializable]
+        private class JoinTicketResponse
+        {
+            public string ticket;
+        }
+
+        /// <summary>A joining bot never uses the player's session; a developer can give it a test account here.</summary>
+        private static string JoinToken => Config.IsBot
+            ? Environment.GetEnvironmentVariable("BREACHLINE_BOT_TOKEN")
+            : Config.AuthToken;
+
+        public static bool CanRequestJoinTicket => !string.IsNullOrEmpty(JoinToken);
+
+        /// <summary>Asks Vext for a one-time ticket that proves this account to a dedicated server; null on failure.</summary>
+        public static async Task<string> RequestJoinTicketAsync(string server)
+        {
+            string token = JoinToken;
+            if (string.IsNullOrEmpty(token)) return null;
+            using var req = CreateJsonPost("/api/games/breachline/join-ticket", $"{{\"server\":\"{JsonEscape(server)}\"}}");
+            req.SetRequestHeader("Authorization", $"Bearer {token}");
+            var op = req.SendWebRequest();
+            while (!op.isDone) await Task.Yield();
+            if (req.result != UnityWebRequest.Result.Success)
+            {
+                Debug.LogWarning($"[Vext] No join ticket: HTTP {req.responseCode}");
+                return null;
+            }
+            return JsonUtility.FromJson<JoinTicketResponse>(req.downloadHandler.text)?.ticket;
+        }
+
+        /// <summary>Dedicated server: exchanges a ticket for the account it was issued to. A ticket works once.</summary>
+        public static async Task<(TicketStatus status, JoinTicketOwner owner)> RedeemJoinTicketAsync(string serverKey, string ticket)
+        {
+            using var req = CreateJsonPost("/api/games/breachline/join-ticket/redeem", $"{{\"ticket\":\"{JsonEscape(ticket)}\"}}");
+            req.SetRequestHeader("x-breachline-server-key", serverKey);
+            var op = req.SendWebRequest();
+            while (!op.isDone) await Task.Yield();
+            if (req.result == UnityWebRequest.Result.Success)
+                return (TicketStatus.Valid, JsonUtility.FromJson<JoinTicketOwner>(req.downloadHandler.text));
+            if (req.responseCode == 404 || req.responseCode == 422) return (TicketStatus.Invalid, null);
+            Debug.LogWarning($"[Server] Vext account check unavailable: HTTP {req.responseCode} {req.error}");
+            return (TicketStatus.Unavailable, null);
+        }
+
+        private static UnityWebRequest CreateJsonPost(string path, string json) =>
+            new UnityWebRequest($"{Config.ApiBaseUrl}{path}", "POST")
+            {
+                uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(json)) { contentType = "application/json" },
+                downloadHandler = new DownloadHandlerBuffer(),
+                timeout = 4,
+                redirectLimit = 0 // never forward a token or the server key to another host
+            };
 
         [Serializable]
         public class BreachlineRoomInfo

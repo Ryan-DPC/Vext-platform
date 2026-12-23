@@ -45,6 +45,7 @@ namespace Breachline.UI
         private Transform _friendsList;
         private Text _menuStatusText;
         private GameObject _addBotBtn;
+        private GameObject _replayBtn;
         private Coroutine _joinRoutine;
 
         private Font _font;
@@ -82,6 +83,14 @@ namespace Breachline.UI
 
         private void UpdateBanner(MatchManager2v2 mgr, NetworkPlayerController2D localPlayer)
         {
+            if (mgr.InWaitingRoom)
+            {
+                // The scores go back to zero before a rematch: that is not a won round
+                _lastRoundSeen = -1;
+                _lastAttackSeen = -1;
+                _bannerGroup.alpha = 0f;
+                return;
+            }
             int round = mgr.CurrentRound.Value, s0 = mgr.Team0Score.Value, s1 = mgr.Team1Score.Value;
             if (_lastRoundSeen < 0) { _lastRoundSeen = 0; _lastScore0 = s0; _lastScore1 = s1; }
 
@@ -205,7 +214,7 @@ namespace Breachline.UI
                         yield break;
                     }
                     if (transport != null) transport.SetConnectionData(target.Address, target.Port);
-                    Breachline.Game.HostConnectionGate.EnableApproval(nm);
+                    yield return PrepareJoin(nm, target);
                     nm.StartClient();
                     Debug.Log($"[Bot] Connexion à {target}…");
                     float until = Time.realtimeSinceStartup + 5f;
@@ -217,6 +226,9 @@ namespace Breachline.UI
                 else
                 {
                     if (nm.IsConnectedClient) wasConnected = true;
+                    var bot = NetworkPlayerController2D.Local;
+                    if (bot != null && !bot.IsReady.Value && MatchManager2v2.Instance != null && MatchManager2v2.Instance.InWaitingRoom)
+                        bot.SetReadyServerRpc(true);
                     yield return new WaitForSecondsRealtime(1f);
                 }
             }
@@ -363,6 +375,8 @@ namespace Breachline.UI
 
             bool isOver = mgr.Phase.Value == MatchPhase.MatchOver;
             _matchOverPanel.SetActive(isOver);
+            if (!isOver) _reportedResult = false;
+            _replayBtn.SetActive(!mgr.HasWaitingRoom.Value);
             if (isOver)
             {
                 bool blueWins = mgr.Team0Score.Value > mgr.Team1Score.Value;
@@ -376,6 +390,7 @@ namespace Breachline.UI
                     headColor = iWon ? "73F29A" : "FF6B6B";
                 }
                 _matchOverText.text = $"<size=52><b><color=#{headColor}>{headline}</color></b></size>\n{teamLine}\n<size=26><color=#5AA9FF>{mgr.Team0Score.Value}</color>  —  <color=#FF6B6B>{mgr.Team1Score.Value}</color></size>";
+                if (mgr.HasWaitingRoom.Value) _matchOverText.text += $"\n<size=15>Retour en salle d'attente dans {mgr.RematchSecondsLeft.Value} s</size>";
 
                 if (!_reportedResult && localPlayer != null)
                 {
@@ -591,7 +606,7 @@ namespace Breachline.UI
                 yield return null;
                 if (transport != null) transport.SetConnectionData(endpoint.Address, endpoint.Port);
                 _hostedRoomCode = string.Empty;
-                Breachline.Game.HostConnectionGate.EnableApproval(nm);
+                yield return PrepareJoin(nm, endpoint);
                 nm.StartClient();
                 float until = Time.realtimeSinceStartup + 5f;
                 while (Time.realtimeSinceStartup < until && !nm.IsConnectedClient) yield return null;
@@ -601,10 +616,11 @@ namespace Breachline.UI
                     _joinRoutine = null;
                     yield break;
                 }
-                if (nm.DisconnectReason == Breachline.Game.HostConnectionGate.RoomFullReason)
+                string refusal = RefusalMessage(nm.DisconnectReason);
+                if (refusal != null)
                 {
                     if (nm.IsListening) nm.Shutdown();
-                    SetMenuStatus("Salon complet : impossible de rejoindre cette partie.");
+                    SetMenuStatus(refusal);
                     _joinRoutine = null;
                     yield break;
                 }
@@ -613,6 +629,38 @@ namespace Breachline.UI
             }
             SetMenuStatus($"Impossible de rejoindre {endpoint} (aucune partie hébergée ?)");
             _joinRoutine = null;
+        }
+
+        /// <summary>
+        /// Attaches a one-time Vext ticket when the player is signed in. A dedicated server requires it; a player's
+        /// host ignores it, so a failure here never prevents joining a friend.
+        /// </summary>
+        private static IEnumerator PrepareJoin(NetworkManager nm, NetworkEndpoint endpoint)
+        {
+            Breachline.Game.HostConnectionGate.EnableApproval(nm);
+            nm.NetworkConfig.ConnectionData = System.Array.Empty<byte>();
+            if (!VextBridge.CanRequestJoinTicket) yield break;
+            var request = VextBridge.RequestJoinTicketAsync(endpoint.ToString());
+            while (!request.IsCompleted) yield return null;
+            if (request.Status == System.Threading.Tasks.TaskStatus.RanToCompletion && !string.IsNullOrEmpty(request.Result))
+                nm.NetworkConfig.ConnectionData = System.Text.Encoding.ASCII.GetBytes(request.Result);
+        }
+
+        /// <summary>Text for a refusal that retrying cannot fix, or null.</summary>
+        private static string RefusalMessage(string reason)
+        {
+            switch (reason)
+            {
+                case Breachline.Game.HostConnectionGate.RoomFullReason:
+                    return "Salon complet : impossible de rejoindre cette partie.";
+                case Breachline.Game.HostConnectionGate.NotSignedInReason:
+                    return "Ce serveur demande un compte Vext : connectez-vous, puis réessayez.";
+                case Breachline.Game.HostConnectionGate.AlreadyConnectedReason:
+                    return "Votre compte Vext est déjà connecté à ce serveur. Réessayez dans 30 secondes.";
+                case Breachline.Game.HostConnectionGate.CheckUnavailableReason:
+                    return "Vérification du compte Vext impossible. Réessayez dans un instant.";
+                default: return null;
+            }
         }
 
         private void SetMenuStatus(string msg)
@@ -1052,6 +1100,7 @@ namespace Breachline.UI
             // Viseur, jauge de dash, fil des éliminations
             CombatHud = Breachline.UI.CombatHud.Build(_hudPanel.GetComponent<RectTransform>(), (RectTransform)_canvas.transform, _font);
             TacticalHud.Build(_hudPanel.GetComponent<RectTransform>(), _font);
+            WaitingRoomPanel.Build(_hudPanel.GetComponent<RectTransform>(), _font);
 
             BuildBuyMenu();
             SettingsMenu.Create(_canvas.transform, _font);
@@ -1084,7 +1133,7 @@ namespace Breachline.UI
             overRow.GetComponent<RectTransform>().sizeDelta = new Vector2(500, 44);
             var orl = overRow.GetComponent<HorizontalLayoutGroup>();
             orl.spacing = 16; orl.childAlignment = TextAnchor.MiddleCenter; orl.childControlWidth = false; orl.childControlHeight = false;
-            CreateButton(overRow.transform, "ReplayBtn", "REJOUER", new Vector2(220, 44), new Color(0.90f, 0.55f, 0.05f), () =>
+            _replayBtn = CreateButton(overRow.transform, "ReplayBtn", "REJOUER", new Vector2(220, 44), new Color(0.90f, 0.55f, 0.05f), () =>
             {
                 StartCoroutine(RestartMatchRoutine());
             });

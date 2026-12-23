@@ -81,6 +81,87 @@ namespace Breachline.Tests
         }
 
         [Test]
+        public void Server_ChecksAccountsUnlessGuestsAreAllowed()
+        {
+            Assert.IsFalse(Parse("Breachline", "--server").AllowGuests);
+            var cfg = Parse("Breachline", "--server", "--allow-guests", "--public-address", "203.0.113.7:7777");
+            Assert.IsTrue(cfg.AllowGuests);
+            Assert.AreEqual("203.0.113.7:7777", cfg.PublicAddress);
+        }
+
+        [Test]
+        public void Ticket_IsReadOnlyWhenWellFormed()
+        {
+            string ticket = new string('a', 41) + "-_";
+            Assert.AreEqual(ticket, VextAccountGate.ReadTicket(System.Text.Encoding.ASCII.GetBytes(ticket)));
+            Assert.IsNull(VextAccountGate.ReadTicket(null));
+            Assert.IsNull(VextAccountGate.ReadTicket(new byte[0]));
+            Assert.IsNull(VextAccountGate.ReadTicket(new byte[VextAccountGate.TicketLength]));
+            Assert.IsNull(VextAccountGate.ReadTicket(System.Text.Encoding.ASCII.GetBytes(ticket + "a")));
+            Assert.IsNull(VextAccountGate.ReadTicket(System.Text.Encoding.ASCII.GetBytes(new string('a', 42) + "\"")));
+        }
+
+        [TestCase("203.0.113.7:7777", "203.0.113.7:7777", true)]
+        [TestCase("198.51.100.1:7777", "203.0.113.7:7777", false)]
+        [TestCase(null, "203.0.113.7:7777", false)]
+        [TestCase("198.51.100.1:7777", null, true)]
+        public void Ticket_MustNameThisServer(string ticketServer, string publicAddress, bool expected)
+        {
+            Assert.AreEqual(expected, VextAccountGate.IsForThisServer(ticketServer, publicAddress));
+        }
+
+        [Test]
+        public void Roster_AllowsOneConnectionPerAccount()
+        {
+            var roster = new AccountRoster();
+            Assert.IsNull(roster.Admit(1, "u1", "Ana", 2, 0d));
+            Assert.AreEqual(HostConnectionGate.AlreadyConnectedReason, roster.Admit(2, "u1", "Ana", 2, 0d));
+            Assert.AreEqual(HostConnectionGate.NotSignedInReason, roster.Admit(2, "", "x", 2, 0d));
+            Assert.IsNull(roster.Admit(2, "u2", "Bob", 2, 0d));
+            Assert.AreEqual(HostConnectionGate.RoomFullReason, roster.Admit(3, "u3", "Cat", 2, 0d));
+            Assert.IsTrue(roster.TryGetUsername(2, out string name));
+            Assert.AreEqual("Bob", name);
+
+            roster.Remove(1);
+            Assert.IsNull(roster.Admit(4, "u1", "Ana", 2, 0d));
+        }
+
+        [Test]
+        public void Roster_ForgetsClientsThatNeverFinishedConnecting()
+        {
+            var roster = new AccountRoster();
+            roster.Admit(1, "u1", "Ana", 10, 0d);
+            roster.Admit(2, "u2", "Bob", 10, 0d);
+            roster.Prune(id => id == 2, AccountRoster.AdmissionGraceSeconds);
+            Assert.AreEqual(2, roster.Count);
+            roster.Prune(id => id == 2, AccountRoster.AdmissionGraceSeconds + 1d);
+            Assert.AreEqual(1, roster.Count);
+            Assert.IsNull(roster.Admit(3, "u1", "Ana", 10, 20d));
+        }
+
+        [TestCase(0, 0, 3, false)]
+        [TestCase(1, 1, 3, false)]
+        [TestCase(2, 1, 3, false)]
+        [TestCase(2, 2, 3, true)]
+        [TestCase(5, 4, 3, false)]
+        [TestCase(6, 0, 3, true)]
+        [TestCase(9, 0, 5, false)]
+        [TestCase(10, 0, 5, true)]
+        public void WaitingRoom_StartsWhenFullOrEveryoneIsReady(int players, int ready, int format, bool expected)
+        {
+            Assert.AreEqual(expected, WaitingRoom.ShouldStart(players, ready, format));
+        }
+
+        [TestCase(2, 0, 1)]
+        [TestCase(1, 1, 0)]
+        [TestCase(2, 1, 0)]
+        [TestCase(0, 5, 2)]
+        public void WaitingRoom_BalancesTeams(int teamA, int teamB, int expected)
+        {
+            Assert.AreEqual(expected, WaitingRoom.PlayersToMove(teamA, teamB));
+        }
+
+        [Test]
         public void Gate_FollowsTheServerFormat()
         {
             Assert.IsNull(HostConnectionGate.Evaluate(false, 5, 0, 6));

@@ -15,6 +15,15 @@ namespace Breachline.Game
         public const int MaxPayloadBytes = 1024;
 
         public const string RoomFullReason = "room full";
+        public const string NotSignedInReason = "not signed in to Vext";
+        public const string AlreadyConnectedReason = "this Vext account is already connected";
+        public const string CheckUnavailableReason = "Vext account check unavailable";
+
+        /// <summary>
+        /// Part of the Netcode config hash. Raise it when network variables or RPCs change, so that an outdated
+        /// game is refused at once instead of misreading the messages.
+        /// </summary>
+        public const ushort ProtocolVersion = 2;
 
         public static int Refused { get; private set; }
 
@@ -24,7 +33,9 @@ namespace Breachline.Game
         /// </summary>
         public static void EnableApproval(NetworkManager networkManager)
         {
-            if (networkManager != null) networkManager.NetworkConfig.ConnectionApproval = true;
+            if (networkManager == null) return;
+            networkManager.NetworkConfig.ConnectionApproval = true;
+            networkManager.NetworkConfig.ProtocolVersion = ProtocolVersion;
         }
 
         /// <summary>Enables approval on the network manager. Call before StartHost or StartServer.</summary>
@@ -37,17 +48,20 @@ namespace Breachline.Game
                 int connected = networkManager.ConnectedClientsIds.Count;
                 bool isHostClient = request.ClientNetworkId == NetworkManager.ServerClientId;
                 string reason = Evaluate(isHostClient, connected, request.Payload?.Length ?? 0, maxClients);
-
-                response.Approved = reason == null;
-                response.CreatePlayerObject = reason == null;
-                response.Reason = reason ?? string.Empty;
-                response.Pending = false;
-                if (reason != null)
-                {
-                    Refused++;
-                    Debug.LogWarning($"[Host] Connection {request.ClientNetworkId} refused: {reason}");
-                }
+                Answer(request.ClientNetworkId, response, reason);
             };
+        }
+
+        /// <summary>Completes an approval: null accepts, an empty reason drops a client that already left.</summary>
+        public static void Answer(ulong clientId, NetworkManager.ConnectionApprovalResponse response, string reason)
+        {
+            response.Approved = reason == null;
+            response.CreatePlayerObject = reason == null;
+            response.Reason = reason ?? string.Empty;
+            response.Pending = false;
+            if (string.IsNullOrEmpty(reason)) return;
+            Refused++;
+            Debug.LogWarning($"[Host] Connection {clientId} refused: {reason}");
         }
 
         /// <summary>Returns why a connection is refused, or null when it is accepted.</summary>

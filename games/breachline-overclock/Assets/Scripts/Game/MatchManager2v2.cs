@@ -71,6 +71,15 @@ namespace Breachline.Game
         public static int RequestedBotTeamSize;
         /// <summary>Dedicated server: players per team chosen on the command line; 0 on a player's host.</summary>
         public static int ServerFormat;
+
+        /// <summary>Dedicated server: players wait here before each match instead of starting at two.</summary>
+        public readonly NetworkVariable<bool> HasWaitingRoom = new NetworkVariable<bool>(
+            false, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        /// <summary>Dedicated server: seconds before the final score gives way to the waiting room.</summary>
+        public readonly NetworkVariable<int> RematchSecondsLeft = new NetworkVariable<int>(
+            0, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+        private float _rematchAt;
+        public bool InWaitingRoom => HasWaitingRoom.Value && Phase.Value == MatchPhase.WaitingForPlayers;
         private const ulong AiKeyBase = 1_000_000UL;
         private int _botCounter;
         private static readonly string[] BotNames = { "Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel", "India", "Juliett" };
@@ -180,7 +189,11 @@ namespace Breachline.Game
         {
             Instance = this;
             if (!IsServer) return;
-            if (ServerFormat > 0) TeamSize.Value = ServerFormat;
+            if (ServerFormat > 0)
+            {
+                TeamSize.Value = ServerFormat;
+                HasWaitingRoom.Value = true;
+            }
             NetworkManager.OnClientConnectedCallback += OnClientConnected;
             NetworkManager.OnClientDisconnectCallback += OnClientDisconnected;
         }
@@ -206,7 +219,7 @@ namespace Breachline.Game
             controller.TeamId.Value = team0Count <= team1Count ? 0 : 1;
             _players[clientId] = controller;
 
-            if (Phase.Value == MatchPhase.WaitingForPlayers && RequestedBotTeamSize <= 0 && _players.Count >= 2)
+            if (Phase.Value == MatchPhase.WaitingForPlayers && !HasWaitingRoom.Value && RequestedBotTeamSize <= 0 && _players.Count >= 2)
             {
                 StartMatchServer();
             }
@@ -246,6 +259,8 @@ namespace Breachline.Game
         {
             if (!IsServer) return;
 
+            if (HasWaitingRoom.Value && UpdateWaitingRoomServer()) return;
+
             // Partie contre des bots : on complète les deux équipes dès que l'hôte est là
             if (Phase.Value == MatchPhase.WaitingForPlayers && RequestedBotTeamSize > 0 && _players.Count >= 1)
             {
@@ -268,7 +283,11 @@ namespace Breachline.Game
                     if (Time.time >= _roundEndAt)
                     {
                         _roundEndAt = -1f;
-                        if (_pendingMatchOver) Phase.Value = MatchPhase.MatchOver;
+                        if (_pendingMatchOver)
+                        {
+                            Phase.Value = MatchPhase.MatchOver;
+                            _rematchAt = Time.time + WaitingRoom.RematchDelaySeconds;
+                        }
                         else if (cardDraftEnabled) StartCardDraftServer(_pendingLoser);
                         else StartNextRoundServer();
                     }
@@ -572,6 +591,74 @@ namespace Breachline.Game
             if (_players.Count >= 2) StartMatchServer();
         }
 
+        /// <summary>Returns true while no match is being played, so the round loop has nothing to do.</summary>
+        private bool UpdateWaitingRoomServer()
+        {
+            if (Phase.Value == MatchPhase.WaitingForPlayers)
+            {
+                int ready = 0;
+                foreach (var p in _players.Values) if (p.IsReady.Value) ready++;
+                if (!WaitingRoom.ShouldStart(_players.Count, ready, TeamSize.Value)) return true;
+                BalanceTeamsServer();
+                StartMatchServer();
+                return true;
+            }
+            if (_players.Count == 0)
+            {
+                ReturnToWaitingRoomServer();
+                return true;
+            }
+            if (Phase.Value != MatchPhase.MatchOver) return false;
+            int left = Mathf.Max(0, Mathf.CeilToInt(_rematchAt - Time.time));
+            if (RematchSecondsLeft.Value != left) RematchSecondsLeft.Value = left;
+            if (left == 0) ReturnToWaitingRoomServer();
+            return true;
+        }
+
+        /// <summary>Players leaving the waiting room can empty one side: even the teams out before the first round.</summary>
+        private void BalanceTeamsServer()
+        {
+            int team0 = CountTeam(0), team1 = CountTeam(1);
+            int toMove = WaitingRoom.PlayersToMove(team0, team1);
+            int from = team0 > team1 ? 0 : 1;
+            foreach (var p in _players.Values)
+            {
+                if (toMove == 0) break;
+                if (p.TeamId.Value != from) continue;
+                p.TeamId.Value = 1 - from;
+                toMove--;
+            }
+        }
+
+        private void ReturnToWaitingRoomServer()
+        {
+            _roundEndAt = -1f;
+            _pendingMatchOver = false;
+            RoundEnding.Value = false;
+            Team0Score.Value = 0;
+            Team1Score.Value = 0;
+            CurrentRound.Value = 0;
+            RematchSecondsLeft.Value = 0;
+            PrepSecondsLeft.Value = 0;
+            RoundSecondsLeft.Value = 0;
+            SitesLockedFor.Value = 0;
+            Bomb.Value = BombPhase.None;
+            BombSecondsLeft.Value = 0;
+            BombSite.Value = "";
+            CaptureA.Value = 0f;
+            CaptureB.Value = 0f;
+            ContestedA.Value = false;
+            ContestedB.Value = false;
+            Phase.Value = MatchPhase.WaitingForPlayers;
+            foreach (var p in _players.Values)
+            {
+                p.IsReady.Value = false;
+                p.SetActionServer(0, 0f);
+            }
+            SpawnPlayersServer();
+            Debug.Log($"[Match] Back to the waiting room ({_players.Count} players)");
+        }
+
         /// <summary>Début de partie : or de départ, armes remises à zéro.</summary>
         private void StartMatchServer()
         {
@@ -620,7 +707,11 @@ namespace Breachline.Game
             CurrentRound.Value++;
             Phase.Value = MatchPhase.PlayingRound;
             Debug.Log($"[Match] Début de la manche {CurrentRound.Value} ({_players.Count} joueurs)");
+            SpawnPlayersServer();
+        }
 
+        private void SpawnPlayersServer()
+        {
             int idx0 = 0;
             int idx1 = 0;
             var taken = new System.Collections.Generic.List<Vector2>();

@@ -5,6 +5,9 @@ import { Elysia, t } from 'elysia';
 import { authPlugin } from '../../utils/auth';
 import { GamesService, type GameSearchFilters } from './games.service';
 import { errorResponse } from '../../utils/error';
+import {
+    checkServerKey, issueJoinTicket, redeemJoinTicket, JOIN_TICKET_PATTERN, JOIN_TICKETS_PER_USER_PER_MINUTE
+} from './breachline-tickets';
 import { BoundedString, GameIdentifier, LIMITS, OptionalHttpUrl } from '../../utils/validation';
 
 /** Values are parsed by `parseGameFilters`, which ignores the empty ones sent by the search form. */
@@ -155,6 +158,40 @@ export const gamesRoutes = new Elysia({ prefix: '/api/games' })
             zipUrl: OptionalHttpUrl(),
             downloadUrl: OptionalHttpUrl()
         })
+    })
+    .post('/breachline/join-ticket', async ({ body, user, set }) => {
+        if (!user) {
+            set.status = 401;
+            return errorResponse('ERR_UNAUTHORIZED', 'Unauthorized');
+        }
+        if (!(await allowShared(`breachline-ticket:${user.id}`, JOIN_TICKETS_PER_USER_PER_MINUTE, 60_000))) {
+            set.status = 429;
+            return errorResponse('ERR_RATE_LIMIT', 'Trop de connexions. Réessayez dans une minute.');
+        }
+        const ticket = await issueJoinTicket({ userId: user.id, username: user.username, server: body.server });
+        return { success: true, ticket };
+    }, {
+        body: t.Object({ server: BoundedString(64) })
+    })
+    // Called by dedicated servers only: a user token never opens this route.
+    .post('/breachline/join-ticket/redeem', async ({ body, headers, set }) => {
+        const allowed = checkServerKey(headers['x-breachline-server-key']);
+        if (allowed === null) {
+            set.status = 503;
+            return errorResponse('ERR_INTERNAL', 'Dedicated servers are not configured');
+        }
+        if (!allowed) {
+            set.status = 401;
+            return errorResponse('ERR_UNAUTHORIZED', 'Unauthorized');
+        }
+        const owner = await redeemJoinTicket(body.ticket);
+        if (!owner) {
+            set.status = 404;
+            return errorResponse('ERR_NOT_FOUND', 'Unknown or expired ticket');
+        }
+        return { success: true, ...owner };
+    }, {
+        body: t.Object({ ticket: t.String({ pattern: JOIN_TICKET_PATTERN }) })
     })
     .post('/breachline/rooms', async ({ body, headers, set }) => {
         const now = Date.now();

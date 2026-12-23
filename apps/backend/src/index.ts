@@ -36,11 +36,13 @@ import { setWebSocketServer } from './services/websocket.service';
 import { logger } from './utils/logger';
 import { setSharedRateLimitStore } from './utils/rateLimit';
 import { redisService } from './services/redis.service';
+import { setJoinTicketStore } from './features/games/breachline-tickets';
 import { elysiaErrorHandler, errorResponse, statusToErrorCode } from './utils/error';
 
 // Connect Database
 await connectDB();
 setSharedRateLimitStore(redisService);
+setJoinTicketStore(redisService);
 void repairBrokenDefaultAvatars().catch((err) => logger.error(`Default avatar repair failed: ${err?.message ?? err}`));
 
 // Start Redis Cleanup Job (runs daily at 3AM)

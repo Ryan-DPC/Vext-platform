@@ -42,7 +42,7 @@ Unity -batchmode -quit -projectPath . -executeMethod Breachline.EditorTools.Brea
 Lancement (`--server` est implicite dans le build serveur) :
 
 ```bash
-./Breachline.x86_64 --server --port 7777 --format 5 --empty-minutes 5 -batchmode -nographics -logFile -
+BREACHLINE_SERVER_KEY=… ./Breachline.x86_64 --server --port 7777 --format 5 --public-address 203.0.113.7:7777 -batchmode -nographics -logFile -
 ```
 
 | Option | Rôle | Défaut |
@@ -50,6 +50,24 @@ Lancement (`--server` est implicite dans le build serveur) :
 | `--port` | Port UDP, de 1024 à 65535 | 7777 |
 | `--format` | Joueurs par équipe (3, 4 ou 5) ; les connexions au-delà sont refusées | 5 |
 | `--empty-minutes` | Arrêt après ce nombre de minutes sans joueur | 5 |
+| `--public-address` | `ip:port` saisi par les joueurs ; un ticket émis pour une autre adresse est refusé | aucun contrôle |
+| `--allow-guests` | Accepte les joueurs sans compte Vext (tests locaux) | désactivé |
 
-Un processus gère une seule partie, qui démarre dès que 2 joueurs sont connectés. Côté joueur, l'adresse accepte
-`ip:port`, et un code de salon utilise le port renvoyé par l'API.
+Un processus gère une seule partie à la fois. Les joueurs attendent dans une salle d'attente : la partie démarre quand
+le format est complet, ou quand tous les présents (2 au minimum) sont prêts. Après le score final, tout le monde y
+revient pour une revanche. Côté joueur, l'adresse accepte `ip:port`, et un code de salon utilise le port renvoyé par
+l'API.
+
+### Vérification des comptes Vext
+
+Le joueur connecté à Vext demande un ticket à usage unique, valable 60 secondes (`POST /api/games/breachline/join-ticket`),
+et le présente au serveur de jeu. Le serveur l'échange contre l'identité du compte
+(`POST /api/games/breachline/join-ticket/redeem`) avec sa clé `BREACHLINE_SERVER_KEY` : il ne voit jamais le jeton du
+joueur. Le nom affiché est celui du compte, et un compte ne peut être connecté qu'une fois.
+
+Limite connue : quand l'hôte ou le serveur tourne sous Windows, un joueur dont le jeu est tué brutalement fait aussi
+tomber les autres environ 35 secondes plus tard. Le serveur Linux n'est pas touché : l'utiliser pour les vraies parties.
+
+`BREACHLINE_SERVER_KEY` (32 caractères au minimum, par exemple `openssl rand -hex 32`) doit être identique sur le backend
+et sur le serveur de jeu, et passe uniquement par l'environnement : jamais en argument, ni dans le dépôt ou le build.
+Le serveur appelle l'API en HTTPS : l'image du conteneur doit contenir les certificats racine (`ca-certificates`).
