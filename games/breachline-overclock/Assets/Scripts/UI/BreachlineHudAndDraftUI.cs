@@ -1086,6 +1086,16 @@ namespace Breachline.UI
                 });
             }
 
+            Text levelLabel = null;
+            string LevelText() => $"NIVEAU DES BOTS : {BotLevels.Names[(int)BotLevels.Selected]}  ▸";
+            var levelBtn = CreateButton(menuCol.transform, "BotLevelBtn", LevelText(), new Vector2(340, 36), new Color(0.14f, 0.19f, 0.28f), () =>
+            {
+                BotLevels.Selected = (BotLevel)(((int)BotLevels.Selected + 1) % BotLevels.Names.Length);
+                if (levelLabel != null) levelLabel.text = LevelText();
+            });
+            levelLabel = levelBtn.GetComponentInChildren<Text>();
+            levelLabel.fontSize = 14;
+
             Text mapBtnLabel = null;
             var mapBtn = CreateButton(menuCol.transform, "MapBtn",
                 ArenaLayout.SelectedMap == 1 ? "CARTE : MAISON (2 ÉTAGES)  ▸" : "CARTE : ARÈNE  ▸",
