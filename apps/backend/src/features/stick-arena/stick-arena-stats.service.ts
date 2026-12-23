@@ -5,11 +5,11 @@ import { StickArenaMatchModel } from './stick-arena-match.model';
 export class StickArenaStatsService {
     async getOrCreateStats(userId: string) {
         try {
-            let stats = await StickArenaStatsModel.findOne({ userId }).populate('userId', 'username email');
+            let stats = await StickArenaStatsModel.findOne({ userId }).populate('userId', 'username');
 
             if (!stats) {
                 stats = await StickArenaStatsModel.create({ userId });
-                stats = await StickArenaStatsModel.findById(stats._id).populate('userId', 'username email');
+                stats = await StickArenaStatsModel.findById(stats._id).populate('userId', 'username');
             }
 
             return stats;
@@ -66,7 +66,7 @@ export class StickArenaStatsService {
             const sort = sortOptions[sortBy] || sortOptions.ranking;
 
             const leaderboard = await StickArenaStatsModel.find()
-                .populate('userId', 'username email')
+                .populate('userId', 'username')
                 .sort(sort)
                 .limit(limit)
                 .lean();
@@ -101,7 +101,7 @@ export class StickArenaStatsService {
     async getTopPlayers(limit: number = 10) {
         try {
             return await StickArenaStatsModel.find()
-                .populate('userId', 'username email')
+                .populate('userId', 'username')
                 .sort({ ranking: -1 })
                 .limit(limit)
                 .select('userId wins losses ranking winRate kdRatio bestWinStreak')

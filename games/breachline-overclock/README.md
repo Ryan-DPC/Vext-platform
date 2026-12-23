@@ -50,7 +50,7 @@ BREACHLINE_SERVER_KEY=… ./Breachline.x86_64 --server --port 7777 --format 5 --
 | `--port` | Port UDP, de 1024 à 65535 | 7777 |
 | `--format` | Joueurs par équipe (3, 4 ou 5) ; les connexions au-delà sont refusées | 5 |
 | `--empty-minutes` | Arrêt après ce nombre de minutes sans joueur | 5 |
-| `--public-address` | `ip:port` saisi par les joueurs ; un ticket émis pour une autre adresse est refusé | aucun contrôle |
+| `--public-address` | `ip:port` que les joueurs rejoignent : le serveur s'annonce à Vext sous cette adresse, et un ticket émis pour une autre est refusé | pas d'annonce, aucun contrôle |
 | `--allow-guests` | Accepte les joueurs sans compte Vext (tests locaux) | désactivé |
 
 Un processus gère une seule partie à la fois. Les joueurs attendent dans une salle d'attente : la partie démarre quand
@@ -66,6 +66,21 @@ Départs et retours pendant une partie :
 - Après un plantage, il peut revenir aussitôt : la nouvelle connexion remplace l'ancienne.
 - Une équipe restée vide 60 secondes perd par abandon. Si tout le monde part, l'équipe partie la première perd, sauf si
   les deux sont parties à moins de 5 secondes d'intervalle : le match n'a alors pas de résultat.
+
+### Bouton « Jouer en ligne »
+
+Toutes les 5 secondes, le serveur s'annonce à l'API avec sa clé (`POST /api/games/breachline/servers`) ; sans nouvelle de
+lui pendant 15 secondes, il sort de la liste. Le bouton lit cette liste (`GET /api/games/breachline/servers`), prend le
+premier serveur de la même version, demande un ticket et s'y connecte : le joueur ne saisit aucune adresse. Si le serveur est
+complet, en redémarrage ou injoignable, le menu l'indique et réessaie seul pendant 10 minutes. La saisie d'une
+adresse `ip:port` reste possible dans « Salon privé / adresse IP ».
+
+### Contrôle des déplacements
+
+Chaque joueur calcule sa position et le serveur la vérifie (`MovementGuard`, `WallCheck`) : vitesse de course avec 3 % de
+marge, nombre de dashs limité à celui de la manche, aucun mur traversé. Une position impossible est annulée, et un jeu qui
+ignore 5 corrections de suite est déconnecté. À la fin de chaque match, le journal du serveur indique combien de joueurs
+ont été replacés et à quel point les joueurs s'approchent de la limite.
 
 ### Vérification des comptes Vext
 

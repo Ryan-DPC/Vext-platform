@@ -3,10 +3,11 @@ import { Elysia, t } from 'elysia';
 import { authPlugin } from '../../utils/auth';
 import { StatsService } from './stats.service';
 import { allowShared } from '../../utils/rateLimit';
-import { GameIdentifier, ObjectIdString } from '../../utils/validation';
+import { GameIdentifier, LimitQuery, ObjectIdString } from '../../utils/validation';
 
 const MATCH_REPORTS_PER_USER_PER_HOUR = 60;
 const MAX_SCORE = 1000;
+const GameKey = () => t.String({ pattern: '^[a-z0-9][a-z0-9-]{0,63}$' });
 
 export const statsRoutes = new Elysia({ prefix: '/api/stats' })
     .use(authPlugin)
@@ -62,12 +63,35 @@ export const statsRoutes = new Elysia({ prefix: '/api/stats' })
         }
     }, {
         body: t.Object({
-            gameKey: t.String({ pattern: '^[a-z0-9][a-z0-9-]{0,63}$' }),
+            gameKey: GameKey(),
             lobbyId: t.Optional(t.String({ maxLength: 128 })),
             outcome: t.Union([t.Literal('win'), t.Literal('loss'), t.Literal('draw')]),
             teamScore: t.Integer({ minimum: 0, maximum: MAX_SCORE }),
             opponentScore: t.Integer({ minimum: 0, maximum: MAX_SCORE })
         })
+    })
+
+    // Verified results only: see StatsService.
+    .get('/matches/:gameKey', async ({ user, params: { gameKey }, set }) => {
+        try {
+            return await StatsService.getMatchRecord(user!.id as string, gameKey);
+        } catch {
+            set.status = 500;
+            return { message: 'Could not read the match record' };
+        }
+    }, {
+        params: t.Object({ gameKey: GameKey() })
+    })
+    .get('/leaderboard/:gameKey', async ({ params: { gameKey }, query, set }) => {
+        try {
+            return { gameKey, players: await StatsService.getMatchLeaderboard(gameKey, query.limit ?? 50) };
+        } catch {
+            set.status = 500;
+            return { message: 'Could not read the leaderboard' };
+        }
+    }, {
+        params: t.Object({ gameKey: GameKey() }),
+        query: t.Object({ limit: LimitQuery(100) })
     })
 
     // Data Retrieval

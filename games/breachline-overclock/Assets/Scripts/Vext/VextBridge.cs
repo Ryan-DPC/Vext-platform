@@ -612,21 +612,46 @@ namespace Breachline.Vext
 
         public static bool CanRequestJoinTicket => !string.IsNullOrEmpty(JoinToken);
 
+        /// <summary>HTTP status of the last ticket request, 0 when Vext did not answer.</summary>
+        public static long LastTicketStatus { get; private set; }
+
         /// <summary>Asks Vext for a one-time ticket that proves this account to a dedicated server; null on failure.</summary>
         public static async Task<string> RequestJoinTicketAsync(string server)
         {
             string token = JoinToken;
+            LastTicketStatus = 0;
             if (string.IsNullOrEmpty(token)) return null;
             using var req = CreateJsonPost("/api/games/breachline/join-ticket", $"{{\"server\":\"{JsonEscape(server)}\"}}");
             req.SetRequestHeader("Authorization", $"Bearer {token}");
             var op = req.SendWebRequest();
             while (!op.isDone) await Task.Yield();
+            LastTicketStatus = req.responseCode;
             if (req.result != UnityWebRequest.Result.Success)
             {
                 Debug.LogWarning($"[Vext] No join ticket: HTTP {req.responseCode}");
                 return null;
             }
             return JsonUtility.FromJson<JoinTicketResponse>(req.downloadHandler.text)?.ticket;
+        }
+
+        /// <summary>Dedicated servers running now, best first; null when Vext does not answer.</summary>
+        public static async Task<OnlineServerInfo[]> FetchServersAsync()
+        {
+            using var req = UnityWebRequest.Get($"{Config.ApiBaseUrl}/api/games/breachline/servers");
+            req.timeout = 5;
+            var op = req.SendWebRequest();
+            while (!op.isDone) await Task.Yield();
+            return req.result == UnityWebRequest.Result.Success ? OnlinePlay.Parse(req.downloadHandler.text) : null;
+        }
+
+        /// <summary>Dedicated server: tells Vext that players can join it. Returns the HTTP status, 0 without an answer.</summary>
+        public static async Task<long> AnnounceServerAsync(string serverKey, OnlineServerInfo server)
+        {
+            using var req = CreateJsonPost("/api/games/breachline/servers", JsonUtility.ToJson(server));
+            req.SetRequestHeader("x-breachline-server-key", serverKey);
+            var op = req.SendWebRequest();
+            while (!op.isDone) await Task.Yield();
+            return req.responseCode;
         }
 
         /// <summary>Dedicated server: exchanges a ticket for the account it was issued to. A ticket works once.</summary>

@@ -673,8 +673,17 @@ namespace Breachline.Game
             _roundEndAt = -1f;
             _pendingMatchOver = false;
             Phase.Value = MatchPhase.MatchOver;
+            LogMovementChecks();
             SendReportServer();
             _rematchAt = Time.time + WaitingRoom.RematchDelaySeconds;
+        }
+
+        /// <summary>Shows in the server log how close honest players come to the limit, before tightening it further.</summary>
+        private static void LogMovementChecks()
+        {
+            float peak = 0f;
+            foreach (var player in NetworkPlayerController2D.AllPlayers) if (player != null) peak = Mathf.Max(peak, player.PeakMovementLead);
+            Debug.Log($"[AntiCheat] So far: {NetworkPlayerController2D.MovementCorrections} player(s) moved back, {NetworkPlayerController2D.MovementKicks} removed, largest lead {peak:0.00} of {MovementGuard.MaxLead:0.00}");
         }
 
         /// <summary>Players leaving the waiting room can empty one side: even the teams out before the first round.</summary>

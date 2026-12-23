@@ -4,7 +4,7 @@ export type MatchOutcome = 'win' | 'loss' | 'draw';
 
 /**
  * Result of one match. By default it comes from the game client of the player it belongs to: self-reported,
- * so it is used for history and casual stats, never for rewards or ranking. `verified` marks the results
+ * so it is kept as history and never counted in stats, rankings or rewards. `verified` marks the results
  * that a trusted dedicated server reported.
  */
 export interface IMatchResult extends Document {
@@ -32,6 +32,8 @@ const matchResultSchema = new Schema({
 });
 
 matchResultSchema.index({ userId: 1, gameKey: 1, playedAt: -1 });
+// Player records and leaderboards read verified results only.
+matchResultSchema.index({ gameKey: 1, userId: 1 }, { partialFilterExpression: { verified: true } });
 // One result per player and lobby: a retried request never counts twice.
 matchResultSchema.index({ userId: 1, gameKey: 1, lobbyId: 1 }, { unique: true, partialFilterExpression: { lobbyId: { $type: 'string' } } });
 

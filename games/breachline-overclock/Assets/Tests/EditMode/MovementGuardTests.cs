@@ -15,6 +15,7 @@ namespace Breachline.Tests
         {
             var guard = new MovementGuard();
             guard.Reset(position);
+            guard.GrantDashes(2f * DashSpeed * (DashSeconds + 0.02f));
             return guard;
         }
 
@@ -59,6 +60,101 @@ namespace Breachline.Tests
             var guard = At(Vector2.one);
             Assert.IsFalse(guard.Step(new Vector2(12f, 1f), RunSpeed, Dt));
             Assert.AreEqual(Vector2.one, guard.LastValid);
+        }
+
+        /// <summary>
+        /// Position of an honest player running for 30 s with two dashes and sharp turns, seen by the server through a
+        /// network with delay, jitter, lost packets and freezes.
+        /// </summary>
+        [TestCase(0.04f, 0.02f, 0f, 0f)]
+        [TestCase(0.1f, 0.1f, 0.05f, 0f)]
+        [TestCase(0.15f, 0.15f, 0.1f, 0.3f)]
+        [TestCase(0.2f, 0.05f, 0.2f, 0.4f)]
+        public void HonestRun_OverABadNetwork_IsAccepted(float delay, float jitter, float loss, float freeze)
+        {
+            const float step = 0.02f;
+            for (int seed = 0; seed < 50; seed++)
+            {
+                var random = new System.Random(seed);
+                double Next() => random.NextDouble();
+                var arrivals = new System.Collections.Generic.List<(float at, float sent, Vector2 position)>();
+                Vector2 position = Vector2.zero, direction = Vector2.right;
+                float firstDash = 2f + (float)Next() * 8f, secondDash = firstDash + 2.5f, freezeAt = firstDash - 0.1f + (float)Next();
+                for (int i = 0; i < 1500; i++)
+                {
+                    float t = i * step;
+                    if (Next() < 0.01) { double angle = Next() * System.Math.PI * 2d; direction = new Vector2((float)System.Math.Cos(angle), (float)System.Math.Sin(angle)); }
+                    bool dashing = (t >= firstDash && t < firstDash + DashSeconds) || (t >= secondDash && t < secondDash + DashSeconds);
+                    position += direction * ((dashing ? DashSpeed : RunSpeed) * step);
+                    if (Next() < loss) continue;
+                    float at = t + delay + (float)Next() * jitter;
+                    if (at >= freezeAt && at < freezeAt + freeze) at = freezeAt + freeze;
+                    arrivals.Add((at, t, position));
+                }
+                var guard = At(Vector2.zero);
+                Vector2 reported = Vector2.zero;
+                float newest = -1f;
+                for (float now = 0f; now < 30f; now += Dt)
+                {
+                    foreach (var a in arrivals) if (a.at <= now && a.sent > newest) { newest = a.sent; reported = a.position; }
+                    Assert.IsTrue(guard.Step(reported, RunSpeed, Dt), $"refused at t={now:0.00}, seed {seed}, lead limit {MovementGuard.MaxLead}");
+                }
+            }
+        }
+
+        [Test]
+        public void LeaningThenTwoDashes_IsAccepted()
+        {
+            var guard = At(Vector2.zero);
+            Vector2 p = Vector2.zero;
+            for (int i = 0; i < 100; i++) Assert.IsTrue(guard.Step(new Vector2(0f, i % 2 == 0 ? 0.8f : -0.8f), RunSpeed, Dt));
+            for (float t = 0f; t < 6f; t += Dt)
+            {
+                bool dashing = (t >= 1f && t < 1f + DashSeconds) || (t >= 3.5f && t < 3.5f + DashSeconds);
+                p.x += (dashing ? DashSpeed : RunSpeed) * Dt;
+                Assert.IsTrue(guard.Step(p, RunSpeed, Dt), $"refused at t={t:0.00}");
+            }
+        }
+
+        /// <summary>Seen with 60 ms of delay: 5 u away from its spawn when its first position came, 1.9 s after joining.</summary>
+        [Test]
+        public void PlayerWalkingAwayBeforeItsFirstPositionComes_HasArrived()
+        {
+            var spawn = new Vector2(-25.08f, 2.63f);
+            var seen = new Vector2(-21.15f, -0.41f);
+            Assert.IsTrue(MovementGuard.HasArrived(spawn, seen, 1.5f, RunSpeed, 1.9f));
+            Assert.IsFalse(MovementGuard.HasArrived(spawn, seen, 1.5f, RunSpeed, 0.5f), "too far for half a second");
+            Assert.IsFalse(MovementGuard.HasArrived(spawn, Vector2.zero, 1.5f, RunSpeed, 2f), "still where it was created");
+            Assert.IsFalse(MovementGuard.HasArrived(spawn, seen, 1.5f, 0f, 0f), "not back after a refused move");
+        }
+
+        [Test]
+        public void MoreDashesThanAllowed_AreRefused()
+        {
+            var guard = At(Vector2.zero);
+            float x = 0f;
+            for (float t = 0f; t < 6f; t += Dt)
+            {
+                x += (t % 1f < DashSeconds ? DashSpeed : RunSpeed) * Dt;
+                if (guard.Step(new Vector2(x, 0f), RunSpeed, Dt)) continue;
+                Assert.Greater(t, 2f, "the two dashes of the round are legal");
+                return;
+            }
+            Assert.Fail("six dashes in a row were accepted");
+        }
+
+        /// <summary>A small speed-up passed forever with the former 15 % margin.</summary>
+        [Test]
+        public void SlightSpeedHack_IsRefusedOnALongRun()
+        {
+            var guard = At(Vector2.zero);
+            float x = 0f;
+            for (float t = 0f; t < 20f; t += Dt)
+            {
+                x += RunSpeed * 1.12f * Dt;
+                if (!guard.Step(new Vector2(x, 0f), RunSpeed, Dt)) return;
+            }
+            Assert.Fail("x1.12 speed was never refused");
         }
 
         [TestCase(1.5f)]

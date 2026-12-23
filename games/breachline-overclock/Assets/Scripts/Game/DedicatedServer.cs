@@ -18,6 +18,11 @@ namespace Breachline.Game
         /// <summary>Uncapped, a headless process uses a full CPU core.</summary>
         public const int FrameRate = 30;
 
+        /// <summary>Vext forgets a server 15 s after its last announcement.</summary>
+        public const float AnnounceSeconds = 5f;
+
+        private long _lastAnnounceStatus = -1;
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Boot()
         {
@@ -58,6 +63,8 @@ namespace Breachline.Game
                 }
                 if (string.IsNullOrEmpty(config.PublicAddress))
                     Debug.LogWarning("[Server] No --public-address: tickets issued for another server are accepted");
+                else
+                    StartCoroutine(AnnounceRoutine(nm, key));
                 VextAccountGate.Install(nm, key, config.PublicAddress, config.ServerFormat * 2);
             }
             if (!nm.StartServer())
@@ -85,6 +92,32 @@ namespace Breachline.Game
                 }
             }
             Fail("the network stopped unexpectedly");
+        }
+
+        /// <summary>Lists this server in Vext while it runs, so that players join it without typing its address.</summary>
+        private IEnumerator AnnounceRoutine(NetworkManager nm, string key)
+        {
+            var config = VextBridge.Config;
+            while (true)
+            {
+                if (nm.IsListening)
+                {
+                    var match = MatchManager2v2.Instance;
+                    var request = VextBridge.AnnounceServerAsync(key, new OnlineServerInfo
+                    {
+                        address = config.PublicAddress,
+                        players = nm.ConnectedClientsIds.Count,
+                        maxPlayers = config.ServerFormat * 2,
+                        inMatch = match != null && match.IsSpawned && !match.InWaitingRoom,
+                        protocolVersion = HostConnectionGate.ProtocolVersion
+                    });
+                    while (!request.IsCompleted) yield return null;
+                    long status = request.IsFaulted ? 0 : request.Result;
+                    if (status != _lastAnnounceStatus) Debug.Log(status == 200 ? "[Server] Listed in Vext" : $"[Server] Not listed in Vext: HTTP {status}");
+                    _lastAnnounceStatus = status;
+                }
+                yield return new WaitForSecondsRealtime(nm.IsListening ? AnnounceSeconds : 0.5f);
+            }
         }
 
         private static void Fail(string reason)
