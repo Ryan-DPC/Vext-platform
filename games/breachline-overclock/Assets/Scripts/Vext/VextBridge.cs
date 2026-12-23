@@ -546,7 +546,7 @@ namespace Breachline.Vext
 
         /// <summary>
         /// Reports the end of a match for the local player (POST /api/stats/match).
-        /// <paramref name="localTeamWon"/> is null for a draw. Each client reports its own result;
+        /// <paramref name="localTeamWon"/> is null for a draw. Each client of a player's host reports its own result;
         /// the backend ignores a second report for the same lobby.
         /// </summary>
         public static async Task<bool> ReportMatchResultAsync(bool? localTeamWon, int teamScore, int opponentScore)
@@ -641,6 +641,33 @@ namespace Breachline.Vext
             if (req.responseCode == 404 || req.responseCode == 422) return (TicketStatus.Invalid, null);
             Debug.LogWarning($"[Server] Vext account check unavailable: HTTP {req.responseCode} {req.error}");
             return (TicketStatus.Unavailable, null);
+        }
+
+        /// <summary>Waits before each attempt to report a match, in seconds. The backend ignores repeated reports.</summary>
+        private static readonly int[] ReportDelays = { 0, 2, 10, 30 };
+
+        /// <summary>Dedicated server: reports a finished match with the server key; see <see cref="Breachline.Game.MatchReport"/>.</summary>
+        public static async Task<bool> ReportServerMatchAsync(string json)
+        {
+            string serverKey = Environment.GetEnvironmentVariable("BREACHLINE_SERVER_KEY");
+            if (string.IsNullOrEmpty(serverKey)) return false;
+            foreach (int delay in ReportDelays)
+            {
+                float resumeAt = Time.realtimeSinceStartup + delay;
+                while (Time.realtimeSinceStartup < resumeAt) await Task.Yield();
+                using var req = CreateJsonPost("/api/games/breachline/match-results", json);
+                req.SetRequestHeader("x-breachline-server-key", serverKey);
+                var op = req.SendWebRequest();
+                while (!op.isDone) await Task.Yield();
+                if (req.result == UnityWebRequest.Result.Success)
+                {
+                    Debug.Log("[Server] Match results recorded");
+                    return true;
+                }
+                Debug.LogWarning($"[Server] Match results not recorded: HTTP {req.responseCode} {req.error}");
+                if (req.responseCode >= 400 && req.responseCode < 500) return false; // the same report would be refused again
+            }
+            return false;
         }
 
         private static UnityWebRequest CreateJsonPost(string path, string json) =>

@@ -5,10 +5,12 @@ import { Elysia, t } from 'elysia';
 import { authPlugin } from '../../utils/auth';
 import { GamesService, type GameSearchFilters } from './games.service';
 import { errorResponse } from '../../utils/error';
+import { logger } from '../../utils/logger';
+import { StatsService } from '../stats/stats.service';
 import {
     checkServerKey, issueJoinTicket, redeemJoinTicket, JOIN_TICKET_PATTERN, JOIN_TICKETS_PER_USER_PER_MINUTE
 } from './breachline-tickets';
-import { BoundedString, GameIdentifier, LIMITS, OptionalHttpUrl } from '../../utils/validation';
+import { BoundedString, GameIdentifier, LIMITS, ObjectIdString, OptionalHttpUrl } from '../../utils/validation';
 
 /** Values are parsed by `parseGameFilters`, which ignores the empty ones sent by the search form. */
 const gameFiltersQuery = t.Object({
@@ -175,15 +177,8 @@ export const gamesRoutes = new Elysia({ prefix: '/api/games' })
     })
     // Called by dedicated servers only: a user token never opens this route.
     .post('/breachline/join-ticket/redeem', async ({ body, headers, set }) => {
-        const allowed = checkServerKey(headers['x-breachline-server-key']);
-        if (allowed === null) {
-            set.status = 503;
-            return errorResponse('ERR_INTERNAL', 'Dedicated servers are not configured');
-        }
-        if (!allowed) {
-            set.status = 401;
-            return errorResponse('ERR_UNAUTHORIZED', 'Unauthorized');
-        }
+        const refusal = refuseGameServer(headers, set);
+        if (refusal) return refusal;
         const owner = await redeemJoinTicket(body.ticket);
         if (!owner) {
             set.status = 404;
@@ -192,6 +187,32 @@ export const gamesRoutes = new Elysia({ prefix: '/api/games' })
         return { success: true, ...owner };
     }, {
         body: t.Object({ ticket: t.String({ pattern: JOIN_TICKET_PATTERN }) })
+    })
+    // Called by dedicated servers only, once per finished match; repeating a report is harmless.
+    .post('/breachline/match-results', async ({ body, headers, set }) => {
+        const refusal = refuseGameServer(headers, set);
+        if (refusal) return refusal;
+        if (new Set(body.players.map((p) => p.userId.toLowerCase())).size !== body.players.length) {
+            set.status = 400;
+            return errorResponse('ERR_BAD_REQUEST', 'A player appears twice');
+        }
+        try {
+            return await StatsService.recordServerMatch({ gameKey: 'breachline-overclock', ...body });
+        } catch (err: any) {
+            logger.error(`Breachline match ${body.matchId} not recorded: ${err?.message ?? err}`);
+            set.status = 500;
+            return errorResponse('ERR_INTERNAL', 'Could not record the match');
+        }
+    }, {
+        body: t.Object({
+            matchId: t.String({ pattern: '^[a-f0-9]{32}$' }),
+            team0Score: t.Integer({ minimum: 0, maximum: 1000 }),
+            team1Score: t.Integer({ minimum: 0, maximum: 1000 }),
+            players: t.Array(t.Object({
+                userId: ObjectIdString(),
+                team: t.Union([t.Literal(0), t.Literal(1)])
+            }), { minItems: 1, maxItems: 100 }) // players may come and go during a match
+        })
     })
     .post('/breachline/rooms', async ({ body, headers, set }) => {
         const now = Date.now();
@@ -240,6 +261,16 @@ export const gamesRoutes = new Elysia({ prefix: '/api/games' })
     }, {
         params: t.Object({ code: BoundedString(32) })
     });
+
+/** Answers a request that does not carry the key of the dedicated servers; undefined when it does. */
+function refuseGameServer(headers: Record<string, string | undefined>, set: { status?: number | string }) {
+    const allowed = checkServerKey(headers['x-breachline-server-key']);
+    if (allowed) return undefined;
+    set.status = allowed === null ? 503 : 401;
+    return allowed === null
+        ? errorResponse('ERR_INTERNAL', 'Dedicated servers are not configured')
+        : errorResponse('ERR_UNAUTHORIZED', 'Unauthorized');
+}
 
 const BREACHLINE_ROOM_TTL_MS = 30 * 60 * 1000;
 const BREACHLINE_MAX_ROOMS = 5_000;
