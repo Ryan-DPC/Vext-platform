@@ -46,7 +46,7 @@ namespace Breachline.Vext
                 int n = RunningCount + 1;
                 string log = Path.Combine(Application.persistentDataPath, $"bot-{n}.log");
                 var psi = new ProcessStartInfo(exe,
-                    $"{botArgs} --vext-username \"VextBot\" -batchmode -nographics -logFile \"{log}\"")
+                    $"{botArgs} --port {VextBridge.Config.Port} --vext-username \"VextBot\" -batchmode -nographics -logFile \"{log}\"")
                 {
                     UseShellExecute = false,
                     CreateNoWindow = true,

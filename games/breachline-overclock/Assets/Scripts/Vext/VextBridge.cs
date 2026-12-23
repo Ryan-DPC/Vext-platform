@@ -62,6 +62,14 @@ namespace Breachline.Vext
         public int TeamSize;
         /// <summary>Manches avant le changement de camp (--half-rounds, auto-test) ; 0 = défaut.</summary>
         public int HalfRounds;
+        /// <summary>UDP port to host on, or to join when the address names none (--port).</summary>
+        public ushort Port;
+        /// <summary>Dedicated server without a local player (--server, always on in a server build).</summary>
+        public bool IsServer;
+        /// <summary>Dedicated server: players per team, 3 to 5 (--format).</summary>
+        public int ServerFormat;
+        /// <summary>Dedicated server: minutes without players before it quits (--empty-minutes).</summary>
+        public float ServerEmptyMinutes;
         /// <summary>Le joueur local est piloté automatiquement (bot ou auto-test).</summary>
         public bool AutoPilot => IsBot || !string.IsNullOrEmpty(AutoTestDir);
         public bool HasAuth => !string.IsNullOrEmpty(AuthToken);
@@ -140,8 +148,14 @@ namespace Breachline.Vext
                 UserId = string.Empty,
                 Username = string.Empty,
                 Elo = 1000,
-                Tokens = 0
+                Tokens = 0,
+                Port = NetworkEndpoint.DefaultPort,
+                ServerFormat = DefaultServerFormat,
+                ServerEmptyMinutes = DefaultServerEmptyMinutes
             };
+#if UNITY_SERVER
+            cfg.IsServer = true;
+#endif
 
             if (!string.IsNullOrEmpty(envUserJson))
             {
@@ -178,6 +192,11 @@ namespace Breachline.Vext
                         cfg.IsBot = true;
                         continue;
                     }
+                    if (args[i] == "--server")
+                    {
+                        cfg.IsServer = true;
+                        continue;
+                    }
                     if (args[i] == "--bot-host")
                     {
                         cfg.IsBot = true;
@@ -204,6 +223,18 @@ namespace Breachline.Vext
                             break;
                         case "--autotest":
                             cfg.AutoTestDir = args[++i];
+                            break;
+                        case "--port":
+                            if (NetworkEndpoint.TryParsePort(args[++i], out ushort port)) cfg.Port = port;
+                            else Debug.LogWarning($"[Vext] Invalid --port '{args[i]}', using {cfg.Port}");
+                            break;
+                        case "--format":
+                            if (int.TryParse(args[++i], out int format) && format >= 3 && format <= 5) cfg.ServerFormat = format;
+                            else Debug.LogWarning($"[Vext] Invalid --format '{args[i]}', using {cfg.ServerFormat}");
+                            break;
+                        case "--empty-minutes":
+                            if (float.TryParse(args[++i], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float minutes) && minutes > 0f) cfg.ServerEmptyMinutes = minutes;
+                            else Debug.LogWarning($"[Vext] Invalid --empty-minutes '{args[i]}', using {cfg.ServerEmptyMinutes}");
                             break;
                         case "--half-rounds":
                             if (int.TryParse(args[++i], out int hr)) cfg.HalfRounds = hr;
@@ -233,6 +264,17 @@ namespace Breachline.Vext
                 cfg.IpcPort = envPort;
             }
 
+            if (cfg.IsServer)
+            {
+                // A server never plays and never acts on behalf of a Vext account.
+                cfg.IsBot = false;
+                cfg.BotHost = false;
+                cfg.AutoTestDir = string.Empty;
+                cfg.AuthToken = string.Empty;
+                cfg.UserId = string.Empty;
+                cfg.IpcPort = 0;
+            }
+
             if (cfg.IsBot)
             {
                 // Le bot hérite de l'environnement du joueur qui l'a lancé : il ne doit jamais
@@ -247,6 +289,8 @@ namespace Breachline.Vext
             return cfg;
         }
 
+        public const int DefaultServerFormat = 5;
+        public const float DefaultServerEmptyMinutes = 5f;
         public const string DefaultApiBaseUrl = "https://hoopslive.ch/vext";
         public const string GameKey = "breachline-overclock";
         private const int MaxLobbyIdLength = 128;
@@ -527,7 +571,7 @@ namespace Breachline.Vext
             public int port;
         }
 
-        public static async Task<BreachlineRoomInfo> CreateOnlineRoomAsync(ushort port = 7777)
+        public static async Task<BreachlineRoomInfo> CreateOnlineRoomAsync(ushort port = NetworkEndpoint.DefaultPort)
         {
             string url = $"{Config.ApiBaseUrl}/api/games/breachline/rooms";
             string json = $"{{\"port\":{port}}}";
