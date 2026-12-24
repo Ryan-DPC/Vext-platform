@@ -33,7 +33,7 @@ namespace Breachline.Player
         /// <summary>Measures compared: the median of the last ones, so that dashes and network freezes do not count.</summary>
         public const int BurstSamples = 9;
         /// <summary>Median speed, relative to running, above which the player is refused.</summary>
-        public const float BurstLimit = 1.22f;
+        public const float BurstLimit = 1.15f;
         /// <summary>Share of the running speed from which a measure counts as a run.</summary>
         private const float RunShare = 0.85f;
         /// <summary>A measure is forgotten after this time.</summary>
@@ -110,8 +110,15 @@ namespace Breachline.Player
             return false;
         }
 
-        /// <summary>Distance that dashes may still cover until the next call (one per round).</summary>
-        public void GrantDashes(float distance) => _dashDistance = Mathf.Max(0f, distance);
+        /// <summary>
+        /// Distance that dashes may still cover until the next call (one per round). The speed measures start again: two
+        /// dashes change at most four of the nine, never the median, but the dashes of two rounds could be most of them.
+        /// </summary>
+        public void GrantDashes(float distance)
+        {
+            _dashDistance = Mathf.Max(0f, distance);
+            _bursts.Clear();
+        }
 
         /// <summary>Returns false when the reported position cannot be reached legally.</summary>
         public bool Step(Vector2 reported, float maxSpeed, float deltaTime)
