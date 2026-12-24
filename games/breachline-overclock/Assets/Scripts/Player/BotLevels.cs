@@ -183,7 +183,7 @@ namespace Breachline.Player
         }
 
         /// <summary>How far behind the middle of its site a defender stands, on its own side (units).</summary>
-        public const float DefenderDepth = 3f;
+        public const float DefenderDepth = 4f;
 
         /// <summary>
         /// Post of a defender, from the middle of its site. On the site itself, a few defenders met the whole attacking
