@@ -609,6 +609,7 @@ namespace Breachline.Combat
             _bloom = Mathf.Min(8f, _bloom + weapon.Recoil);
             // Tir à la tête : seulement immobile (discipline)
             float critChance = movementFactor < 0.15f ? weapon.CritChance : 0f;
+            float rewind = IsOwner ? 0f : LagCompensation.RewindFor(NetworkManager.NetworkConfig.NetworkTransport.GetCurrentRtt(OwnerClientId));
             for (int i = 0; i < weapon.Pellets; i++)
             {
                 float totalSpread = SpreadFor(weapon, movementFactor) + bloomNow;
@@ -622,12 +623,15 @@ namespace Breachline.Combat
                 netObj.Spawn(true);
                 var proj = netObj.GetComponent<NetworkProjectile2D>();
                 proj.InitializeServer(pelletDir, dmg, _player.TeamId.Value, bounces, weapon.ProjectileSpeed, NetworkObjectId);
+                proj.SetRewind(rewind);
                 bool crit = critChance > 0f && Random.value < critChance;
                 if (crit) CritShots++;
                 proj.SetHitModel(crit, weapon.CritMult, weapon.FalloffStart, weapon.FalloffEnd, weapon.FalloffMin, weapon.Range);
             }
 
             MuzzleFlashClientRpc(origin, baseDir, weapon.Silenced);
+            // A dedicated server does not run the call above: without this, its own bots are deaf to shots
+            if (!IsClient) EmitShotNoise(origin, weapon.Silenced);
         }
 
         /// <summary>
@@ -666,12 +670,15 @@ namespace Breachline.Combat
         /// <summary>Statistiques serveur pour l'auto-test (plombs tirés).</summary>
         public static int PelletsFired;
 
+        /// <summary>Silencieux : le tir s'entend comme un bruit de pas (portée bien plus courte).</summary>
+        private void EmitShotNoise(Vector2 origin, bool silenced) =>
+            NoiseSystem.Emit(origin, _player.TeamId.Value, silenced ? NoiseKind.Footstep : NoiseKind.Shot);
+
         [ClientRpc]
         private void MuzzleFlashClientRpc(Vector2 origin, Vector2 direction, bool silenced)
         {
             BulletImpactVFX.SpawnMuzzleFlash(origin, direction);
-            // Silencieux : le tir s'entend comme un bruit de pas (portée bien plus courte)
-            NoiseSystem.Emit(origin, _player.TeamId.Value, silenced ? NoiseKind.Footstep : NoiseKind.Shot);
+            EmitShotNoise(origin, silenced);
             Breachline.Audio.Sfx.PlayAt(CurrentWeapon.Pellets > 1 ? Breachline.Audio.SfxId.ShotHeavy : Breachline.Audio.SfxId.Shot, origin);
             if (_player != null && _player == Breachline.Player.NetworkPlayerController2D.Local)
             {
