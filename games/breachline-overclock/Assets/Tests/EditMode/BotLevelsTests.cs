@@ -140,6 +140,25 @@ namespace Breachline.Tests
         }
 
         [Test]
+        public void Defenders_StandBehindTheirSite_OnTheirOwnSide()
+        {
+            Assert.AreEqual(-BotLevels.DefenderDepth, BotLevels.DefenderPost(0, Vector2.zero).x);
+            Assert.AreEqual(BotLevels.DefenderDepth, BotLevels.DefenderPost(1, Vector2.zero).x);
+            Assert.AreEqual(1f, BotLevels.DefenderPost(1, Vector2.up).y);
+        }
+
+        [TestCase(0f, 5f, -22.8f, 5f)]
+        [TestCase(0f, 30f, -22.8f, 9.2f)]
+        [TestCase(-25f, 0f, -25f, 0f)]
+        public void DuringTheBuyPhase_BotsWaitAtTheEdgeOfTheirCamp(float x, float y, float exitX, float exitY)
+        {
+            var camp = new Bounds(new Vector3(-26f, 0f), new Vector3(8f, 20f));
+            Vector2 exit = BotLevels.CampExit(camp, new Vector2(x, y));
+            Assert.AreEqual(exitX, exit.x, 1e-4f);
+            Assert.AreEqual(exitY, exit.y, 1e-4f);
+        }
+
+        [Test]
         public void FightingLikeAnExpert_IsNeverRefusedByTheServer()
         {
             const float speed = 4.5f, dashSpeed = 11f, dt = 1f / 30f;

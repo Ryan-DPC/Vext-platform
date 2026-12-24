@@ -229,6 +229,35 @@ namespace Breachline.Tests
                 Assert.Less(ShortRunsRefusedAt(1f, seed, 300f, jitter, loss, freeze, out float peak), 0f, $"seed {seed}, median speed {peak:0.00}");
         }
 
+        /// <summary>
+        /// Seen in a 5v5: a bot that runs little and dashes twice in each round was moved back, because the dashes of two
+        /// rounds were most of its last nine measures.
+        /// </summary>
+        [Test]
+        public void FewRuns_WithTwoDashesInEachRound_AreAccepted()
+        {
+            const float step = 0.02f;
+            for (int seed = 0; seed < 300; seed++)
+            {
+                var random = new System.Random(seed);
+                var guard = At(Vector2.zero);
+                Vector2 position = Vector2.zero;
+                for (int round = 0; round < 6; round++)
+                {
+                    guard.Reset(position);
+                    guard.GrantDashes(2f * DashSpeed * (DashSeconds + 0.02f));
+                    float firstRun = 5f + (float)random.NextDouble() * 5f, secondRun = firstRun + 6f + (float)random.NextDouble() * 5f;
+                    for (float t = 0f; t < 30f; t += step)
+                    {
+                        float since = t >= secondRun ? t - secondRun : t - firstRun;
+                        bool running = since >= 0f && since < 2f, dashing = since >= 1f && since < 1f + DashSeconds;
+                        position.x += (dashing ? DashSpeed : running ? RunSpeed : 0f) * step;
+                        Assert.IsTrue(guard.Step(position, RunSpeed, step), $"seed {seed}, round {round}, t={t:0.00}, median speed {guard.PeakBurst:0.00}");
+                    }
+                }
+            }
+        }
+
         [TestCase(1.5f)]
         [TestCase(2f)]
         [TestCase(4f)]

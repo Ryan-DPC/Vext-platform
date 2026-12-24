@@ -181,5 +181,30 @@ namespace Breachline.Player
             }
             return kit;
         }
+
+        /// <summary>
+        /// How far behind the middle of its site a defender stands, on its own side (units). About the edge of what the
+        /// attackers see from the site: closer, defenders fall before the plant (attackers win 77 % of rounds at 3);
+        /// farther, they all come back together to defuse (12 % at 7). Measure in online matches after any change.
+        /// </summary>
+        public const float DefenderDepth = 4.5f;
+
+        /// <summary>
+        /// Post of a defender, from the middle of its site. On the site itself, a few defenders met the whole attacking
+        /// team at once, and whoever walks in sees a waiting player first.
+        /// </summary>
+        public static Vector2 DefenderPost(int team, Vector2 spread) => spread + new Vector2(team == 0 ? -DefenderDepth : DefenderDepth, 0f);
+
+        /// <summary>
+        /// Where a bot waits during the buy phase: the point of its camp nearest to its objective, like players do. Left
+        /// where they appeared, defenders reached their site only when the attackers could already plant.
+        /// </summary>
+        public static Vector2 CampExit(Bounds camp, Vector2 objective)
+        {
+            const float margin = 0.8f;
+            return new Vector2(
+                Mathf.Clamp(objective.x, camp.min.x + margin, camp.max.x - margin),
+                Mathf.Clamp(objective.y, camp.min.y + margin, camp.max.y - margin));
+        }
     }
 }

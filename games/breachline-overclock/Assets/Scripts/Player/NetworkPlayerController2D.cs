@@ -453,6 +453,7 @@ namespace Breachline.Player
             IsAlive.Value = true;
             SpottedUntil.Value = 0; BlindUntil.Value = 0; SlowUntil.Value = 0;
             Weapon?.RefillServer();
+            _history.Clear();
             TeleportClientRpc(spawnPos);
             _moveGuard.GrantDashes(DashDistancePerRound); // the owner gets its dashes back too
             ExpectOwnerAt(spawnPos, false);
@@ -554,7 +555,7 @@ namespace Breachline.Player
                         NetworkManager.DisconnectClient(OwnerClientId, "invalid movement");
                         return;
                     }
-                    CorrectOwner(_expectedPosition, reported);
+                    CorrectOwner(_expectedPosition, reported, "not back yet");
                 }
                 return;
             }
@@ -562,7 +563,7 @@ namespace Breachline.Player
             bool walkable = MovementGuard.IsFinite(reported) && (reported == previous || WallCheck.CanWalk(previous, reported, ObstacleMaskValue));
             if (walkable && _moveGuard.Step(reported, BaseRunSpeed, dt)) return;
             if (Breachline.Game.VerticalPortal2D.Links(previous, reported)) { _moveGuard.Reset(reported); return; }
-            CorrectOwner(_moveGuard.LastValid, reported);
+            CorrectOwner(_moveGuard.LastValid, reported, walkable ? _moveGuard.LastRefusal : "through a wall");
         }
 
         /// <summary>
@@ -587,15 +588,15 @@ namespace Breachline.Player
             if (now - _outsideCampSince >= ArrivalTimeout)
             {
                 _outsideCampSince = -1d;
-                CorrectOwner(camp.Value.center, reported);
+                CorrectOwner(camp.Value.center, reported, "outside its camp");
             }
             return true;
         }
 
-        private void CorrectOwner(Vector2 target, Vector2 reported)
+        private void CorrectOwner(Vector2 target, Vector2 reported, string reason)
         {
             MovementCorrections++;
-            Debug.LogWarning($"[AntiCheat] {PlayerName.Value} (client {OwnerClientId}) moved back from {reported} to {target}, last accepted {_moveGuard.LastAccepted} (total {MovementCorrections})");
+            Debug.LogWarning($"[AntiCheat] {PlayerName.Value} (client {OwnerClientId}) moved back from {reported} to {target}, last accepted {_moveGuard.LastAccepted}, {reason}, speed {BaseRunSpeed:0.00} (total {MovementCorrections})");
             ExpectOwnerAt(target, true);
             CorrectPositionClientRpc(target, new ClientRpcParams { Send = new ClientRpcSendParams { TargetClientIds = new[] { OwnerClientId } } });
         }
@@ -859,16 +860,16 @@ namespace Breachline.Player
         private bool _botCoverWanted, _botInNeed;
 
         /// <summary>
-        /// Age of the enemies' positions on this screen, plus the way back of the shot: a remote bot must aim further
-        /// ahead, like a player does.
+        /// Part of the delay that the server does not compensate for shots (see LagCompensation): a remote bot must aim
+        /// further ahead by that much, like a player does.
         /// </summary>
         private float BotNetDelay
         {
             get
             {
                 if (IsServer || NetworkManager == null) return 0f;
-                float rtt = NetworkManager.NetworkConfig.NetworkTransport.GetCurrentRtt(NetworkManager.ServerClientId) / 1000f;
-                return Mathf.Min(0.4f, rtt + (float)NetworkManager.NetworkTimeSystem.ServerBufferSec + 2f / NetworkManager.NetworkConfig.TickRate);
+                ulong rtt = NetworkManager.NetworkConfig.NetworkTransport.GetCurrentRtt(NetworkManager.ServerClientId);
+                return Mathf.Min(0.4f, Breachline.Combat.LagCompensation.ViewDelay(rtt)) - Breachline.Combat.LagCompensation.RewindFor(rtt);
             }
         }
 
@@ -1038,7 +1039,7 @@ namespace Breachline.Player
             }
             _botSiteOffset = Random.insideUnitCircle * 0.5f;
             _botStagingOffset = new Vector2(Random.Range(-2.5f, 2.5f), Random.Range(-4.5f, 4.5f)); // on s'étale en équipe
-            _botDefendOffset = Random.insideUnitCircle * 2.2f;
+            _botDefendOffset = BotLevels.DefenderPost(TeamId.Value, Random.insideUnitCircle * 2.2f);
             _botPostPlantOffset = Random.insideUnitCircle.normalized * Random.Range(3f, 5f);
             _botExecuteAt = -1f;
         }
@@ -1119,7 +1120,8 @@ namespace Breachline.Player
             _botSneak = (pos - site).magnitude < 7f; // on court jusqu'aux abords du site, puis on marche
             _botObjective = site + _botSiteOffset * _botSite.Radius * 0.5f;
             _botObjectiveName = $"pose {_botSite.Label}";
-            if (_botSite.Contains(pos)) _botInteract = true;
+            // Well inside: on the very edge, the server can see it just outside, and the charge was never planted
+            if ((pos - site).magnitude < _botSite.Radius * 0.8f) _botInteract = true;
         }
 
         private bool BotIsLastOfTeam()
@@ -1224,8 +1226,14 @@ namespace Breachline.Player
 
             if (Frozen)
             {
-                // Phase d'achat : on achète, on regarde vers l'objectif
+                // Phase d'achat : on achète, on regarde vers l'objectif, et on attend à la sortie du camp
                 aim = _botObjective - pos;
+                var camp = InBuyPhase ? Breachline.Game.MatchManager2v2.CampBounds(TeamId.Value) : null;
+                if (camp != null)
+                {
+                    Vector2 exit = BotLevels.CampExit(camp.Value, _botObjective);
+                    if ((exit - pos).magnitude > 0.8f) move = BotGoTo(exit);
+                }
                 if (IsAi.Value || VextBridge.Config.IsBot) BotBuy();
             }
             else if (target != null)
@@ -1811,8 +1819,20 @@ namespace Breachline.Player
             }
         }
 
+        private readonly Breachline.Combat.PositionHistory _history = new Breachline.Combat.PositionHistory();
+        private float _bodyRadius;
+        public float BodyRadius => _bodyRadius > 0f ? _bodyRadius : _bodyRadius = GetComponent<Collider2D>().bounds.extents.x;
+
+        /// <summary>Server: where this player was some time ago (now for 0).</summary>
+        public Vector2 PositionBefore(float seconds)
+        {
+            Vector2 current = transform.position;
+            return seconds <= 0f ? current : _history.At(Time.timeAsDouble - seconds, current);
+        }
+
         private void LateUpdate()
         {
+            if (IsServer && IsAlive.Value) _history.Add(Time.timeAsDouble, transform.position);
             TrackFootsteps();
             // Vision selon l'arme en main (calculée partout : le serveur s'en sert pour les bots)
             if (visionCone != null && Weapon != null)

@@ -33,7 +33,7 @@ namespace Breachline.Player
         /// <summary>Measures compared: the median of the last ones, so that dashes and network freezes do not count.</summary>
         public const int BurstSamples = 9;
         /// <summary>Median speed, relative to running, above which the player is refused.</summary>
-        public const float BurstLimit = 1.22f;
+        public const float BurstLimit = 1.15f;
         /// <summary>Share of the running speed from which a measure counts as a run.</summary>
         private const float RunShare = 0.85f;
         /// <summary>A measure is forgotten after this time.</summary>
@@ -56,6 +56,8 @@ namespace Breachline.Player
         public Vector2 LastValid { get; private set; }
         /// <summary>Last accepted position, trusted or not.</summary>
         public Vector2 LastAccepted { get; private set; }
+        /// <summary>Why the last position was refused, with the measures behind it (server log).</summary>
+        public string LastRefusal { get; private set; } = "";
         /// <summary>Largest lead seen, to tell how close honest players get to the limit.</summary>
         public float PeakLead { get; private set; }
 
@@ -104,14 +106,24 @@ namespace Breachline.Player
             float median = sorted[BurstSamples / 2];
             PeakBurst = Mathf.Max(PeakBurst, median);
             if (median <= BurstLimit) return true;
+            var measures = new System.Text.StringBuilder($"runs x{median:0.00} too fast:");
+            foreach (var (time, r) in _bursts) measures.Append($" {time - _clock:0.0}s x{r:0.00}");
+            LastRefusal = measures.ToString();
             // Back to where the player was two measures ago: this takes back about what the extra speed gained
             _bursts.Clear();
             LastValid = twoWindowsAgo;
             return false;
         }
 
-        /// <summary>Distance that dashes may still cover until the next call (one per round).</summary>
-        public void GrantDashes(float distance) => _dashDistance = Mathf.Max(0f, distance);
+        /// <summary>
+        /// Distance that dashes may still cover until the next call (one per round). The speed measures start again: two
+        /// dashes change at most four of the nine, never the median, but the dashes of two rounds could be most of them.
+        /// </summary>
+        public void GrantDashes(float distance)
+        {
+            _dashDistance = Mathf.Max(0f, distance);
+            _bursts.Clear();
+        }
 
         /// <summary>Returns false when the reported position cannot be reached legally.</summary>
         public bool Step(Vector2 reported, float maxSpeed, float deltaTime)
@@ -134,7 +146,8 @@ namespace Breachline.Player
                 _follower = Vector2.MoveTowards(_follower, reported, dashed);
                 lead -= dashed;
             }
-            if (lead > MaxLead || !CheckBursts(reported, maxSpeed, deltaTime)) return false;
+            if (lead > MaxLead) { LastRefusal = $"{lead:0.00} u ahead"; return false; }
+            if (!CheckBursts(reported, maxSpeed, deltaTime)) return false;
 
             PeakLead = Mathf.Max(PeakLead, lead);
             _recent.Enqueue((_clock, reported));

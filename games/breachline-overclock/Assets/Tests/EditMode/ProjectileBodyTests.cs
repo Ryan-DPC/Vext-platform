@@ -30,14 +30,14 @@ namespace Breachline.Tests
         }
 
         [Test]
-        public void ServerBullet_StaysSolid()
+        public void ServerBullet_IsNotSolid_ItsPathIsSwept()
         {
             var bullet = CreateBody("Bullet", Vector2.zero, 0.1f);
             var collider = bullet.GetComponent<Collider2D>();
             NetworkProjectile2D.ConfigureBody(bullet, collider, false);
             NetworkProjectile2D.ConfigureBody(bullet, collider, true); // pooled object reused by a host
             Assert.AreEqual(RigidbodyType2D.Dynamic, bullet.bodyType);
-            Assert.IsFalse(collider.isTrigger);
+            Assert.IsTrue(collider.isTrigger);
             Object.DestroyImmediate(bullet.gameObject);
         }
 
