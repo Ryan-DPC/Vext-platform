@@ -554,7 +554,7 @@ namespace Breachline.Player
                         NetworkManager.DisconnectClient(OwnerClientId, "invalid movement");
                         return;
                     }
-                    CorrectOwner(_expectedPosition, reported);
+                    CorrectOwner(_expectedPosition, reported, "not back yet");
                 }
                 return;
             }
@@ -562,7 +562,7 @@ namespace Breachline.Player
             bool walkable = MovementGuard.IsFinite(reported) && (reported == previous || WallCheck.CanWalk(previous, reported, ObstacleMaskValue));
             if (walkable && _moveGuard.Step(reported, BaseRunSpeed, dt)) return;
             if (Breachline.Game.VerticalPortal2D.Links(previous, reported)) { _moveGuard.Reset(reported); return; }
-            CorrectOwner(_moveGuard.LastValid, reported);
+            CorrectOwner(_moveGuard.LastValid, reported, walkable ? _moveGuard.LastRefusal : "through a wall");
         }
 
         /// <summary>
@@ -587,15 +587,15 @@ namespace Breachline.Player
             if (now - _outsideCampSince >= ArrivalTimeout)
             {
                 _outsideCampSince = -1d;
-                CorrectOwner(camp.Value.center, reported);
+                CorrectOwner(camp.Value.center, reported, "outside its camp");
             }
             return true;
         }
 
-        private void CorrectOwner(Vector2 target, Vector2 reported)
+        private void CorrectOwner(Vector2 target, Vector2 reported, string reason)
         {
             MovementCorrections++;
-            Debug.LogWarning($"[AntiCheat] {PlayerName.Value} (client {OwnerClientId}) moved back from {reported} to {target}, last accepted {_moveGuard.LastAccepted} (total {MovementCorrections})");
+            Debug.LogWarning($"[AntiCheat] {PlayerName.Value} (client {OwnerClientId}) moved back from {reported} to {target}, last accepted {_moveGuard.LastAccepted}, {reason}, speed {BaseRunSpeed:0.00} (total {MovementCorrections})");
             ExpectOwnerAt(target, true);
             CorrectPositionClientRpc(target, new ClientRpcParams { Send = new ClientRpcSendParams { TargetClientIds = new[] { OwnerClientId } } });
         }

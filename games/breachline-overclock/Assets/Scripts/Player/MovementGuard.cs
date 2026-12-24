@@ -56,6 +56,8 @@ namespace Breachline.Player
         public Vector2 LastValid { get; private set; }
         /// <summary>Last accepted position, trusted or not.</summary>
         public Vector2 LastAccepted { get; private set; }
+        /// <summary>Why the last position was refused, with the measures behind it (server log).</summary>
+        public string LastRefusal { get; private set; } = "";
         /// <summary>Largest lead seen, to tell how close honest players get to the limit.</summary>
         public float PeakLead { get; private set; }
 
@@ -104,6 +106,9 @@ namespace Breachline.Player
             float median = sorted[BurstSamples / 2];
             PeakBurst = Mathf.Max(PeakBurst, median);
             if (median <= BurstLimit) return true;
+            var measures = new System.Text.StringBuilder($"runs x{median:0.00} too fast:");
+            foreach (var (time, r) in _bursts) measures.Append($" {time - _clock:0.0}s x{r:0.00}");
+            LastRefusal = measures.ToString();
             // Back to where the player was two measures ago: this takes back about what the extra speed gained
             _bursts.Clear();
             LastValid = twoWindowsAgo;
@@ -141,7 +146,8 @@ namespace Breachline.Player
                 _follower = Vector2.MoveTowards(_follower, reported, dashed);
                 lead -= dashed;
             }
-            if (lead > MaxLead || !CheckBursts(reported, maxSpeed, deltaTime)) return false;
+            if (lead > MaxLead) { LastRefusal = $"{lead:0.00} u ahead"; return false; }
+            if (!CheckBursts(reported, maxSpeed, deltaTime)) return false;
 
             PeakLead = Mathf.Max(PeakLead, lead);
             _recent.Enqueue((_clock, reported));
