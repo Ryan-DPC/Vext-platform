@@ -182,8 +182,12 @@ namespace Breachline.Player
             return kit;
         }
 
-        /// <summary>How far behind the middle of its site a defender stands, on its own side (units).</summary>
-        public const float DefenderDepth = 4f;
+        /// <summary>
+        /// How far behind the middle of its site a defender stands, on its own side (units). About the edge of what the
+        /// attackers see from the site: closer, defenders fall before the plant (attackers win 77 % of rounds at 3);
+        /// farther, they all come back together to defuse (12 % at 7). Measure in online matches after any change.
+        /// </summary>
+        public const float DefenderDepth = 4.5f;
 
         /// <summary>
         /// Post of a defender, from the middle of its site. On the site itself, a few defenders met the whole attacking
