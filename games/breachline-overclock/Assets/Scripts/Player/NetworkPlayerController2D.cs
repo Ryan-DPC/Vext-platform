@@ -1039,7 +1039,7 @@ namespace Breachline.Player
             }
             _botSiteOffset = Random.insideUnitCircle * 0.5f;
             _botStagingOffset = new Vector2(Random.Range(-2.5f, 2.5f), Random.Range(-4.5f, 4.5f)); // on s'étale en équipe
-            _botDefendOffset = Random.insideUnitCircle * 2.2f;
+            _botDefendOffset = BotLevels.DefenderPost(TeamId.Value, Random.insideUnitCircle * 2.2f);
             _botPostPlantOffset = Random.insideUnitCircle.normalized * Random.Range(3f, 5f);
             _botExecuteAt = -1f;
         }
@@ -1226,8 +1226,14 @@ namespace Breachline.Player
 
             if (Frozen)
             {
-                // Phase d'achat : on achète, on regarde vers l'objectif
+                // Phase d'achat : on achète, on regarde vers l'objectif, et on attend à la sortie du camp
                 aim = _botObjective - pos;
+                var camp = InBuyPhase ? Breachline.Game.MatchManager2v2.CampBounds(TeamId.Value) : null;
+                if (camp != null)
+                {
+                    Vector2 exit = BotLevels.CampExit(camp.Value, _botObjective);
+                    if ((exit - pos).magnitude > 0.8f) move = BotGoTo(exit);
+                }
                 if (IsAi.Value || VextBridge.Config.IsBot) BotBuy();
             }
             else if (target != null)
