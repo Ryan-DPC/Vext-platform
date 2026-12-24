@@ -472,6 +472,9 @@ namespace Breachline.Player
         /// <summary>Largest lead of this player over the speed check, against <see cref="MovementGuard.MaxLead"/>.</summary>
         public float PeakMovementLead => _moveGuard.PeakLead;
 
+        /// <summary>Largest sustained speed of this player, against <see cref="MovementGuard.BurstLimit"/>.</summary>
+        public float PeakMovementBurst => _moveGuard.PeakBurst;
+
         private readonly MovementGuard _moveGuard = new MovementGuard();
         private Unity.Netcode.Components.NetworkTransform _netTransform;
         private bool _moveGuardReady, _awaitingOwner;
@@ -965,7 +968,7 @@ namespace Breachline.Player
             if (dist > range * Mathf.Min(1f, profile.RangeUse) * 0.95f || dist > 11f && profile.RangeUse > 1f)
             {
                 _walking = dist < range + 2f;
-                return BotSteer(to);
+                return BotGoTo(enemy);
             }
             if (dist < 2f) return BotSteer(-to);
 
@@ -1028,7 +1031,10 @@ namespace Breachline.Player
             else
             {
                 // Défense répartie sur les deux sites
-                _botSite = zones[(int)(NetworkObjectId % (ulong)zones.Count)];
+                int rank = 0;
+                foreach (var other in AllPlayers)
+                    if (other != null && other.TeamId.Value == TeamId.Value && other.NetworkObjectId < NetworkObjectId) rank++;
+                _botSite = zones[BotLevels.DefendedSite(rank, round, zones.Count)];
             }
             _botSiteOffset = Random.insideUnitCircle * 0.5f;
             _botStagingOffset = new Vector2(Random.Range(-2.5f, 2.5f), Random.Range(-4.5f, 4.5f)); // on s'étale en équipe
@@ -1080,6 +1086,13 @@ namespace Breachline.Player
 
             if (!attacker)
             {
+                // Alone against everyone: wait between the sites, close enough to reach either one
+                if (Profile.Careful && BotIsLastOfTeam())
+                {
+                    _botObjective = new Vector2(site.x, 0f) + _botDefendOffset;
+                    _botObjectiveName = "entre les sites";
+                    return;
+                }
                 // Défense : on s'installe sur son site dès le départ
                 _botObjective = site + _botDefendOffset;
                 _botObjectiveName = $"défense {_botSite.Label}";
@@ -1109,6 +1122,13 @@ namespace Breachline.Player
             if (_botSite.Contains(pos)) _botInteract = true;
         }
 
+        private bool BotIsLastOfTeam()
+        {
+            foreach (var other in AllPlayers)
+                if (other != null && other != this && other.IsAlive.Value && other.TeamId.Value == TeamId.Value) return false;
+            return true;
+        }
+
         /// <summary>No time left to look for enemies: a charge to defuse, or the end of the round without a plant.</summary>
         private bool BotMustHurry()
         {
@@ -1116,6 +1136,16 @@ namespace Breachline.Player
             if (mgr == null) return false;
             bool planted = mgr.Bomb.Value == Breachline.Game.MatchManager2v2.BombPhase.Planted;
             return mgr.IsAttacker(TeamId.Value) ? !planted && mgr.SitesOpen && mgr.RoundSecondsLeft.Value < 25 : planted;
+        }
+
+        /// <summary>Shortest way to a point, around the walls. Without a known way, straight ahead and along the walls.</summary>
+        private Vector2 BotGoTo(Vector2 point)
+        {
+            Vector2 pos = transform.position;
+            var mgr = Breachline.Game.MatchManager2v2.Instance;
+            return BotNav.TryDirection(pos, point, ObstacleMaskValue, mgr != null ? mgr.CurrentRound.Value : 0, out Vector2 way)
+                ? way.normalized
+                : BotSteer(point - pos);
         }
 
         /// <summary>Direction vers la cible en contournant les obstacles proches (essais à ±30°, ±60°…).</summary>
@@ -1182,7 +1212,8 @@ namespace Breachline.Player
             NetworkPlayerController2D spotted = null;
             if (target == null)
             {
-                float bestSpot = profile.SupportRange * profile.SupportRange;
+                float support = profile.SupportRange * Breachline.Game.ArenaLayout.ScaleX / BotLevels.SupportMapScale;
+                float bestSpot = support * support;
                 foreach (var other in AllPlayers)
                 {
                     if (other == null || !other.IsAlive.Value || other.TeamId.Value == TeamId.Value || !other.IsSpotted) continue;
@@ -1252,20 +1283,20 @@ namespace Breachline.Player
                     _botLookAwayUntil = Time.time + Breachline.Combat.UtilityCatalog.FlightSeconds + 0.1f;
                 }
                 if (_botInNeed && _botCoverWanted && Time.time < _botCoverUntil + 1.5f) move = Vector2.zero;
-                else if (!holds && lost > 1f && aim.magnitude > 2f) { move = BotSteer(aim); _walking = true; }
+                else if (!holds && lost > 1f && aim.magnitude > 2f) { move = BotGoTo(_botTargetPos); _walking = true; }
                 _botInNeed = bw != null && bw.IsReloading;
             }
             else if (spotted != null && !_botInteract && !hurry)
             {
                 // Repéré par un coéquipier : on se tourne vers lui et on approche en silence
                 aim = (Vector2)spotted.transform.position - pos;
-                if (aim.magnitude > 6f) { move = BotSteer(aim); _walking = true; }
+                if (aim.magnitude > 6f) { move = BotGoTo(spotted.transform.position); _walking = true; }
             }
             else if (!_botInteract && !hurry && NoiseSystem.TryGetRecentEnemyNoise(TeamId.Value, pos, 3f, out Vector2 heard))
             {
                 // Bruit ennemi : on se tourne et on avance prudemment (en marchant)
                 aim = heard - pos;
-                if (aim.magnitude > 2.5f) { move = BotSteer(aim); _walking = true; }
+                if (aim.magnitude > 2.5f) { move = BotGoTo(heard); _walking = true; }
             }
             else
             {
@@ -1287,11 +1318,10 @@ namespace Breachline.Player
                 }
                 else if (dist > 1.2f)
                 {
-                    move = BotSteer(toObj);
+                    move = BotGoTo(_botObjective);
                     // Course seulement pour se replacer de son côté ; approche des sites en silence
                     _walking = !hurry && (dist < 8f || _botSneak);
-                    // Good players already look where enemies may appear when they get close
-                    aim = profile.ScanAngle <= 90f && _botSneak ? threatSide * 4f + toObj.normalized * 2f : move;
+                    aim = move;
                     if (hurry && remembers) aim = _botTargetPos - pos;
                 }
                 else

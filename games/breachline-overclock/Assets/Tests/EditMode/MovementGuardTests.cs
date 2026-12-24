@@ -157,6 +157,78 @@ namespace Breachline.Tests
             Assert.Fail("x1.12 speed was never refused");
         }
 
+        /// <summary>Runs of 1.6 to 2.4 s with stops in between, seen by the server through a bad network.</summary>
+        private static float ShortRunsRefusedAt(float factor, int seed, float seconds, float jitter, float loss, float freeze, out float peak)
+        {
+            const float step = 0.02f, delay = 0.04f;
+            var random = new System.Random(seed);
+            double Next() => random.NextDouble();
+            var guard = At(Vector2.zero);
+            var arrivals = new System.Collections.Generic.Queue<(float at, Vector2 position)>();
+            Vector2 position = Vector2.zero, reported = Vector2.zero, direction = Vector2.right;
+            float phaseEnd = 0f, nextDash = 5f, dash = 0f, lastAt = 0f, nextFreeze = 7f;
+            bool running = false;
+            peak = 0f;
+            for (float now = 0f; now < seconds; now += step)
+            {
+                if (now >= phaseEnd)
+                {
+                    running = !running;
+                    phaseEnd = now + (running ? 1.6f + (float)Next() * 0.8f : 0.8f + (float)Next() * 0.8f);
+                    double angle = Next() * System.Math.PI * 2d;
+                    direction = new Vector2((float)System.Math.Cos(angle), (float)System.Math.Sin(angle));
+                }
+                if (now % 30f < step) guard.GrantDashes(2f * DashSpeed * (DashSeconds + 0.02f));
+                if (now >= nextDash) { dash = DashSeconds; nextDash = now + 15f; }
+                position += direction * ((dash > 0f ? DashSpeed : running ? RunSpeed * factor : 0f) * step);
+                dash -= step;
+                if (Next() >= loss)
+                {
+                    float at = now + delay + (float)Next() * jitter;
+                    if (freeze > 0f && now >= nextFreeze) { lastAt = now + freeze; nextFreeze = now + 7f; }
+                    lastAt = Mathf.Max(lastAt, at);
+                    arrivals.Enqueue((lastAt, position));
+                }
+                while (arrivals.Count > 0 && arrivals.Peek().at <= now) reported = arrivals.Dequeue().position;
+                if (!guard.Step(reported, RunSpeed, step)) return now;
+                peak = guard.PeakBurst;
+            }
+            return -1f;
+        }
+
+        [Test]
+        public void ShortRuns_ThirtyPercentTooFast_AreRefused()
+        {
+            for (int seed = 0; seed < 50; seed++)
+                Assert.Greater(ShortRunsRefusedAt(1.3f, seed, 60f, 0.04f, 0.02f, 0f, out _), 0f, $"seed {seed} was never refused in a minute");
+        }
+
+        [Test]
+        public void RefusedShortRun_GoesBackMoreThanAMetre()
+        {
+            var guard = At(Vector2.zero);
+            float x = 0f, direction = 1f;
+            for (int i = 0; i < 3000; i++)
+            {
+                if (i % 100 == 0) direction = -direction;
+                x += direction * RunSpeed * 1.3f * 0.02f;
+                if (guard.Step(new Vector2(x, 0f), RunSpeed, 0.02f)) continue;
+                Assert.Greater(Mathf.Abs(guard.LastValid.x - x), 1f);
+                return;
+            }
+            Assert.Fail("never refused");
+        }
+
+        [TestCase(0f, 0f, 0f)]
+        [TestCase(0.04f, 0.02f, 0f)]
+        [TestCase(0.1f, 0.05f, 0.3f)]
+        [TestCase(0.15f, 0.1f, 0.4f)]
+        public void ShortHonestRuns_OverABadNetwork_AreAccepted(float jitter, float loss, float freeze)
+        {
+            for (int seed = 0; seed < 100; seed++)
+                Assert.Less(ShortRunsRefusedAt(1f, seed, 300f, jitter, loss, freeze, out float peak), 0f, $"seed {seed}, median speed {peak:0.00}");
+        }
+
         [TestCase(1.5f)]
         [TestCase(2f)]
         [TestCase(4f)]

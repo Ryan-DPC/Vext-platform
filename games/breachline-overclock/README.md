@@ -82,6 +82,10 @@ marge, nombre de dashs limité à celui de la manche, aucun mur traversé. Une p
 ignore 5 corrections de suite est déconnecté. À la fin de chaque match, le journal du serveur indique combien de joueurs
 ont été replacés et à quel point les joueurs s'approchent de la limite.
 
+Les petites accélérations répétées sont aussi repérées : le serveur mesure la vitesse des courses toutes les 0,6 s et
+compare la médiane des 9 dernières mesures à la vitesse normale. Au-delà de 22 % de trop, le joueur est replacé là où il
+était environ 1,2 s plus tôt. Des allers-retours de moins de 1,2 s échappent à cette mesure.
+
 ### Vérification des comptes Vext
 
 Le joueur connecté à Vext demande un ticket à usage unique, valable 60 secondes (`POST /api/games/breachline/join-ticket`),

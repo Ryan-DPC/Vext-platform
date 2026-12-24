@@ -50,6 +50,13 @@ describe('match record and leaderboard', () => {
         expect(pipelines[0]!.at(-1)).toEqual({ $limit: 2 });
     });
 
+    test('never shows a username that is an e-mail address', async () => {
+        rows = [{ _id: ANA, user: { username: 'ana@example.test#0001' }, played: 1, wins: 1, losses: 0, draws: 0 }];
+        const answer = await (await get('leaderboard/breachline-overclock')).text();
+        expect(answer).not.toContain('@');
+        expect(JSON.parse(answer).players[0].username).toBe('Player');
+    });
+
     test('needs a session, and accepts the game token', async () => {
         for (const path of ['matches/breachline-overclock', 'leaderboard/breachline-overclock']) {
             expect((await get(path, false)).status).toBe(401);

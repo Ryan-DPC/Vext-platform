@@ -119,6 +119,27 @@ namespace Breachline.Tests
 
         /// <summary>What the best bot does in a fight, at full speed: side steps in every direction and both dashes.</summary>
         [Test]
+        public void Defenders_AreSpreadOverBothSites()
+        {
+            for (int team = 1; team <= 5; team++)
+                for (int round = 1; round <= 9; round++)
+                {
+                    int first = 0;
+                    for (int rank = 0; rank < team; rank++) if (BotLevels.DefendedSite(rank, round, 2) == 0) first++;
+                    Assert.LessOrEqual(Mathf.Abs(2 * first - team), 1, $"team of {team}, round {round}: {first} on the first site");
+                }
+        }
+
+        [Test]
+        public void ALoneDefender_IsNotAlwaysOnTheAttackedSite_NorAlwaysOnTheOther()
+        {
+            int guessed = 0;
+            for (int round = 1; round <= 8; round++)
+                if (BotLevels.DefendedSite(0, round, 2) == Mathf.Abs(round * 7919 + 13) % 977 % 2) guessed++;
+            Assert.AreEqual(4, guessed);
+        }
+
+        [Test]
         public void FightingLikeAnExpert_IsNeverRefusedByTheServer()
         {
             const float speed = 4.5f, dashSpeed = 11f, dt = 1f / 30f;
