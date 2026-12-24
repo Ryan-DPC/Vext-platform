@@ -33,7 +33,7 @@ namespace Breachline.Player
         /// <summary>Measures compared: the median of the last ones, so that dashes and network freezes do not count.</summary>
         public const int BurstSamples = 9;
         /// <summary>Median speed, relative to running, above which the player is refused.</summary>
-        public const float BurstLimit = 1.15f;
+        public const float BurstLimit = 1.22f;
         /// <summary>Share of the running speed from which a measure counts as a run.</summary>
         private const float RunShare = 0.85f;
         /// <summary>A measure is forgotten after this time.</summary>
