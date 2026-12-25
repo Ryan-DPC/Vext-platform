@@ -23,7 +23,7 @@
         "mongoose": "^8.9.5",
         "node-cron": "^4.6.0",
         "nodemailer": "^10.6.7",
-        "redis": "^5.10.0",
+        "redis": "^6.4.0",
         "stripe": "^23.3.0",
         "uuid": "^13.0.0",
         "winston": "^3.19.0"

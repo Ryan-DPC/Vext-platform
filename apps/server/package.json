@@ -17,7 +17,7 @@
         "jsonwebtoken": "^9.0.3",
         "mongoose": "^8.9.5",
         "node-cron": "^4.6.0",
-        "redis": "^5.10.0",
+        "redis": "^6.4.0",
         "winston": "^3.19.0",
         "@vext/database": "workspace:*"
     },
