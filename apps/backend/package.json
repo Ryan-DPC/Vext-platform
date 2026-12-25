@@ -17,7 +17,7 @@
         "@types/jsonwebtoken": "^9.0.10",
         "@types/uuid": "^11.0.0",
         "@vext/database": "workspace:*",
-        "dotenv": "^16.3.1",
+        "dotenv": "^18.0.10",
         "elysia": "^1.4.32",
         "jsonwebtoken": "^9.0.3",
         "mongoose": "^8.9.5",
