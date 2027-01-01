@@ -16,6 +16,8 @@ pub struct EpicGame {
     pub launch_url: String,
     pub installed: bool,
     pub genre: String,
+    /// Software such as Unreal Engine: it may run alongside a game
+    pub is_utility: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -32,6 +34,13 @@ struct EpicManifest {
     catalog_item_id: String,
     #[serde(default, rename = "CatalogNamespace")]
     catalog_namespace: String,
+    #[serde(default, rename = "AppCategories")]
+    app_categories: Vec<String>,
+}
+
+/// Epic tags games with the "games" category. Older manifests without categories count as games.
+fn is_utility(categories: &[String]) -> bool {
+    !categories.is_empty() && !categories.iter().any(|category| category.eq_ignore_ascii_case("games"))
 }
 
 /// Identifie les dossiers de manifestes Epic Games Launcher sur Windows
@@ -113,6 +122,7 @@ pub fn scan_epic_games() -> Result<Vec<EpicGame>, String> {
                                     launch_url,
                                     installed: is_installed,
                                     genre: "Epic Game".to_string(),
+                                    is_utility: is_utility(&manifest.app_categories),
                                 });
                             }
                         }
@@ -156,9 +166,38 @@ fn launch_epic_protocol(url: &str) -> Result<String, String> {
 
 /// Commande Tauri : Lance un jeu Epic Games
 #[tauri::command]
-pub fn launch_epic_game(app_name: String) -> Result<String, String> {
+pub fn launch_epic_game(window: tauri::Window, app_name: String) -> Result<String, String> {
+    crate::game_process::allow_game_foreground();
+    let watched_app_name = app_name.clone();
+    crate::game_process::bring_game_to_front(window, move || {
+        let games = scan_epic_games().ok()?;
+        let game = games.into_iter().find(|game| game.app_name == watched_app_name && game.installed)?;
+        Some(PathBuf::from(game.install_path))
+    });
     let url = format!("com.epicgames.launcher://apps/{}?action=launch&silent=true", app_name);
     launch_epic_protocol(&url)
+}
+
+/// Tauri command: Epic Games apps currently running, found by the folder of their processes.
+#[tauri::command(async)]
+pub fn epic_running_apps() -> Vec<String> {
+    let games: Vec<EpicGame> = scan_epic_games()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|game| game.installed)
+        .collect();
+    if games.is_empty() {
+        return Vec::new();
+    }
+    let executables = crate::game_process::running_executables();
+    games
+        .into_iter()
+        .filter(|game| {
+            let dir = Path::new(&game.install_path);
+            executables.iter().any(|exe| crate::game_process::is_inside(exe, dir))
+        })
+        .map(|game| game.app_name)
+        .collect()
 }
 
 /// Commande Tauri : Déclenche l'installation d'un jeu Epic Games
@@ -173,4 +212,20 @@ pub fn install_epic_game(app_name: String) -> Result<String, String> {
 pub fn uninstall_epic_game(app_name: String) -> Result<String, String> {
     let url = format!("com.epicgames.launcher://apps/{}?action=uninstall", app_name);
     launch_epic_protocol(&url)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_utility;
+
+    fn categories(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| name.to_string()).collect()
+    }
+
+    #[test]
+    fn only_apps_outside_the_games_category_are_utilities() {
+        assert!(!is_utility(&categories(&["public", "games", "applications"])));
+        assert!(is_utility(&categories(&["engines", "engines/ue"])));
+        assert!(!is_utility(&[]));
+    }
 }

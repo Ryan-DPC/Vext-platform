@@ -12,6 +12,7 @@ import { useDownloadStore } from '../stores/downloadStore'
 import { useToastStore } from '../stores/toastStore'
 import { getApiUrl } from '../utils/url'
 import tauriAPI from '../tauri-adapter'
+import { ensureCanLaunch } from '../services/gameSession'
 import { useContextMenuStore, type ContextMenuItem } from '../stores/contextMenuStore'
 
 const props = defineProps<{ query: string; category: string; genre?: number }>()
@@ -248,9 +249,12 @@ function installSteamFromGrid(c: Card) {
   })
 }
 
-function launchSteamFromGrid(c: Card) {
+async function launchSteamFromGrid(c: Card) {
   if (!c.appid) return
-  void tauriAPI.launchSteamGame(String(c.appid))
+  const appId = String(c.appid)
+  const owned = gameStore.steamGames.find((g: any) => String(g.app_id) === appId)
+  if (!await ensureCanLaunch({ platform: 'steam', app_id: appId, is_utility: !!owned?.is_utility })) return
+  await tauriAPI.launchSteamGame(appId)
 }
 
 // --- Actions ---------------------------------------------------------------------------------------

@@ -11,6 +11,7 @@ import { avatarSrc, onAvatarError } from '../utils/avatar'
 import { getApiUrl } from '../utils/url'
 import StatsChart from '../components/StatsChart.vue'
 import { statsService } from '../services/stats.service'
+import { currentGame } from '../services/presenceTracker'
 
 const router = useRouter()
 const userStore = useUserStore()
@@ -287,8 +288,9 @@ const unequipItem = async (itemId: string) => {
               <span class="level-pill">Niveau {{ userStore.user?.level || 1 }}</span>
             </div>
             <div class="status-text">
-              <span class="status-dot"></span>
-              <span class="online">En ligne</span>
+              <span class="status-dot" :class="{ 'in-game': currentGame }"></span>
+              <span v-if="currentGame" class="in-game">En jeu · {{ currentGame.name }}</span>
+              <span v-else class="online">En ligne</span>
             </div>
           </div>
 
@@ -839,6 +841,15 @@ const unequipItem = async (itemId: string) => {
 
 .online {
   color: #22c55e;
+  font-weight: 600;
+}
+
+.status-dot.in-game {
+  background: #38bdf8;
+}
+
+.status-text .in-game:not(.status-dot) {
+  color: #38bdf8;
   font-weight: 600;
 }
 

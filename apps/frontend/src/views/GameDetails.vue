@@ -15,6 +15,7 @@ const userStore = useUserStore();
 const alertStore = useAlertStore();
 const downloadStore = useDownloadStore();
 import tauriAPI from '../tauri-adapter';
+import { ensureCanLaunch, isGameRunning } from '../services/gameSession'
 import { checkVextUpdate } from '../utils/vextGameUpdates';
 import InstallPathSelector from '../components/InstallPathSelector.vue';
 import MatchStats from '../components/MatchStats.vue';
@@ -264,11 +265,14 @@ const installGame = async () => {
     }
 }
 
+const isPlaying = computed(() => isRunning.value || isGameRunning({ platform: 'vext', folder_name: game.value?.slug }))
+
 const launchGame = async () => {
     if ((!(window as any).__TAURI__ && !(window as any).__TAURI_INTERNALS__) || isRunning.value) return
     
     const installPath = localStorage.getItem('vextInstallPath') || localStorage.getItem('etherInstallPath')
     if (!installPath) return
+    if (!await ensureCanLaunch({ platform: 'vext', folder_name: game.value.slug })) return
 
     isRunning.value = true
     let fallbackTimer: ReturnType<typeof setTimeout> | null = null
@@ -654,11 +658,11 @@ const submitReview = async () => {
 
                                         <div v-if="isInstalled" class="primary-action-row">
                                             <button @click="launchGame" 
-                                                    :disabled="isRunning"
+                                                    :disabled="isPlaying"
                                                     class="btn-play btn-block btn-glow">
-                                                <span v-if="isRunning" class="running-dot"></span>
+                                                <span v-if="isPlaying" class="running-dot"></span>
                                                 <span v-else class="play-icon">▶</span>
-                                                <span>{{ isRunning ? 'En cours d\'exécution...' : 'Jouer' }}</span>
+                                                <span>{{ isPlaying ? 'En cours' : 'Jouer' }}</span>
                                             </button>
 
                                             <div class="more-menu-wrapper">

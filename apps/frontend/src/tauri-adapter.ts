@@ -19,6 +19,7 @@ export interface SteamGameItem {
     launch_url: string;
     installed: boolean;
     genre: string;
+    is_utility?: boolean;
 }
 
 export interface EpicGameItem {
@@ -34,6 +35,7 @@ export interface EpicGameItem {
     launch_url: string;
     installed: boolean;
     genre: string;
+    is_utility?: boolean;
 }
 
 export interface UpdateInfo {
@@ -73,7 +75,8 @@ interface TauriAPI {
     installSteamGame: (appId: string, name?: string, targetDrive?: string) => Promise<string>;
     uninstallSteamGame: (appId: string) => Promise<string>;
     steamInstallProgress: (appId: string) => Promise<{ state: string; message?: string; progress: number; downloaded: number; total: number }>;
-    steamRunningApp: () => Promise<number>;
+    steamRunningApps: () => Promise<number[]>;
+    epicRunningApps: () => Promise<string[]>;
     moveSteamGame: (appId: string, targetDrive: string) => Promise<string>;
     onSteamMoveProgress: (callback: (data: { app_id: string; progress: number; copied: number; total: number; status: string }) => void) => void;
     openExternalUrl: (url: string) => Promise<string>;
@@ -349,9 +352,24 @@ const tauriAPI: TauriAPI = {
             .catch(e => console.warn('Failed to listen to steam-move:progress', e));
     },
 
-    steamRunningApp: async () => {
-        if (!(window as any).__TAURI_INTERNALS__) return 0;
-        return Number(await invoke('steam_running_app')) || 0;
+    steamRunningApps: async () => {
+        if (!(window as any).__TAURI_INTERNALS__) return [];
+        try {
+            return (await invoke('steam_running_apps')) as number[];
+        } catch (e) {
+            console.warn('steam_running_apps failed:', e);
+            return [];
+        }
+    },
+
+    epicRunningApps: async () => {
+        if (!(window as any).__TAURI_INTERNALS__) return [];
+        try {
+            return (await invoke('epic_running_apps')) as string[];
+        } catch (e) {
+            console.warn('epic_running_apps failed:', e);
+            return [];
+        }
     },
 
     steamInstallProgress: async (appId: string) => {

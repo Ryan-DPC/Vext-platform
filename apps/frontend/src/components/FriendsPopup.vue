@@ -11,6 +11,7 @@ import { useToastStore } from '../stores/toastStore'
 import { useAlertStore } from '../stores/alertStore'
 import { socketService } from '../services/socket'
 import tauriAPI from '../tauri-adapter'
+import { ensureCanLaunch } from '../services/gameSession'
 import { RouterLink, useRouter } from 'vue-router'
 
 const router = useRouter()
@@ -132,7 +133,7 @@ async function tryLaunchFriendGame(friend: any, lobbyId: string, spectate: boole
   if (!folderName) return
 
   const installed = await tauriAPI.checkGameInstalled(installPath, folderName)
-  if (installed) {
+  if (installed && await ensureCanLaunch({ platform: 'vext', folder_name: folderName })) {
     await tauriAPI.launchGame(installPath, folderName, {
       user: userStore.user,
       token: await requestGameToken(),

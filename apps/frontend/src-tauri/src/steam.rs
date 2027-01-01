@@ -20,6 +20,9 @@ pub struct SteamGame {
     pub genre: String,
     #[serde(default)]
     pub update_available: bool,
+    /// Software such as Wallpaper Engine: it may run alongside a game
+    #[serde(default)]
+    pub is_utility: bool,
 }
 
 /// Identifie le chemin d'installation de Steam sur la machine (Registre Windows + chemins standards)
@@ -108,6 +111,33 @@ fn is_fully_installed(state_flags: u64) -> bool {
     state_flags & STATE_FULLY_INSTALLED != 0
 }
 
+/// Utilities recognized even when Steam's local cache does not give their type.
+const KNOWN_UTILITY_APP_IDS: [u32; 1] = [431960]; // Wallpaper Engine
+
+fn is_utility_app(app_id: u32, app_type: Option<&str>) -> bool {
+    KNOWN_UTILITY_APP_IDS.contains(&app_id)
+        || app_type.is_some_and(|t| t.eq_ignore_ascii_case("application") || t.eq_ignore_ascii_case("tool"))
+}
+
+fn mark_utilities(games: &mut [SteamGame], appinfo_bytes: &[u8]) {
+    let app_ids: HashSet<u32> = games.iter().filter_map(|g| g.app_id.parse().ok()).collect();
+    let types = crate::steam_appinfo::app_types(appinfo_bytes, &app_ids);
+    for game in games {
+        if let Ok(app_id) = game.app_id.parse::<u32>() {
+            game.is_utility = is_utility_app(app_id, types.get(&app_id).map(String::as_str));
+        }
+    }
+}
+
+/// Install folder of a Steam app, whichever library it is in.
+fn installed_app_dir(app_id: &str) -> Option<PathBuf> {
+    let manifest = format!("appmanifest_{}.acf", app_id);
+    get_steam_libraries(&find_steam_root()?)
+        .iter()
+        .find_map(|library| parse_acf_file(&library.join("steamapps").join(&manifest), library))
+        .map(|game| PathBuf::from(game.install_path))
+}
+
 /// Analyse un fichier appmanifest_<appid>.acf (jeux déjà installés)
 fn parse_acf_file(acf_path: &Path, library_root: &Path) -> Option<SteamGame> {
     let content = fs::read_to_string(acf_path).ok()?;
@@ -182,6 +212,7 @@ fn parse_acf_file(acf_path: &Path, library_root: &Path) -> Option<SteamGame> {
         installed: is_fully_installed(state_flags),
         genre: "Steam".to_string(),
         update_available: (state_flags & (2 | 256 | 512 | 1024)) != 0,
+        is_utility: false,
     })
 }
 
@@ -335,6 +366,7 @@ pub fn scan_steam_games() -> Result<Vec<SteamGame>, String> {
     let ignored_appids = ["228980", "228990", "107410", "250820", "480", "7", "760", "760160", "218"];
     let appinfo_path = steam_root.join("appcache").join("appinfo.vdf");
     let appinfo_bytes = fs::read(&appinfo_path).unwrap_or_default();
+    mark_utilities(&mut games, &appinfo_bytes);
 
     for app_id in owned_app_ids {
         if installed_app_ids.contains(&app_id) || ignored_appids.contains(&app_id.as_str()) {
@@ -383,6 +415,7 @@ pub fn scan_steam_games() -> Result<Vec<SteamGame>, String> {
             installed: false,
             genre: "Steam".to_string(),
             update_available: false,
+            is_utility: false,
         });
     }
 
@@ -427,10 +460,13 @@ fn launch_steam_protocol(url: &str) -> Result<String, String> {
 /// On passe par `steam.exe -silent -applaunch <id>` plutôt que par steam://run : Steam reste en arrière-plan
 /// (pas de fenêtre principale ni de pop-up « nouveautés » au premier lancement) et le jeu démarre directement.
 #[tauri::command]
-pub fn launch_steam_game(app_id: String) -> Result<String, String> {
+pub fn launch_steam_game(window: tauri::Window, app_id: String) -> Result<String, String> {
     if app_id.is_empty() || !app_id.chars().all(|c| c.is_ascii_digit()) {
         return Err("Identifiant Steam invalide".to_string());
     }
+    crate::game_process::allow_game_foreground();
+    let watched_app_id = app_id.clone();
+    crate::game_process::bring_game_to_front(window, move || installed_app_dir(&watched_app_id));
     #[cfg(target_os = "windows")]
     {
         use std::process::Command;
@@ -452,26 +488,69 @@ pub fn launch_steam_game(app_id: String) -> Result<String, String> {
     launch_steam_protocol(&format!("steam://rungameid/{}", app_id))
 }
 
-/// Commande Tauri : identifiant du jeu Steam en cours d'exécution (0 si aucun), lu dans le registre de Steam.
-#[tauri::command]
-pub fn steam_running_app() -> u32 {
-    #[cfg(target_os = "windows")]
-    {
-        use std::process::Command;
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        if let Ok(out) = Command::new("reg")
-            .args(["query", r"HKCU\Software\Valve\Steam", "/v", "RunningAppID"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-        {
-            let text = String::from_utf8_lossy(&out.stdout);
-            if let Some(hex) = text.split_whitespace().find(|w| w.starts_with("0x")) {
-                return u32::from_str_radix(hex.trim_start_matches("0x"), 16).unwrap_or(0);
-            }
+/// Value of the first `REG_DWORD` in the output of `reg query`.
+fn parse_reg_dword(output: &str) -> Option<u32> {
+    let mut words = output.split_whitespace().skip_while(|word| *word != "REG_DWORD");
+    u32::from_str_radix(words.nth(1)?.trim_start_matches("0x"), 16).ok()
+}
+
+/// App ids flagged `Running = 1` in the output of `reg query HKCU\Software\Valve\Steam\Apps /s /v Running`.
+fn parse_running_flags(output: &str) -> Vec<u32> {
+    let mut app_id = None;
+    let mut running = Vec::new();
+    for line in output.lines().map(str::trim) {
+        if line.starts_with("HKEY_") {
+            app_id = line.rsplit('\\').next().and_then(|key| key.parse::<u32>().ok());
+        } else if line.starts_with("Running") && parse_reg_dword(line) == Some(1) {
+            running.extend(app_id.take());
         }
     }
-    0
+    running
+}
+
+#[cfg(target_os = "windows")]
+fn query_registry(args: &[&str]) -> String {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    Command::new("reg")
+        .arg("query")
+        .args(args)
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+        .unwrap_or_default()
+}
+
+/// Tauri command: ids of the Steam apps currently running, the one Steam reports as active first.
+/// Steam only names one active app, so a game started next to Wallpaper Engine could stay hidden:
+/// the per-app flags complete it. Those flags can outlive a crash, hence the check on real processes.
+#[tauri::command(async)]
+pub fn steam_running_apps() -> Vec<u32> {
+    #[cfg(target_os = "windows")]
+    {
+        let active = parse_reg_dword(&query_registry(&[r"HKCU\Software\Valve\Steam", "/v", "RunningAppID"])).unwrap_or(0);
+        if active == 0 {
+            return Vec::new();
+        }
+        let executables = crate::game_process::running_executables();
+        let is_steam = |exe: &PathBuf| exe.file_name().is_some_and(|name| name.eq_ignore_ascii_case("steam.exe"));
+        if !executables.is_empty() && !executables.iter().any(is_steam) {
+            return Vec::new();
+        }
+        let flags = query_registry(&[r"HKCU\Software\Valve\Steam\Apps", "/s", "/v", "Running"]);
+        let mut running = vec![active];
+        running.extend(parse_running_flags(&flags).into_iter().filter(|&app_id| {
+            app_id != active
+                && installed_app_dir(&app_id.to_string())
+                    .is_some_and(|dir| executables.iter().any(|exe| crate::game_process::is_inside(exe, &dir)))
+        }));
+        running
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Vec::new()
+    }
 }
 
 /// Commande Tauri : installe un jeu Steam SANS la fenêtre de confirmation de Steam.
@@ -1002,6 +1081,31 @@ mod steam_client_tests {
     }
 
     #[test]
+    fn reads_the_active_app_from_the_registry_output() {
+        let output = "\r\nHKEY_CURRENT_USER\\Software\\Valve\\Steam\r\n    RunningAppID    REG_DWORD    0x291d3a\r\n\r\n";
+        assert_eq!(parse_reg_dword(output), Some(0x291d3a));
+        assert_eq!(parse_reg_dword("ERROR: The system was unable to find the key"), None);
+    }
+
+    #[test]
+    fn lists_only_the_apps_flagged_as_running() {
+        let output = "HKEY_CURRENT_USER\\Software\\Valve\\Steam\\Apps\\431960\r\n    Running    REG_DWORD    0x1\r\n\r\n\
+            HKEY_CURRENT_USER\\Software\\Valve\\Steam\\Apps\\570\r\n    Running    REG_DWORD    0x0\r\n\r\n\
+            HKEY_CURRENT_USER\\Software\\Valve\\Steam\\Apps\\2694490\r\n    Running    REG_DWORD    0x1\r\n\r\n\
+            End of search: 3 match(es) found.\r\n";
+        assert_eq!(parse_running_flags(output), vec![431960, 2694490]);
+    }
+
+    #[test]
+    fn software_is_a_utility_but_games_and_unknown_apps_are_not() {
+        assert!(is_utility_app(431960, None));
+        assert!(is_utility_app(365670, Some("Application")));
+        assert!(is_utility_app(1, Some("tool")));
+        assert!(!is_utility_app(2694490, Some("Game")));
+        assert!(!is_utility_app(2694490, None));
+    }
+
+    #[test]
     fn free_games_use_the_install_protocol() {
         assert_eq!(steam_client_url("4262460", SteamClientAction::Install).unwrap(), "steam://install/4262460");
     }
@@ -1451,6 +1555,7 @@ pub fn fetch_steam_owned_games(steam_id: String, api_key: String) -> Result<Vec<
                 installed: false, // sera mis à jour par le scan local
                 genre: "Steam".to_string(),
                 update_available: false,
+                is_utility: false,
             }
         })
         .collect();
