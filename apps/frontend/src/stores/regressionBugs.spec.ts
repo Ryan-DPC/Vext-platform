@@ -239,12 +239,11 @@ describe('VEXT regression bug suite', () => {
 
   it('stops sending presence heartbeats once presenceTracker.stop() is called', async () => {
     vi.useFakeTimers()
-    vi.spyOn(tauriAPI, 'steamRunningApp').mockResolvedValue(0)
+    vi.spyOn(tauriAPI, 'steamRunningApps').mockResolvedValue([])
     const postSpy = vi.spyOn(axios, 'post').mockResolvedValue({ data: {} })
 
     presenceTracker.start()
-    await Promise.resolve()
-    await Promise.resolve()
+    await vi.advanceTimersByTimeAsync(0)
     const callsWhileActive = postSpy.mock.calls.length
     expect(callsWhileActive).toBe(1)
 

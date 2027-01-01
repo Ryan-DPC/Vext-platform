@@ -48,13 +48,15 @@ const presenceStore = usePresenceStore()
 const statusMenuOpen = ref(false)
 const statusPicker = ref<HTMLElement | null>(null)
 
-const ownStatus = computed<'online' | 'invisible' | 'reconnecting'>(() => {
+const ownStatus = computed<'online' | 'in-game' | 'invisible' | 'reconnecting'>(() => {
   if (!wsConnected.value) return 'reconnecting'
-  return presenceStore.appearOffline ? 'invisible' : 'online'
+  if (presenceStore.appearOffline) return 'invisible'
+  return currentGame.value ? 'in-game' : 'online'
 })
 
 const ownStatusLabel = computed(() => {
   if (ownStatus.value === 'reconnecting') return t('social.status.reconnecting')
+  if (ownStatus.value === 'in-game') return t('social.status.inGame', { game: currentGame.value?.name ?? '' })
   return ownStatus.value === 'invisible' ? t('social.status.invisible') : t('social.status.online')
 })
 
@@ -1143,6 +1145,7 @@ const handleAddFriendFromGroup = async (member: GroupMember) => {
 .user-status-toggle i { font-size: 0.7rem; }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; background: #555; flex-shrink: 0; }
 .status-dot.online { background: #00ff00; box-shadow: 0 0 8px #00ff00; }
+.status-dot.in-game { background: #38bdf8; box-shadow: 0 0 8px #38bdf8; }
 .status-dot.invisible { background: transparent; border: 2px solid #888; width: 6px; height: 6px; }
 .status-dot.reconnecting { background: #f5a623; box-shadow: 0 0 8px #f5a623; }
 .status-menu {

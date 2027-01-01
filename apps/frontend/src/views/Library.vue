@@ -20,7 +20,8 @@ import FriendProfileModal from '../components/FriendProfileModal.vue'
 import UsernameLabel from '../components/UsernameLabel.vue'
 import { displayName } from '../utils/username'
 import { buildGameInviteMessage, canInviteToGame, sendGameInvite } from '../services/gameInvite'
-import { currentGame } from '../services/presenceTracker'
+import { currentGame, presenceTracker } from '../services/presenceTracker'
+import { ensureCanLaunch, findLaunchBlocker, isGameRunning } from '../services/gameSession'
 import { coverPlaceholder } from '../utils/gameCover'
 import FadeImage from '../components/ui/FadeImage.vue'
 import { useDelayedFlag } from '../composables/useDelayedFlag'
@@ -82,9 +83,8 @@ const chatStore = useChatStore()
 
 // Installation state
 const installingGameId = ref<string | null>(null)
-const runningGameId = ref<string | null>(null)
 // État de lancement affiché directement sur la cover (pas de pop-up)
-const launchState = ref<{ key: string; status: 'launching' | 'running' | 'failed' } | null>(null)
+const launchState = ref<{ key: string; status: 'launching' | 'failed'; utility?: boolean } | null>(null)
 const installProgress = ref({
   progress: 0,
   speed: '',
@@ -183,14 +183,6 @@ onMounted(async () => {
         if (localGame?.folder_name) void checkVextUpdate(localGame.folder_name)
       } catch (error) {
         console.error('Failed to refresh installed games:', error)
-      }
-  })
-
-  tauriAPI.onGameStatus((data: any) => {
-      if (data.status === 'running') {
-          runningGameId.value = data.folderName
-      } else if (data.status === 'stopped') {
-          runningGameId.value = null
       }
   })
 })
@@ -638,21 +630,35 @@ const launchGame = async (gameOrFolder: any) => {
     ? gameOrFolder 
     : (gameStore.allUnifiedGames || []).find((g: any) => g.folder_name === gameOrFolder || g._id === gameOrFolder || g.app_id === gameOrFolder || g.app_name === gameOrFolder)
 
+  // A launch already on its way counts as a running game until it is detected
+  const pending = launchState.value
+  if (pending?.status === 'launching' && !pending.utility && !game?.is_utility) {
+    alertStore.showAlert({
+      title: 'Lancement en cours',
+      message: 'Un jeu est déjà en train de se lancer.',
+      type: 'warning'
+    })
+    return
+  }
+  if (!await ensureCanLaunch(game ?? { folder_name: gameOrFolder })) return
+
   if (game?.platform === 'steam' || game?.app_id) {
     try {
       const key = String(game._id || game.folder_name)
-      launchState.value = { key, status: 'launching' }
+      launchState.value = { key, status: 'launching', utility: !!game.is_utility }
       await tauriAPI.launchSteamGame(game.app_id)
-      runningGameId.value = game.folder_name || game.app_id
       // Steam indique le jeu en cours dans son registre : on attend qu'il apparaisse (45 s max)
-      let ok = false
-      for (let i = 0; i < 45 && launchState.value?.key === key; i++) {
+      for (let i = 0; i < 45 && launchState.value?.key === key && !isGameRunning(game); i++) {
         await new Promise(r => setTimeout(r, 1000))
-        if (String(await tauriAPI.steamRunningApp()) === String(game.app_id)) { ok = true; break }
+        await presenceTracker.refresh()
       }
       if (launchState.value?.key === key) {
-        launchState.value = { key, status: ok ? 'running' : 'failed' }
-        setTimeout(() => { if (launchState.value?.key === key) launchState.value = null }, ok ? 2500 : 4000)
+        if (isGameRunning(game)) {
+          launchState.value = null
+        } else {
+          launchState.value = { key, status: 'failed' }
+          setTimeout(() => { if (launchState.value?.key === key) launchState.value = null }, 4000)
+        }
       }
     } catch {
       const key = String(game._id || game.folder_name)
@@ -665,7 +671,6 @@ const launchGame = async (gameOrFolder: any) => {
   if (game?.platform === 'epic' || game?.app_name) {
     try {
       await tauriAPI.launchEpicGame(game.app_name)
-      runningGameId.value = game.app_name
       alertStore.showAlert({
         title: 'Epic Games',
         message: `Lancement de ${game.game_name}...`,
@@ -834,15 +839,26 @@ const inviteAllGroupMembers = async (group: any) => {
 const router = useRouter()
 const contextMenu = useContextMenuStore()
 
+/** Tooltip of the play buttons: the store the game starts from, or the game to close first. */
+const playTitle = (game: any) => {
+  const blocker = findLaunchBlocker(game)
+  if (blocker) return `${blocker.name} est en cours`
+  if (game.platform === 'steam') return 'Jouer sur Steam'
+  return game.platform === 'epic' ? 'Jouer sur Epic Games' : 'Jouer'
+}
+
 const openGameMenu = (event: MouseEvent, game: any) => {
   const key = String(game._id || game.folder_name)
-  const busy = !!installingGameId.value || downloadStore.isInstalling(key) || downloadStore.isQueued(key)
+  const running = isGameRunning(game)
+  const busy = running || !!installingGameId.value || downloadStore.isInstalling(key) || downloadStore.isQueued(key)
   const isSteam = game.platform === 'steam' || (!!game.app_id && game.platform !== 'epic')
   const isEpic = game.platform === 'epic'
   const items: ContextMenuItem[] = []
 
   if (game.installed) {
-    if (isSteam && game.update_available) {
+    if (running) {
+      items.push({ label: 'En cours', icon: 'fas fa-gamepad', disabled: true, action: () => {} })
+    } else if (isSteam && game.update_available) {
       items.push({ label: 'Mettre à jour', icon: 'fas fa-sync-alt', disabled: busy, action: () => installSteamGame(game) })
     } else if (vextUpdateFor(game)) {
       const u = vextUpdates[game.folder_name]!
@@ -871,7 +887,7 @@ const openGameMenu = (event: MouseEvent, game: any) => {
       items.push({ label: 'Déplacer vers un autre disque', icon: 'fas fa-exchange-alt', disabled: busy, action: () => moveSteamGame(game) })
       items.push({ label: 'Désinstaller', icon: 'fas fa-trash-alt', danger: true, disabled: busy, action: () => uninstallSteamGame(game) })
     } else if (isEpic) {
-      items.push({ label: 'Désinstaller', icon: 'fas fa-trash-alt', danger: true, action: () => uninstallEpicGame(game) })
+      items.push({ label: 'Désinstaller', icon: 'fas fa-trash-alt', danger: true, disabled: running, action: () => uninstallEpicGame(game) })
     } else {
       items.push({ label: 'Désinstaller', icon: 'fas fa-trash-alt', danger: true, disabled: busy, action: () => uninstallVextGame(game) })
     }
@@ -911,12 +927,15 @@ const openGameMenu = (event: MouseEvent, game: any) => {
                             <FadeImage :src="gameCoverSrc(game)" :alt="game.game_name" class="recent-logo" @error="(e: Event) => onImageError(e, game)" />
                             <div class="recent-info">
                                 <h4>{{ game.game_name }}</h4>
-                                <span class="status-text">
+                                <span v-if="isGameRunning(game)" class="status-text is-running">
+                                    <i class="fas fa-gamepad"></i> En cours
+                                </span>
+                                <span v-else class="status-text">
                                     <i v-if="game.platform === 'steam'" class="fab fa-steam"></i>
                                     {{ game.platform === 'steam' ? 'Steam' : 'Prêt à jouer' }}
                                 </span>
                             </div>
-                            <button @click="launchGame(game)" class="btn-play-sm" :title="'Jouer à ' + game.game_name">
+                            <button v-if="!isGameRunning(game)" @click="launchGame(game)" class="btn-play-sm" :class="{ 'is-blocked': findLaunchBlocker(game) }" :title="playTitle(game)">
                                 <i class="fas fa-play"></i>
                             </button>
                         </div>
@@ -932,7 +951,8 @@ const openGameMenu = (event: MouseEvent, game: any) => {
                         <FadeImage :src="gameCoverSrc(game)" :alt="game.game_name" @error="(e: Event) => onImageError(e, game)" />
                         <div class="feat-overlay">
                             <h4>{{ game.game_name }}</h4>
-                            <button v-if="game.installed" @click="launchGame(game)" class="btn-action">JOUER</button>
+                            <button v-if="isGameRunning(game)" class="btn-action is-running" disabled>EN COURS</button>
+                            <button v-else-if="game.installed" @click="launchGame(game)" class="btn-action" :class="{ 'is-blocked': findLaunchBlocker(game) }" :title="playTitle(game)">JOUER</button>
                             <button v-else @click="installGame(game)" class="btn-action install-icon" title="Installer">
                                 <i class="fas fa-download"></i>
                             </button>
@@ -950,7 +970,7 @@ const openGameMenu = (event: MouseEvent, game: any) => {
                             <FadeImage :src="gameCoverSrc(game)" :alt="game.game_name" loading="lazy" @load="onImageLoad" @error="(e: Event) => onImageError(e, game)" />
                             <div
                               class="poster-overlay"
-                              :class="{ active: downloadStore.isInstalling(String(game._id || game.folder_name)) || downloadStore.isQueued(String(game._id || game.folder_name)) || installingGameId === String(game._id || game.folder_name) || launchState?.key === String(game._id || game.folder_name) }"
+                              :class="{ active: downloadStore.isInstalling(String(game._id || game.folder_name)) || downloadStore.isQueued(String(game._id || game.folder_name)) || installingGameId === String(game._id || game.folder_name) || launchState?.key === String(game._id || game.folder_name) || isGameRunning(game) }"
                             >
                                 <div v-if="downloadStore.isInstalling(String(game._id || game.folder_name)) && downloadStore.active" data-active-download-card class="install-status">
                                     <div class="install-bar"><div class="install-bar-fill" :style="{ width: downloadStore.active.progress + '%' }"></div></div>
@@ -967,17 +987,20 @@ const openGameMenu = (event: MouseEvent, game: any) => {
                                     <small v-if="game.platform === 'steam'">{{ installStatusText }}</small>
                                     <small v-else>{{ installProgress.type === 'extract' ? 'Extraction…' : (installProgress.speed || 'Téléchargement…') }}</small>
                                 </div>
+                                <div v-else-if="isGameRunning(game)" class="install-status launch-status running">
+                                    <i class="fas fa-gamepad"></i>
+                                    <span>En cours</span>
+                                </div>
                                 <div v-else-if="launchState && launchState.key === String(game._id || game.folder_name)" class="install-status launch-status" :class="launchState.status">
                                     <i v-if="launchState.status === 'launching'" class="fas fa-circle-notch fa-spin"></i>
-                                    <i v-else-if="launchState.status === 'running'" class="fas fa-check-circle"></i>
                                     <i v-else class="fas fa-exclamation-circle"></i>
-                                    <span>{{ launchState.status === 'launching' ? 'Lancement…' : launchState.status === 'running' ? 'En cours' : 'Échec du lancement' }}</span>
+                                    <span>{{ launchState.status === 'launching' ? 'Lancement…' : 'Échec du lancement' }}</span>
                                 </div>
                                 <template v-else-if="game.installed">
                                     <!-- Mise à jour requise : le bouton Mettre à jour remplace Play (on ne peut pas jouer sans la faire) -->
                                     <button v-if="game.platform === 'steam' && game.update_available" @click.stop="installSteamGame(game)" class="btn-grid-play btn-grid-update" title="Mettre à jour"><i class="fas fa-sync-alt"></i></button>
                                     <button v-else-if="vextUpdateFor(game)" @click.stop="updateVextGame(game)" class="btn-grid-play btn-grid-update" :title="`Mettre à jour : v${vextUpdates[game.folder_name]?.installed} → v${vextUpdates[game.folder_name]?.latest}`"><i class="fas fa-sync-alt"></i></button>
-                                    <button v-else @click="launchGame(game)" class="btn-grid-play" :title="game.platform === 'steam' ? 'Jouer sur Steam' : game.platform === 'epic' ? 'Jouer sur Epic Games' : 'Jouer'"><i class="fas fa-play"></i></button>
+                                    <button v-else @click="launchGame(game)" class="btn-grid-play" :class="{ 'is-blocked': findLaunchBlocker(game) }" :title="playTitle(game)"><i class="fas fa-play"></i></button>
                                 </template>
                                 <template v-else>
                                     <button v-if="game.platform === 'steam'" @click="installSteamGame(game)" class="btn-grid-install" title="Installer via Steam"><i class="fas fa-download"></i></button>
@@ -1339,6 +1362,9 @@ const openGameMenu = (event: MouseEvent, game: any) => {
 .recent-info { flex: 1; }
 .recent-info h4 { margin: 0; font-size: 1.1rem; }
 .status-text { font-size: 0.8rem; color: #7afcff; }
+.status-text.is-running { color: #7ddc83; font-weight: 600; }
+.btn-action.is-running { background: #7ddc83; color: #120c18; cursor: default; }
+.btn-play-sm.is-blocked, .btn-action.is-blocked, .btn-grid-play.is-blocked { opacity: 0.45; }
 .btn-play-sm {
     width: 40px; height: 40px; border-radius: 50%;
     background: #ff7eb3; border: none; color: white;

@@ -121,8 +121,11 @@ pub fn launch_game(
         }
 
         // Spawn detached
+        crate::game_process::allow_game_foreground();
         match cmd.spawn() {
             Ok(mut child) => {
+                let watched_dir = game_dir.clone();
+                crate::game_process::bring_game_to_front(window.clone(), move || Some(watched_dir));
                 let _ = window.emit("game:status", serde_json::json!({
                     "folderName": folder_name,
                     "gameName": display_name,
